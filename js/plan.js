@@ -1,0 +1,1485 @@
+/**
+ * HSPC Corp. Annual Plan Controller
+ * - 9x9 Mandalart (Clockwise 1-2-3-4-5-8-7-6 with thick division borders)
+ * - Live HSPC KPI overlay (주가, 매출, 체중, 골격근량, 체지방률)
+ * - 2027 Key Milestones (Q1~Q4 D-Day board, synced with Calendar)
+ * - Cascade Planner (Y -> Q -> M -> W -> Earnings Release / Guidance link)
+ */
+window.HSPC = window.HSPC || {};
+
+window.HSPC.PlanController = (function () {
+  const DIVS = window.HSPC.PLAN_DIVISIONS;
+  const PILLAR_META = {
+    1: { id: 1, label: "1. PSAT+헌법", div: "rnd" },
+    2: { id: 2, label: "2. 기상학", div: "rnd" },
+    3: { id: 3, label: "3. 운동", div: "hc" },
+    4: { id: 4, label: "4. 식단", div: "hc" },
+    5: { id: 5, label: "5. 휴식", div: "infra" },
+    6: { id: 6, label: "6. 자산", div: "fin" },
+    7: { id: 7, label: "7. 신야적지", div: "media" },
+    8: { id: 8, label: "8. 계획", div: "infra" }
+  };
+  const Q_MONTHS = {
+    Q1: ["01", "02", "03"],
+    Q2: ["04", "05", "06"],
+    Q3: ["07", "08", "09"],
+    Q4: ["10", "11", "12"]
+  };
+
+  // 시계방향 8개 셀 좌표 (3x3 미니블럭 내)
+  const RING_SLOTS = [
+    [0, 0], [0, 1], [0, 2],
+    [1, 2], [2, 2], [2, 1],
+    [2, 0], [1, 0]
+  ];
+
+  let activeYear = "2027";
+  let activeSubPane = "plan-pane-manda";
+  let typeFilter = "all";
+  let selectedCell = null; // { pillarId, itemIdx }
+  let activeQ = "Q1";
+  let activeM = "2026-12";
+  let activeW = "W51";
+  let activePillarFilter = "all";
+  let activeWeekOnly = false;
+  const collapsedIds = new Set();
+  let linkSource = null; // { level: "Q"|"M", id, text }
+  let hooks = null;
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function getPlan(state) {
+    state.plans = state.plans || {};
+    if (!state.plans[activeYear]) {
+      state.plans[activeYear] = window.HSPC.createDefaultPlanForYear(activeYear);
+    }
+    return state.plans[activeYear];
+  }
+
+  function computeLiveMetric(item, state) {
+    if (!item || !item.liveKey) return null;
+    const latestRec = state.dailyRecords && state.dailyRecords[state.dailyRecords.length - 1];
+    const latestIb = state.inbodySeries && state.inbodySeries[state.inbodySeries.length - 1];
+    if (item.liveKey === "price" && latestRec) {
+      const cur = latestRec.market.close;
+      const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
+      return { label: `${(cur / 10000).toFixed(2)}만/${(item.targetVal / 10000)}만`, pct, detail: `현재 주가 ${cur.toLocaleString()}원 / 목표 ${item.targetVal.toLocaleString()}원 (${pct}%)` };
+    }
+    if (item.liveKey === "revenue") {
+      const closed = (state.weeklyEarningsHistory || []).reduce((s, w) => s + (w.incomeStatement?.revenue || 0), 0);
+      const pct = Math.min(100, Math.round((closed / item.targetVal) * 100));
+      return { label: `${(closed / 100000000).toFixed(1)}억/40억`, pct, detail: `확정 누적 매출 ${(closed / 100000000).toFixed(2)}억원 / 목표 40억원 (${pct}%)` };
+    }
+    if (item.liveKey === "weight" && latestRec) {
+      const cur = latestRec.actuals?.healthcare?.weightKg || 68.8;
+      const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
+      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 체중 ${cur.toFixed(1)}kg / 목표 ${item.targetVal}kg` };
+    }
+    if (item.liveKey === "muscle" && latestIb) {
+      const cur = latestIb.muscleKg;
+      const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
+      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 골격근량 ${cur.toFixed(1)}kg / 목표 ${item.targetVal}kg` };
+    }
+    if (item.liveKey === "fatPct" && latestIb) {
+      const cur = latestIb.fatPct;
+      const pct = cur <= item.targetVal ? 100 : Math.max(0, Math.round(((25 - cur) / (25 - item.targetVal)) * 100));
+      return { label: `${cur.toFixed(1)}%→${item.targetVal}%`, pct, detail: `최근 체지방률 ${cur.toFixed(1)}% → 목표 ${item.targetVal}%` };
+    }
+    return null;
+  }
+
+  function renderMandalart(state) {
+    const plan = getPlan(state);
+    $("plan-manda-title").textContent = `${plan.year} 만다라트 계획표`;
+    const grid = $("manda-grid");
+    if (!grid) return;
+
+    const pillarByCoord = new Map();
+    plan.pillars.forEach((p) => pillarByCoord.set(`${p.blockRow},${p.blockCol}`, p));
+
+    // 시계방향 순서 1, 2, 3, 4, 5, 8, 7, 6 (중앙 블럭 주변 8칸 배치용)
+    const clockwiseIds = [1, 2, 3, 4, 5, 8, 7, 6];
+    const pillarById = new Map(plan.pillars.map((p) => [p.id, p]));
+
+    const blocksHtml = [];
+    for (let br = 0; br < 3; br++) {
+      for (let bc = 0; bc < 3; bc++) {
+        if (br === 1 && bc === 1) {
+          // 중앙 핵심 블럭
+          const innerCells = Array.from({ length: 3 }, () => Array(3).fill(""));
+          innerCells[1][1] = `<div class="manda-cell is-core-center"><div>${plan.coreGoal}</div></div>`;
+          clockwiseIds.forEach((pid, idx) => {
+            const p = pillarById.get(pid);
+            const [r, c] = RING_SLOTS[idx];
+            const divInfo = DIVS[p?.div || "core"];
+            innerCells[r][c] = `<div class="manda-cell is-core-sub" style="border-left:3px solid ${divInfo.color};">${p ? p.title : ""}</div>`;
+          });
+          blocksHtml.push(`<div class="manda-block manda-div-core">${innerCells.flat().join("")}</div>`);
+        } else {
+          const p = pillarByCoord.get(`${br},${bc}`);
+          if (!p) {
+            blocksHtml.push(`<div class="manda-block"></div>`);
+            continue;
+          }
+          const divInfo = DIVS[p.div] || DIVS.core;
+          const innerCells = Array.from({ length: 3 }, () => Array(3).fill(""));
+          innerCells[1][1] = `<div class="manda-cell is-pillar-center" style="background:${divInfo.color};">${p.title}</div>`;
+
+          RING_SLOTS.forEach(([r, c], idx) => {
+            const item = p.items[idx] || { text: "", type: "milestone", progress: 0 };
+            const live = computeLiveMetric(item, state);
+            const prog = live ? live.pct : Number(item.progress || 0);
+            const isDim = typeFilter !== "all" && item.type !== typeFilter;
+            const isSel = selectedCell && selectedCell.pillarId === p.id && selectedCell.itemIdx === idx;
+            const typeCls = `manda-type-${item.type || "milestone"}`;
+            const rawText = item.text || "-";
+            const parenMatch = rawText.match(/^(.+?)\s*(\([^)]+\))$/);
+            const displayHtml = parenMatch
+              ? `<span>${parenMatch[1]}</span><span class="manda-paren">${parenMatch[2]}</span>`
+              : `<span>${rawText}</span>`;
+            innerCells[r][c] = `
+              <div class="manda-cell ${isDim ? "is-dimmed" : ""} ${isSel ? "is-selected" : ""}" data-pid="${p.id}" data-idx="${idx}" title="${item.memo || item.text}">
+                <span class="manda-type-dot ${typeCls}"></span>
+                ${displayHtml}
+                ${live ? `<span class="manda-live-tag tabular">${live.label}</span>` : ""}
+                ${prog > 0 ? `<div class="manda-prog-bar"><div class="manda-prog-fill" style="width:${prog}%;"></div></div>` : ""}
+              </div>`;
+          });
+          blocksHtml.push(`<div class="manda-block manda-div-${p.div}">${innerCells.flat().join("")}</div>`);
+        }
+      }
+    }
+
+    grid.innerHTML = blocksHtml.join("");
+
+    grid.querySelectorAll(".manda-cell[data-pid]").forEach((el) => {
+      el.addEventListener("click", () => {
+        selectedCell = { pillarId: parseInt(el.dataset.pid, 10), itemIdx: parseInt(el.dataset.idx, 10) };
+        openCellEditor(state);
+        renderMandalart(state);
+      });
+    });
+  }
+
+  function openCellEditor(state) {
+    if (!selectedCell) return;
+    const plan = getPlan(state);
+    const pillar = plan.pillars.find((p) => p.id === selectedCell.pillarId);
+    if (!pillar) return;
+    const item = pillar.items[selectedCell.itemIdx];
+    if (!item) return;
+
+    const divInfo = DIVS[pillar.div] || DIVS.core;
+    $("plan-cell-editor").style.display = "block";
+    $("plan-editor-heading").textContent = `[${divInfo.name}] ${pillar.title} — 세부 항목 편집`;
+    $("pe-text").value = item.text || "";
+    $("pe-type").value = item.type || "milestone";
+    $("pe-progress").value = String(item.progress || 0);
+    $("pe-prog-val").textContent = String(item.progress || 0);
+    $("pe-memo").value = item.memo || "";
+
+    const live = computeLiveMetric(item, state);
+    const liveBox = $("pe-live-kpi-box");
+    if (live) {
+      liveBox.style.display = "block";
+      liveBox.innerHTML = `<strong>실시간 연동 수치:</strong> ${live.detail}`;
+    } else {
+      liveBox.style.display = "none";
+    }
+    setTimeout(() => $("plan-cell-editor").scrollIntoView({ behavior: "smooth", block: "nearest" }), 30);
+  }
+
+  function syncMonthDropdown() {
+    const sel = $("plan-m-select");
+    if (!sel) return;
+    const months = (Q_MONTHS[activeQ] || Q_MONTHS.Q1).map((mm) => ({
+      val: `${activeYear}-${mm}`,
+      label: `${activeYear}년 ${parseInt(mm, 10)}월`
+    }));
+    if (activeYear === "2027" && activeQ === "Q1") {
+      months.unshift({ val: "2026-12", label: "2026년 12월 (51~53W)" });
+    }
+    if (!months.some((m) => m.val === activeM)) {
+      activeM = months[0].val;
+    }
+    sel.innerHTML = months
+      .map((m) => `<option value="${m.val}" ${m.val === activeM ? "selected" : ""}>${m.label}</option>`)
+      .join("");
+  }
+
+  function syncWeekDropdown() {
+    const sel = $("plan-w-select");
+    if (!sel) return;
+    const opts = activeM === "2026-12"
+      ? [
+          { val: "W51", label: "51주차" },
+          { val: "W52", label: "52주차" },
+          { val: "W53", label: "53주차" }
+        ]
+      : [
+          { val: "W1", label: "1주차" },
+          { val: "W2", label: "2주차" },
+          { val: "W3", label: "3주차" },
+          { val: "W4", label: "4주차" },
+          { val: "W5", label: "5주차" }
+        ];
+    if (!opts.some((o) => o.val === activeW)) {
+      activeW = opts[0].val;
+    }
+    sel.innerHTML = opts
+      .map((o) => `<option value="${o.val}" ${o.val === activeW ? "selected" : ""}>${o.label}</option>`)
+      .join("");
+  }
+
+  function getNodePillar(node) {
+    if (node.pillarId && PILLAR_META[node.pillarId]) return PILLAR_META[node.pillarId];
+    const fallbackByDiv = { rnd: 1, hc: 3, infra: 5, fin: 6, media: 7 };
+    return PILLAR_META[fallbackByDiv[node.div] || 1];
+  }
+
+  function getNodeEstPages(node) {
+    if (Number.isFinite(Number(node.estPages))) return Math.max(0, Math.round(Number(node.estPages)));
+    return 0;
+  }
+
+  function computeNodeMetrics(qList, mList, wList) {
+    const metrics = new Map();
+    wList.forEach((w) => {
+      const hasKpi = Number(w.kpiTarget) > 0;
+      const pct = hasKpi ? Math.min(100, Math.round(((Number(w.kpiCur) || 0) / Number(w.kpiTarget)) * 100)) : (w.done ? 100 : 0);
+      const label = hasKpi ? `${Number(w.kpiCur) || 0}/${w.kpiTarget}${w.kpiUnit || ""} (${pct}%)` : (w.done ? "완료 100%" : "0%");
+      metrics.set(w.id, { pct, label, childCount: 0, hasKpi });
+    });
+
+    mList.forEach((m) => {
+      const children = wList.filter((w) => w.parentId === m.id);
+      if (children.length > 0) {
+        const totalP = children.reduce((s, c) => s + getNodeEstPages(c), 0);
+        if (totalP > 0) {
+          const doneP = children.reduce((s, c) => s + (c.done ? getNodeEstPages(c) : 0), 0);
+          const pct = Math.min(100, Math.round((doneP / totalP) * 100));
+          metrics.set(m.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false, doneP, totalP });
+        } else {
+          const avg = Math.round(children.reduce((s, c) => s + (metrics.get(c.id)?.pct || 0), 0) / children.length);
+          const doneCnt = children.filter((c) => (metrics.get(c.id)?.pct || 0) >= 100).length;
+          metrics.set(m.id, { pct: avg, label: `${doneCnt}/${children.length} · ${avg}%`, childCount: children.length, hasKpi: false, doneP: 0, totalP: 0 });
+        }
+      } else {
+        const hasKpi = Number(m.kpiTarget) > 0;
+        const pct = hasKpi ? Math.min(100, Math.round(((Number(m.kpiCur) || 0) / Number(m.kpiTarget)) * 100)) : (m.done ? 100 : 0);
+        const label = hasKpi ? `${Number(m.kpiCur) || 0}/${m.kpiTarget}${m.kpiUnit || ""} (${pct}%)` : (m.done ? "완료 100%" : "0%");
+        metrics.set(m.id, { pct, label, childCount: 0, hasKpi, doneP: 0, totalP: 0 });
+      }
+    });
+
+    qList.forEach((q) => {
+      const children = mList.filter((m) => m.parentId === q.id);
+      if (children.length > 0) {
+        const totalP = children.reduce((s, c) => s + (metrics.get(c.id)?.totalP || 0), 0);
+        if (totalP > 0) {
+          const doneP = children.reduce((s, c) => s + (metrics.get(c.id)?.doneP || 0), 0);
+          const pct = Math.min(100, Math.round((doneP / totalP) * 100));
+          metrics.set(q.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false });
+        } else {
+          const avg = Math.round(children.reduce((s, c) => s + (metrics.get(c.id)?.pct || 0), 0) / children.length);
+          const doneCnt = children.filter((c) => (metrics.get(c.id)?.pct || 0) >= 100).length;
+          metrics.set(q.id, { pct: avg, label: `${doneCnt}/${children.length} · ${avg}%`, childCount: children.length, hasKpi: false });
+        }
+      } else {
+        const hasKpi = Number(q.kpiTarget) > 0;
+        const pct = hasKpi ? Math.min(100, Math.round(((Number(q.kpiCur) || 0) / Number(q.kpiTarget)) * 100)) : (q.done ? 100 : 0);
+        const label = hasKpi ? `${Number(q.kpiCur) || 0}/${q.kpiTarget}${q.kpiUnit || ""} (${pct}%)` : (q.done ? "완료 100%" : "0%");
+        metrics.set(q.id, { pct, label, childCount: 0, hasKpi });
+      }
+    });
+    return metrics;
+  }
+
+  function drawTreeConnectors(qList, mList, wList) {
+    const board = $("plan-tree-board");
+    const svg = $("plan-tree-svg");
+    if (!board || !svg) return;
+    const bRect = board.getBoundingClientRect();
+    const scrollL = board.scrollLeft || 0;
+    const scrollT = board.scrollTop || 0;
+    const width = Math.max(board.scrollWidth, Math.ceil(bRect.width));
+    const height = Math.max(board.scrollHeight, Math.ceil(bRect.height));
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    const paths = [];
+    const connectPair = (pEl, cEl, color) => {
+      if (!pEl || !cEl) return;
+      const pr = pEl.getBoundingClientRect();
+      const cr = cEl.getBoundingClientRect();
+      const x1 = pr.right - bRect.left + scrollL;
+      const y1 = pr.top + pr.height / 2 - bRect.top + scrollT;
+      const x2 = cr.left - bRect.left + scrollL;
+      const y2 = cr.top + cr.height / 2 - bRect.top + scrollT;
+      const midX = x1 + (x2 - x1) * 0.48;
+      paths.push(`<path d="M ${x1} ${y1} H ${midX} V ${y2} H ${x2}" stroke="${color}" stroke-width="2.2" fill="none" stroke-linejoin="round" opacity="0.85" />`);
+      paths.push(`<circle cx="${x1}" cy="${y1}" r="3" fill="${color}" />`);
+      paths.push(`<circle cx="${x2}" cy="${y2}" r="3" fill="${color}" />`);
+    };
+
+    const qMap = new Map(qList.map((p) => [p.id, p]));
+    mList.forEach((ch) => {
+      if (!ch.parentId || !qMap.has(ch.parentId)) return;
+      const color = (DIVS[getNodePillar(qMap.get(ch.parentId)).div] || DIVS.rnd).color;
+      connectPair(
+        board.querySelector(`.pt-node[data-node-id="${ch.parentId}"]`),
+        board.querySelector(`.pt-node[data-node-id="${ch.id}"]`),
+        color
+      );
+    });
+
+    mList.forEach((m) => {
+      const wgEl = board.querySelector(`.pt-w-group[data-group-parent="${m.id}"]`);
+      if (!wgEl) return;
+      const color = (DIVS[getNodePillar(m).div] || DIVS.rnd).color;
+      connectPair(board.querySelector(`.pt-node[data-node-id="${m.id}"]`), wgEl, color);
+    });
+
+    svg.innerHTML = paths.join("");
+  }
+
+  function computeTreeRowLayout(qList, mList, wList) {
+    const rowMap = new Map(); // id -> 1-based row index (2+, row 1 is headers)
+    const usedM = new Set();
+    let nextRow = 2;
+
+    const placeM = (m) => {
+      if (usedM.has(m.id)) return rowMap.get(m.id);
+      usedM.add(m.id);
+      const r = nextRow++;
+      rowMap.set(m.id, r);
+      return r;
+    };
+
+    qList.forEach((q) => {
+      const mChildren = mList.filter((m) => m.parentId === q.id);
+      if (mChildren.length > 0) {
+        const firstRow = placeM(mChildren[0]);
+        for (let i = 1; i < mChildren.length; i++) placeM(mChildren[i]);
+        rowMap.set(q.id, firstRow);
+      } else {
+        rowMap.set(q.id, nextRow++);
+      }
+    });
+
+    mList.forEach((m) => { if (!usedM.has(m.id)) placeM(m); });
+
+    const mIds = new Set(mList.map((m) => m.id));
+    const orphanWs = wList.filter((w) => !w.parentId || !mIds.has(w.parentId));
+    if (orphanWs.length > 0) {
+      rowMap.set("__orphan_w__", nextRow++);
+    }
+
+    return rowMap;
+  }
+
+  function getNodeEstMinutes(node) {
+    if (Number.isFinite(Number(node.estMinutes))) return Math.max(0, Math.round(Number(node.estMinutes)));
+    if (Number.isFinite(Number(node.estHours))) return Math.max(0, Math.round(Number(node.estHours) * 60));
+    return 0;
+  }
+
+  function renderNodeCard(node, level, colIdx, rowIdx, metrics, state, extraClass = "", hidePillarTag = false) {
+    const pm = getNodePillar(node);
+    const divInfo = DIVS[pm.div] || DIVS.rnd;
+    const met = metrics.get(node.id) || { pct: 0, label: "0%", childCount: 0, hasKpi: false };
+    const isDone = met.pct >= 100 || node.done;
+    const isSrc = linkSource && linkSource.id === node.id;
+    const isTargetCol = (linkSource && linkSource.level === "Q" && level === "M") || (linkSource && linkSource.level === "M" && level === "W");
+    const posStyle = colIdx && rowIdx ? `style="grid-column:${colIdx};grid-row:${rowIdx};"` : "";
+    const hasChildren = (level === "Q" && (state._visM || []).some((m) => m.parentId === node.id)) ||
+                        (level === "M" && (state._visW || []).some((w) => w.parentId === node.id));
+    const isCollapsed = collapsedIds.has(node.id);
+    return `
+      <div class="pt-node pt-div-${pm.div} ${extraClass} ${isDone ? "is-done" : ""} ${isSrc ? "is-link-source" : ""} ${isTargetCol ? "is-link-target" : ""}" ${posStyle} draggable="true" data-node-id="${node.id}" data-level="${level}">
+        ${!hidePillarTag ? `
+        <div class="pt-node-top">
+          <span class="pt-pillar-tag"><span class="pt-div-dot" style="background:${divInfo.color};"></span>${pm.label}</span>
+          <span style="display:inline-flex;align-items:center;gap:2px;">
+            ${hasChildren ? `<button class="plan-task-del" data-act="collapse" data-level="${level}" data-id="${node.id}" title="${isCollapsed ? "펼치기" : "접기"}">${isCollapsed ? "▸" : "▾"}</button>` : ""}
+            <button class="plan-task-del" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제">×</button>
+          </span>
+        </div>` : `<button class="plan-task-del" style="position:absolute;top:6px;right:6px;" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제">×</button>`}
+        <div class="pt-node-body">
+          <input type="checkbox" ${node.done ? "checked" : ""} data-act="toggle" data-level="${level}" data-id="${node.id}" style="width:auto;margin-top:3px;" />
+          <span>${node.text}</span>
+        </div>
+        ${level !== "W" || met.hasKpi ? `
+        <div class="pt-kpi-row tabular">
+          <span>${met.childCount > 0 ? "하위 달성" : met.hasKpi ? "KPI" : "진행"}</span>
+          <strong>${met.label.replace("하위 ", "")}</strong>
+        </div>
+        <div class="pt-kpi-bar"><div class="pt-kpi-fill" style="width:${met.pct}%;background:${divInfo.color};"></div></div>` : ""}
+        ${level === "W" ? (() => {
+          const ep = getNodeEstPages(node);
+          const du = Number(node.doneUnits) || 0;
+          const progHtml = du > 0 && !node.done
+            ? `<span class="badge badge-info tabular" style="font-size:10px;padding:1px 5px;margin-left:4px;">진행 ${du}${ep > 0 ? "/" + ep : ""}단위</span>`
+            : "";
+          return `<div class="pt-est-row"><label class="pt-est-wrap tabular">예상 <input type="number" min="0" max="9999" value="${ep > 0 ? ep : ""}" placeholder="0" data-act="est-pages" data-level="${level}" data-id="${node.id}" />단위</label>${progHtml}</div>`;
+        })() : ""}
+        <div class="pt-node-actions">
+          ${met.hasKpi ? `<button class="pt-mini-btn" data-act="kpi-inc" data-level="${level}" data-id="${node.id}">+1</button>` : ""}
+          <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}">편집</button>
+          ${level !== "W" ? `<button class="pt-mini-btn" data-act="spawn" data-level="${level}" data-id="${node.id}">+ 하위</button>` : ""}
+          ${level !== "W" ? `<button class="pt-mini-btn" data-act="link" data-level="${level}" data-id="${node.id}">${isSrc ? "연결 중..." : "연결"}</button>` : ""}
+          ${level !== "Q" && node.parentId ? `<button class="pt-mini-btn" data-act="unlink" data-level="${level}" data-id="${node.id}">선 해제</button>` : ""}
+        </div>
+      </div>`;
+  }
+
+  function renderTreeGrid(qList, mList, wList, metrics, state) {
+    const grid = $("plan-tree-grid");
+    if (!grid) return;
+
+    const rowMap = computeTreeRowLayout(qList, mList, wList);
+    const totalEstP = wList.reduce((s, w) => s + getNodeEstPages(w), 0);
+    const estBadge = totalEstP > 0
+      ? `<span class="badge badge-neutral tabular">${totalEstP.toLocaleString()}단위</span>`
+      : "";
+    const headersHtml = `
+      <div class="plan-tree-col-head" style="grid-column:1;grid-row:1;">분기 <span class="badge badge-neutral" id="plan-cnt-q">${qList.length}</span></div>
+      <div class="plan-tree-col-head" style="grid-column:2;grid-row:1;">월간 <span class="badge badge-neutral" id="plan-cnt-m">${mList.length}</span></div>
+      <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 <span class="badge badge-neutral" id="plan-cnt-w">${wList.length}</span>${estBadge}</div>
+    `;
+
+    const wGroupHtml = [];
+    mList.forEach((m) => {
+      const wChildren = wList.filter((w) => w.parentId === m.id);
+      if (!wChildren.length) return;
+      const r = rowMap.get(m.id) || 2;
+      const borderColor = (DIVS[getNodePillar(m).div] || DIVS.rnd).color;
+      const parentPillarId = getNodePillar(m).id;
+      wGroupHtml.push(`
+        <div class="pt-w-group" data-group-parent="${m.id}" style="grid-column:3;grid-row:${r};border-left-color:${borderColor};">
+          <div class="pt-w-group-grid">
+            ${wChildren.map((w) => renderNodeCard(w, "W", null, null, metrics, state, "is-weekly-mini", getNodePillar(w).id === parentPillarId)).join("")}
+          </div>
+        </div>`);
+    });
+
+    const mIds = new Set(mList.map((m) => m.id));
+    const orphanWs = wList.filter((w) => !w.parentId || !mIds.has(w.parentId));
+    if (orphanWs.length) {
+      const r = rowMap.get("__orphan_w__") || 2;
+      wGroupHtml.push(`
+        <div class="pt-w-group" style="grid-column:3;grid-row:${r};">
+          <div class="pt-w-group-grid">
+            ${orphanWs.map((w) => renderNodeCard(w, "W", null, null, metrics, state, "is-weekly-mini")).join("")}
+          </div>
+        </div>`);
+    }
+
+    const nodesHtml = [
+      ...qList.map((n) => renderNodeCard(n, "Q", 1, rowMap.get(n.id) || 2, metrics, state)),
+      ...mList.map((n) => renderNodeCard(n, "M", 2, rowMap.get(n.id) || 2, metrics, state)),
+      ...wGroupHtml
+    ];
+
+    grid.innerHTML = headersHtml + nodesHtml.join("");
+
+    if (linkSource) {
+      const targetLevel = linkSource.level === "Q" ? "M" : "W";
+      const targetList = targetLevel === "M" ? mList : wList;
+      grid.querySelectorAll(`.pt-node[data-level="${targetLevel}"]`).forEach((card) => {
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("button, input")) return;
+          const node = targetList.find((n) => n.id === card.dataset.nodeId);
+          if (!node) return;
+          node.parentId = node.parentId === linkSource.id ? null : linkSource.id;
+          linkSource = null;
+          hooks.onMutate();
+          render(state);
+        });
+      });
+    }
+
+    grid.querySelectorAll("[data-act]").forEach((ctrl) => {
+      const act = ctrl.dataset.act;
+      const id = ctrl.dataset.id;
+      const lvl = ctrl.dataset.level;
+      const evtName = act === "toggle" || act === "est-pages" ? "change" : "click";
+      ctrl.addEventListener(evtName, (e) => {
+        e.stopPropagation();
+        handleNodeAction(state, lvl, id, act, ctrl.checked, ctrl.value);
+      });
+    });
+
+    // 드래그 앤 드롭 순서 변경 (같은 열 내 이동 및 주간 그룹 이동)
+    let dragInfo = null;
+    grid.querySelectorAll(".pt-node[draggable='true']").forEach((card) => {
+      card.addEventListener("dragstart", (e) => {
+        if (e.target.closest("input, button, select")) {
+          e.preventDefault();
+          return;
+        }
+        dragInfo = { id: card.dataset.nodeId, level: card.dataset.level };
+        card.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", card.dataset.nodeId);
+        }
+      });
+      card.addEventListener("dragend", () => {
+        card.classList.remove("is-dragging");
+        grid.querySelectorAll(".pt-node.is-drag-over").forEach((el) => el.classList.remove("is-drag-over"));
+        dragInfo = null;
+      });
+      card.addEventListener("dragover", (e) => {
+        if (!dragInfo || dragInfo.level !== card.dataset.level || dragInfo.id === card.dataset.nodeId) return;
+        e.preventDefault();
+        card.classList.add("is-drag-over");
+      });
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("is-drag-over");
+      });
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("is-drag-over");
+        if (!dragInfo || dragInfo.level !== card.dataset.level || dragInfo.id === card.dataset.nodeId) return;
+        const lvl = dragInfo.level;
+        const arr = lvl === "Q" ? qList : lvl === "M" ? mList : wList;
+        const fromIdx = arr.findIndex((n) => n.id === dragInfo.id);
+        const toIdx = arr.findIndex((n) => n.id === card.dataset.nodeId);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = arr.splice(fromIdx, 1);
+        if (lvl === "W" && arr[toIdx]) {
+          moved.parentId = arr[toIdx].parentId ?? moved.parentId;
+        }
+        arr.splice(toIdx, 0, moved);
+        dragInfo = null;
+        hooks.onMutate();
+        render(state);
+      });
+    });
+  }
+
+  function handleNodeAction(state, level, id, act, checked, rawVal) {
+    const plan = getPlan(state);
+    const qList = plan.cascade.quarters[activeQ] || [];
+    const mList = plan.cascade.months[activeM] || [];
+    const wKey = `${activeM}-${activeW}`;
+    const wList = plan.cascade.weeks[wKey] || [];
+    const targetArr = level === "Q" ? qList : level === "M" ? mList : wList;
+    const node = targetArr.find((n) => n.id === id);
+    if (!node) return;
+
+    if (act === "toggle") {
+      node.done = !!checked;
+      if (hooks && typeof hooks.onTaskToggle === "function") {
+        hooks.onTaskToggle(node, node.done);
+      }
+    } else if (act === "collapse") {
+      if (collapsedIds.has(id)) collapsedIds.delete(id);
+      else collapsedIds.add(id);
+      renderCascade(state);
+      return;
+    } else if (act === "est-pages") {
+      const v = Math.max(0, parseInt(rawVal || "0", 10) || 0);
+      node.estPages = v;
+    } else if (act === "edit") {
+      const nextText = prompt("계획 내용을 수정하세요:", node.text || "");
+      if (nextText === null || !nextText.trim()) return;
+      node.text = nextText.trim();
+    } else if (act === "kpi-inc") {
+      node.kpiCur = (Number(node.kpiCur) || 0) + 1;
+      if (Number(node.kpiTarget) > 0 && node.kpiCur >= Number(node.kpiTarget)) node.done = true;
+    } else if (act === "unlink") {
+      node.parentId = null;
+    } else if (act === "link") {
+      linkSource = linkSource && linkSource.id === id ? null : { level, id, text: node.text };
+      renderCascade(state);
+      return;
+    } else if (act === "spawn") {
+      const childLabel = level === "Q" ? "월간" : "주간";
+      const text = prompt(`[${node.text}]의 하위 ${childLabel} 계획을 입력하세요:`);
+      if (!text || !text.trim()) return;
+      const pm = getNodePillar(node);
+      const child = {
+        id: (level === "Q" ? "pm-" : "pw-") + Date.now(),
+        pillarId: pm.id,
+        div: pm.div,
+        text: text.trim(),
+        done: false,
+        parentId: node.id
+      };
+      if (level === "Q") {
+        plan.cascade.months[activeM] = plan.cascade.months[activeM] || [];
+        plan.cascade.months[activeM].push(child);
+      } else {
+        plan.cascade.weeks[wKey] = plan.cascade.weeks[wKey] || [];
+        plan.cascade.weeks[wKey].push(child);
+      }
+    } else if (act === "del") {
+      if (level === "Q") {
+        plan.cascade.quarters[activeQ] = qList.filter((n) => n.id !== id);
+        mList.forEach((m) => { if (m.parentId === id) m.parentId = null; });
+      } else if (level === "M") {
+        plan.cascade.months[activeM] = mList.filter((n) => n.id !== id);
+        wList.forEach((w) => { if (w.parentId === id) w.parentId = null; });
+      } else {
+        plan.cascade.weeks[wKey] = wList.filter((n) => n.id !== id);
+      }
+      if (linkSource && linkSource.id === id) linkSource = null;
+    }
+
+    hooks.onMutate();
+    render(state);
+  }
+
+  function renderCascade(state) {
+    const plan = getPlan(state);
+    plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    syncMonthDropdown();
+    syncWeekDropdown();
+
+    const allQ = plan.cascade.quarters[activeQ] || [];
+    const allM = plan.cascade.months[activeM] || [];
+    const wKey = `${activeM}-${activeW}`;
+    const allW = plan.cascade.weeks[wKey] || [];
+
+    // 1) 만다라트 8대 목표 필터 적용
+    let qList = activePillarFilter === "all" ? allQ : allQ.filter((n) => String(getNodePillar(n).id) === activePillarFilter);
+    let mList = activePillarFilter === "all" ? allM : allM.filter((n) => String(getNodePillar(n).id) === activePillarFilter);
+    let wList = activePillarFilter === "all" ? allW : allW.filter((n) => String(getNodePillar(n).id) === activePillarFilter);
+
+    // 2) 전체 데이터 기준 KPI 계산 (접기/필터 전 정확한 집계 유지)
+    const metrics = computeNodeMetrics(allQ, allM, allW);
+
+    // 3) '이번 주 연결만 보기' 필터 적용
+    if (activeWeekOnly) {
+      const mIdsWithW = new Set(wList.map((w) => w.parentId).filter(Boolean));
+      mList = mList.filter((m) => mIdsWithW.has(m.id));
+      const qIdsWithM = new Set(mList.map((m) => m.parentId).filter(Boolean));
+      qList = qList.filter((q) => qIdsWithM.has(q.id));
+    }
+
+    state._visM = mList;
+    state._visW = wList;
+
+    // 4) 접기(collapsedIds) 상태 반영
+    const visM = mList.filter((m) => !m.parentId || !collapsedIds.has(m.parentId));
+    const visMIds = new Set(visM.map((m) => m.id));
+    const visW = wList.filter((w) => !w.parentId || (visMIds.has(w.parentId) && !collapsedIds.has(w.parentId)));
+
+    if ($("plan-cnt-q")) $("plan-cnt-q").textContent = String(qList.length);
+    if ($("plan-cnt-m")) $("plan-cnt-m").textContent = String(visM.length);
+    if ($("plan-cnt-w")) $("plan-cnt-w").textContent = String(visW.length);
+
+    const banner = $("plan-link-banner");
+    if (banner) {
+      if (linkSource) {
+        banner.style.display = "flex";
+        $("plan-link-banner-text").textContent = `연결 모드: "${linkSource.text}"와 연결할 ${linkSource.level === "Q" ? "월간" : "주간"} 칸을 클릭하세요.`;
+      } else {
+        banner.style.display = "none";
+      }
+    }
+
+    renderTreeGrid(qList, visM, visW, metrics, state);
+
+    drawTreeConnectors(qList, visM, visW);
+    setTimeout(() => drawTreeConnectors(qList, visM, visW), 30);
+  }
+
+  function renderPlanStats(state) {
+    const bar = $("plan-stats-bar");
+    if (!bar) return;
+    const plan = getPlan(state);
+    const items = [];
+    (plan.pillars || []).forEach((p) => (p.items || []).forEach((it) => items.push(it)));
+    const avgManda = items.length
+      ? Math.round(items.reduce((s, it) => {
+          const live = computeLiveMetric(it, state);
+          return s + (live ? live.pct : Number(it.progress || 0));
+        }, 0) / items.length)
+      : 0;
+    const doneManda = items.filter((it) => Number(it.progress || 0) >= 100).length;
+
+    const qList = plan.cascade?.quarters?.[activeQ] || [];
+    const mList = plan.cascade?.months?.[activeM] || [];
+    const wList = plan.cascade?.weeks?.[`${activeM}-${activeW}`] || [];
+    const ratio = (arr) => arr.length ? `${Math.round((arr.filter((x) => x.done).length / arr.length) * 100)}% (${arr.filter((x) => x.done).length}/${arr.length})` : "0% (0/0)";
+
+    bar.innerHTML = `
+      <div class="plan-stat-card"><div class="plan-stat-label">${plan.year} 만다라트 달성률</div><div class="plan-stat-val">${avgManda}% <span style="font-size:12px;font-weight:400;color:var(--text-muted);">(${doneManda}/${items.length})</span></div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeQ} 분기 완료율</div><div class="plan-stat-val">${ratio(qList)}</div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeM} 월간 완료율</div><div class="plan-stat-val">${ratio(mList)}</div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeW} 주간 완료율</div><div class="plan-stat-val">${ratio(wList)}</div></div>
+    `;
+  }
+
+  const DAY_ORDER = ["월", "화", "수", "목", "금", "토", "일"];
+
+  function parseDayHint(hint) {
+    if (!hint) return [];
+    const s = String(hint).trim();
+    if (!s) return [];
+    if (s.includes("매일")) return DAY_ORDER.slice();
+    const out = new Set();
+    // 범위 표현 (예: 월~목, 화~금, 금~일)
+    const rangeRe = /([월화수목금토일])\s*[~-]\s*([월화수목금토일])/g;
+    let m;
+    while ((m = rangeRe.exec(s)) !== null) {
+      const a = DAY_ORDER.indexOf(m[1]);
+      const b = DAY_ORDER.indexOf(m[2]);
+      if (a >= 0 && b >= 0) {
+        if (a <= b) {
+          for (let i = a; i <= b; i++) out.add(DAY_ORDER[i]);
+        } else {
+          for (let i = a; i < DAY_ORDER.length; i++) out.add(DAY_ORDER[i]);
+          for (let i = 0; i <= b; i++) out.add(DAY_ORDER[i]);
+        }
+      }
+    }
+    DAY_ORDER.forEach((d) => {
+      if (s.includes(d)) out.add(d);
+    });
+    return Array.from(out);
+  }
+
+  function distributeWeeklyTasksToDays(wList) {
+    const byDay = { 월: [], 화: [], 수: [], 목: [], 금: [], 토: [], 일: [] };
+    const fallbackDays = ["월", "화", "수", "목", "금", "토"]; // 일요일은 아르바이트 고정
+    let fbIdx = 0;
+    (wList || []).forEach((task) => {
+      const days = parseDayHint(task.dayHint);
+      if (days.length > 0) {
+        days.forEach((d) => { if (byDay[d]) byDay[d].push(task); });
+      } else {
+        const d = fallbackDays[fbIdx % fallbackDays.length];
+        fbIdx++;
+        byDay[d].push(task);
+      }
+    });
+    return byDay;
+  }
+
+  function renderDailyGuide(state) {
+    const grid = $("plan-daily-grid");
+    const hero = $("plan-daily-today-hero");
+    if (!grid || !hero) return;
+
+    const plan = getPlan(state);
+    plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    plan.weeklyFeedback = plan.weeklyFeedback || {};
+
+    // 월/주 셀렉터 동기화 (2027 전체 13개월 선택 가능)
+    const dmSel = $("plan-daily-m-select");
+    const dwSel = $("plan-daily-w-select");
+    if (dmSel) {
+      const allMonths = [];
+      if (activeYear === "2027") allMonths.push({ val: "2026-12", label: "2026년 12월 (51~53W)" });
+      for (let mm = 1; mm <= 12; mm++) {
+        const s = String(mm).padStart(2, "0");
+        allMonths.push({ val: `${activeYear}-${s}`, label: `${activeYear}년 ${mm}월` });
+      }
+      if (!allMonths.some((m) => m.val === activeM)) activeM = allMonths[0].val;
+      dmSel.innerHTML = allMonths
+        .map((m) => `<option value="${m.val}" ${m.val === activeM ? "selected" : ""}>${m.label}</option>`)
+        .join("");
+    }
+    if (dwSel) {
+      const opts = activeM === "2026-12"
+        ? [{ val: "W51", label: "51주차" }, { val: "W52", label: "52주차" }, { val: "W53", label: "53주차" }]
+        : [{ val: "W1", label: "1주차" }, { val: "W2", label: "2주차" }, { val: "W3", label: "3주차" }, { val: "W4", label: "4주차" }, { val: "W5", label: "5주차" }];
+      if (!opts.some((o) => o.val === activeW)) activeW = opts[0].val;
+      dwSel.innerHTML = opts
+        .map((o) => `<option value="${o.val}" ${o.val === activeW ? "selected" : ""}>${o.label}</option>`)
+        .join("");
+    }
+
+    const wKey = `${activeM}-${activeW}`;
+    const wList = plan.cascade.weeks[wKey] || [];
+    const byDay = distributeWeeklyTasksToDays(wList);
+    const tpl = window.HSPC.DAILY_SCHEDULE_TEMPLATE || [];
+
+    const todayDow = new Date().getDay(); // 0=일, 1=월...
+    const todayMap = ["일", "월", "화", "수", "목", "금", "토"];
+    const todayShort = todayMap[todayDow];
+
+    const mLabel = activeM === "2026-12" ? "2026년 12월" : `${activeM.slice(0, 4)}년 ${parseInt(activeM.slice(5, 7), 10)}월`;
+    const wLabel = activeW.replace("W", "") + "주차";
+    const heading = $("plan-daily-heading");
+    if (heading) heading.textContent = `${mLabel} · ${wLabel} 일간 실행 가이드`;
+
+    // 오늘의 핵심 액션 히어로
+    const todayTpl = tpl.find((d) => d.short === todayShort) || tpl[0];
+    const todayTasks = byDay[todayShort] || [];
+    const doneToday = todayTasks.filter((t) => t.done).length;
+    const totalUnits = todayTasks.reduce((s, t) => s + getNodeEstPages(t), 0);
+
+    hero.innerHTML = `
+      <div class="daily-hero-head">
+        <div>
+          <span class="badge badge-info" style="margin-right:6px;">오늘 · ${todayTpl ? todayTpl.label : todayShort + "요일"}</span>
+          <strong>오늘 집중해야 할 핵심 액션</strong>
+        </div>
+        <span class="tabular" style="font-size:13px;color:var(--text-secondary);">완료 <strong>${doneToday}/${todayTasks.length}</strong>${totalUnits > 0 ? ` · ${totalUnits}단위` : ""}</span>
+      </div>
+      <div class="daily-hero-tasks">
+        ${todayTasks.length
+          ? todayTasks.map((t) => {
+              const pm = getNodePillar(t);
+              const col = (DIVS[pm.div] || DIVS.rnd).color;
+              const ep = getNodeEstPages(t);
+              return `
+                <label class="daily-task-chip ${t.done ? "is-done" : ""}">
+                  <input type="checkbox" ${t.done ? "checked" : ""} data-daily-task-id="${t.id}" />
+                  <span class="pt-div-dot" style="background:${col};"></span>
+                  <span class="daily-task-text">${t.text}</span>
+                  ${ep > 0 ? `<span class="daily-task-unit tabular">${ep}단위</span>` : ""}
+                </label>`;
+            }).join("")
+          : `<div class="page-subtitle">선택된 주차에 배정된 과제가 없습니다. '분기 · 월간 · 주간'에서 주간 과제를 추가하거나 마스터 보충을 눌러주세요.</div>`}
+      </div>
+    `;
+
+    // 월~일 7일 카드 (시간표 제거 · 드래그앤드랍 이동 지원) + 8번째 칸: 주간 KPI 달성률
+    const totalWUnits = wList.reduce((s, t) => s + getNodeEstPages(t), 0);
+    const doneWUnits = wList.filter((t) => t.done).reduce((s, t) => s + getNodeEstPages(t), 0);
+    const doneWCnt = wList.filter((t) => t.done).length;
+    const weekPct = totalWUnits > 0
+      ? Math.round((doneWUnits / totalWUnits) * 100)
+      : (wList.length ? Math.round((doneWCnt / wList.length) * 100) : 0);
+    const estHours = Math.floor((totalWUnits * 10) / 60);
+    const estRemMins = (totalWUnits * 10) % 60;
+
+    // 사업부별 달성 현황
+    const divSummary = ["rnd", "hc", "infra", "fin", "media"].map((dk) => {
+      const sub = wList.filter((t) => getNodePillar(t).div === dk);
+      if (!sub.length) return "";
+      const dDone = sub.filter((t) => t.done).length;
+      const dPct = Math.round((dDone / sub.length) * 100);
+      const col = (DIVS[dk] || DIVS.rnd).color;
+      return `
+        <div class="daily-kpi-div-row tabular">
+          <span><span class="pt-div-dot" style="background:${col};margin-right:5px;"></span>${(DIVS[dk] || DIVS.rnd).name}</span>
+          <strong>${dDone}/${sub.length} (${dPct}%)</strong>
+        </div>`;
+    }).filter(Boolean).join("");
+
+    const dayCardsHtml = tpl.map((day) => {
+      const isToday = day.short === todayShort;
+      const tasks = byDay[day.short] || [];
+      const doneCnt = tasks.filter((t) => t.done).length;
+      const dayUnits = tasks.reduce((s, t) => s + getNodeEstPages(t), 0);
+      const isRest = day.short === "목" || day.short === "일";
+      return `
+        <div class="daily-day-card ${isToday ? "is-today" : ""}" data-drop-day="${day.short}">
+          <div class="daily-day-head">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong>${day.label}</strong>
+              ${isToday ? `<span class="badge badge-info" style="font-size:10px;padding:1px 6px;">TODAY</span>` : ""}
+            </div>
+            <span class="badge ${isRest ? "badge-neutral" : "badge-up"}" style="font-size:10px;">${day.tag || ""}</span>
+          </div>
+          <div class="daily-day-tasks" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="daily-day-tasks-head tabular">
+              <span>배정 과제 (드래그 이동)</span>
+              <span>${doneCnt}/${tasks.length}${dayUnits > 0 ? ` · ${dayUnits}단위` : ""}</span>
+            </div>
+            ${tasks.length
+              ? tasks.map((t) => {
+                  const pm = getNodePillar(t);
+                  const col = (DIVS[pm.div] || DIVS.rnd).color;
+                  const ep = getNodeEstPages(t);
+                  const du = Number(t.doneUnits) || 0;
+                  const unitLabel = du > 0 && !t.done && ep > 0 ? `${du}/${ep}` : (ep > 0 ? `${ep}` : "");
+                  return `
+                    <label class="daily-task-row ${t.done ? "is-done" : ""}" draggable="true" data-drag-task-id="${t.id}" data-from-day="${day.short}">
+                      <input type="checkbox" ${t.done ? "checked" : ""} data-daily-task-id="${t.id}" />
+                      <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
+                      <span class="daily-task-text">${t.text}</span>
+                      ${unitLabel ? `<span class="daily-task-unit tabular">${unitLabel}</span>` : ""}
+                    </label>`;
+                }).join("")
+              : `<div class="daily-empty-drop">여기로 과제를 드래그하세요</div>`}
+          </div>
+        </div>`;
+    }).join("");
+
+    const kpiCardHtml = `
+      <div class="daily-day-card daily-kpi-card">
+        <div class="daily-day-head">
+          <strong>주간 KPI 달성률</strong>
+          <span class="badge badge-info" style="font-size:10px;">1단위=10분</span>
+        </div>
+        <div class="daily-kpi-big tabular">
+          <div class="daily-kpi-pct">${weekPct}%</div>
+          <div class="page-subtitle">완료 ${doneWUnits}/${totalWUnits}단위 · 과제 ${doneWCnt}/${wList.length}</div>
+          <div class="page-subtitle">예상 학습 약 ${estHours}시간 ${estRemMins}분</div>
+        </div>
+        <div class="pt-kpi-bar" style="height:8px;"><div class="pt-kpi-fill" style="width:${weekPct}%;background:var(--primary);"></div></div>
+        <div class="daily-kpi-div-list">
+          ${divSummary || `<div class="page-subtitle">배정된 과제가 없습니다.</div>`}
+        </div>
+      </div>`;
+
+    grid.innerHTML = dayCardsHtml + kpiCardHtml;
+
+    // 요일 간 드래그앤드랍 이동 바인딩
+    let dragTaskId = null;
+    grid.querySelectorAll(".daily-task-row[draggable='true']").forEach((row) => {
+      row.addEventListener("dragstart", (e) => {
+        if (e.target.closest("input")) { e.preventDefault(); return; }
+        dragTaskId = row.dataset.dragTaskId;
+        row.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", dragTaskId);
+        }
+      });
+      row.addEventListener("dragend", () => {
+        row.classList.remove("is-dragging");
+        grid.querySelectorAll(".daily-day-card.is-drop-target").forEach((c) => c.classList.remove("is-drop-target"));
+        dragTaskId = null;
+      });
+    });
+    grid.querySelectorAll(".daily-day-card[data-drop-day]").forEach((card) => {
+      card.addEventListener("dragover", (e) => {
+        if (!dragTaskId) return;
+        e.preventDefault();
+        card.classList.add("is-drop-target");
+      });
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("is-drop-target");
+      });
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("is-drop-target");
+        const tid = dragTaskId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+        const targetDay = card.dataset.dropDay;
+        if (!tid || !targetDay) return;
+        const target = wList.find((x) => x.id === tid);
+        if (!target) return;
+        target.dayHint = targetDay;
+        dragTaskId = null;
+        hooks.onMutate();
+        render(state);
+      });
+    });
+
+    // 체크박스 동기화 (일간 가이드 체크 <-> 주간 계획 done 동기화)
+    const bindChecks = (root) => {
+      root.querySelectorAll("input[data-daily-task-id]").forEach((chk) => {
+        chk.addEventListener("change", () => {
+          const tid = chk.dataset.dailyTaskId;
+          const target = wList.find((x) => x.id === tid);
+          if (!target) return;
+          target.done = !!chk.checked;
+          if (hooks && typeof hooks.onTaskToggle === "function") {
+            hooks.onTaskToggle(target, target.done);
+          }
+          hooks.onMutate();
+          render(state);
+        });
+      });
+    };
+    bindChecks(hero);
+    bindChecks(grid);
+
+    const fbEl = $("plan-daily-feedback");
+    if (fbEl) fbEl.value = plan.weeklyFeedback[wKey] || "";
+  }
+
+  function evalAutoHabitMetric(state, autoKey) {
+    const recs = (state.dailyRecords || []).slice(-7);
+    const total = Math.max(1, recs.length);
+    if (autoKey === "protein2x") {
+      const hit = recs.filter((r) => {
+        const w = Number(r.actuals?.healthcare?.weightKg || 68);
+        const p = Number(r.actuals?.healthcare?.proteinG || 0);
+        return p >= w * 1.8;
+      }).length;
+      return { pct: Math.round((hit / total) * 100), label: `${hit}/${recs.length}일 충족` };
+    }
+    if (autoKey === "carbTarget") {
+      const tgt = Number(state.weeklyGuidance?.healthcare?.targetCarbG || 300);
+      const hit = recs.filter((r) => Number(r.actuals?.healthcare?.carbG || 0) >= tgt * 0.8).length;
+      return { pct: Math.round((hit / total) * 100), label: `${hit}/${recs.length}일 (목표 ${tgt}g)` };
+    }
+    if (autoKey === "fatRange") {
+      const hit = recs.filter((r) => {
+        const kcal = Number(r.actuals?.healthcare?.kcal || 0);
+        const fat = Number(r.actuals?.healthcare?.fatG || 0);
+        if (kcal <= 0) return false;
+        const ratio = (fat * 9) / kcal;
+        return ratio >= 0.18 && ratio <= 0.35;
+      }).length;
+      return { pct: Math.round((hit / total) * 100), label: `${hit}/${recs.length}일 (20~30%대)` };
+    }
+    if (autoKey === "sleep79") {
+      const hit = recs.filter((r) => {
+        const m = Number(r.actuals?.infra?.totalSleepMinutes || 0);
+        return m >= 420 && m <= 540;
+      }).length;
+      return { pct: Math.round((hit / total) * 100), label: `${hit}/${recs.length}일 (7~9h)` };
+    }
+    if (autoKey === "sleepReg") {
+      const last = recs[recs.length - 1];
+      const sc = Number(last?.actuals?.infra?.regularityScore || 0);
+      return { pct: Math.min(100, Math.round((sc / 50) * 100)), label: `최근 ${sc.toFixed(1)}점 (목표 50+)` };
+    }
+    if (autoKey === "wakeFixed") {
+      const hit = recs.filter((r) => Array.isArray(r.actuals?.infra?.sleepSlots) && r.actuals.infra.sleepSlots.some(Boolean)).length;
+      return { pct: Math.round((hit / total) * 100), label: `${hit}/${recs.length}일 타임블럭 기록` };
+    }
+    if (autoKey === "netZero") {
+      const net = recs.reduce((s, r) => {
+        const inc = Number(r.actuals?.finance?.income || 0);
+        const exp = Number(r.actuals?.finance?.expense || 0);
+        const fix = Number(r.actuals?.finance?.fixedExpense || 0);
+        return s + (inc - Math.max(0, exp - fix));
+      }, 0);
+      return { pct: net >= 0 ? 100 : 35, label: `7일 변동CF ${net >= 0 ? "+" : ""}${net.toLocaleString()}원` };
+    }
+    return { pct: 0, label: "-" };
+  }
+
+  function renderHabits(state) {
+    const autoGrid = $("plan-habits-auto-grid");
+    const manGrid = $("plan-habits-manual-grid");
+    if (!autoGrid || !manGrid) return;
+
+    const defs = window.HSPC.HABIT_TRACKER_DEFS || [];
+    const autoDefs = defs.filter((d) => d.mode === "auto");
+    const manDefs = defs.filter((d) => d.mode === "manual");
+    const plan = getPlan(state);
+    plan.habitLogs = plan.habitLogs || {};
+    const wKey = getCurrentPlanWeekKey(window.HSPC.getTodayLocalStr());
+    plan.habitLogs[wKey] = plan.habitLogs[wKey] || {};
+    if ($("plan-habit-week-label")) $("plan-habit-week-label").textContent = wKey;
+    if ($("plan-habit-auto-badge")) $("plan-habit-auto-badge").textContent = `자동 연동 ${autoDefs.length}개`;
+
+    autoGrid.innerHTML = autoDefs.map((h) => {
+      const col = (DIVS[h.div] || DIVS.infra).color;
+      const ev = evalAutoHabitMetric(state, h.autoKey);
+      return `
+        <div class="habit-card" style="border-left:4px solid ${col};">
+          <div class="habit-card-head">
+            <span class="habit-title">${h.title}</span>
+            <span class="badge ${ev.pct >= 70 ? "badge-up" : "badge-neutral"} tabular">${ev.pct}%</span>
+          </div>
+          <div class="page-subtitle" style="margin-bottom:6px;">${h.desc}</div>
+          <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
+            <span>최근 실적</span><strong>${ev.label}</strong>
+          </div>
+          <div class="pt-kpi-bar"><div class="pt-kpi-fill" style="width:${ev.pct}%;background:${col};"></div></div>
+        </div>`;
+    }).join("");
+
+    const dows = ["월", "화", "수", "목", "금", "토", "일"];
+    manGrid.innerHTML = manDefs.map((h) => {
+      const col = (DIVS[h.div] || DIVS.infra).color;
+      const checkedDays = plan.habitLogs[wKey][h.id] || [];
+      return `
+        <div class="habit-card" style="border-left:4px solid ${col};">
+          <div class="habit-card-head">
+            <span class="habit-title">${h.title}</span>
+            <span class="badge ${checkedDays.length ? "badge-up" : "badge-neutral"} tabular">${checkedDays.length}/7일</span>
+          </div>
+          <div class="page-subtitle">${h.desc}</div>
+          <div class="habit-days-row">
+            ${dows.map((dw) => {
+              const on = checkedDays.includes(dw);
+              return `<button type="button" class="habit-day-btn ${on ? "is-done" : ""}" data-habit-id="${h.id}" data-habit-day="${dw}">${dw}</button>`;
+            }).join("")}
+          </div>
+        </div>`;
+    }).join("");
+
+    manGrid.querySelectorAll("[data-habit-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const hid = btn.dataset.habitId;
+        const dw = btn.dataset.habitDay;
+        const arr = plan.habitLogs[wKey][hid] || [];
+        const idx = arr.indexOf(dw);
+        if (idx >= 0) arr.splice(idx, 1);
+        else arr.push(dw);
+        plan.habitLogs[wKey][hid] = arr;
+        hooks.onMutate();
+        renderHabits(state);
+      });
+    });
+  }
+
+  function render(state) {
+    if (!state) return;
+    if ($("plan-year-select")) $("plan-year-select").value = activeYear;
+    renderPlanStats(state);
+    renderMandalart(state);
+    renderCascade(state);
+    renderDailyGuide(state);
+    renderHabits(state);
+  }
+
+  function getAllAnnualEvents(state) {
+    const out = [];
+    Object.values(state.plans || {}).forEach((p) => {
+      if (p && Array.isArray(p.annualEvents)) out.push(...p.annualEvents);
+    });
+    return out;
+  }
+
+  function init(callbacks) {
+    hooks = callbacks;
+
+    $("plan-year-select").addEventListener("change", (e) => {
+      activeYear = e.target.value;
+      selectedCell = null;
+      $("plan-cell-editor").style.display = "none";
+      render(hooks.getState());
+    });
+
+    document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((b) => b.classList.remove("active"));
+        ["plan-pane-manda", "plan-pane-cascade", "plan-pane-daily", "plan-pane-habits"].forEach((id) => {
+          if ($(id)) $(id).classList.remove("active");
+        });
+        btn.classList.add("active");
+        activeSubPane = btn.dataset.planPane;
+        if ($(activeSubPane)) $(activeSubPane).classList.add("active");
+        render(hooks.getState());
+      });
+    });
+
+    document.querySelectorAll("#plan-type-filter .tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#plan-type-filter .tf-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        typeFilter = btn.dataset.mtype;
+        renderMandalart(hooks.getState());
+      });
+    });
+
+    $("pe-progress").addEventListener("input", (e) => {
+      $("pe-prog-val").textContent = e.target.value;
+    });
+    $("btn-close-plan-editor").addEventListener("click", () => {
+      selectedCell = null;
+      $("plan-cell-editor").style.display = "none";
+      renderMandalart(hooks.getState());
+    });
+    $("btn-pe-save").addEventListener("click", () => {
+      if (!selectedCell) return;
+      const state = hooks.getState();
+      const plan = getPlan(state);
+      const pillar = plan.pillars.find((p) => p.id === selectedCell.pillarId);
+      if (!pillar) return;
+      const item = pillar.items[selectedCell.itemIdx];
+      item.text = $("pe-text").value.trim();
+      item.type = $("pe-type").value;
+      item.progress = parseInt($("pe-progress").value, 10) || 0;
+      item.memo = $("pe-memo").value.trim();
+      hooks.onMutate();
+      renderPlanStats(state);
+      renderMandalart(state);
+      alert("만다라트 항목이 저장되었습니다.");
+    });
+
+    $("btn-pe-send-cascade").addEventListener("click", () => {
+      if (!selectedCell) return;
+      const state = hooks.getState();
+      const plan = getPlan(state);
+      const pillar = plan.pillars.find((p) => p.id === selectedCell.pillarId);
+      const item = pillar?.items[selectedCell.itemIdx];
+      if (!item || !item.text) return;
+
+      const lvl = $("pe-send-level").value;
+      const task = { id: "pt-" + Date.now(), pillarId: pillar.id, div: pillar.div, text: item.text, done: false, parentId: null, source: pillar.title };
+      plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+
+      if (lvl.startsWith("Q")) {
+        plan.cascade.quarters[lvl] = plan.cascade.quarters[lvl] || [];
+        plan.cascade.quarters[lvl].push(task);
+        activeQ = lvl;
+      } else if (lvl === "M") {
+        plan.cascade.months[activeM] = plan.cascade.months[activeM] || [];
+        plan.cascade.months[activeM].push(task);
+      } else {
+        const wKey = `${activeM}-${activeW}`;
+        plan.cascade.weeks[wKey] = plan.cascade.weeks[wKey] || [];
+        plan.cascade.weeks[wKey].push(task);
+      }
+      hooks.onMutate();
+      renderCascade(state);
+      alert(`${lvl} 하위 계획에 추가되었습니다.`);
+    });
+
+    document.querySelectorAll("#plan-q-pills .tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#plan-q-pills .tf-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeQ = btn.dataset.pq;
+        linkSource = null;
+        render(hooks.getState());
+      });
+    });
+    $("plan-m-select").addEventListener("change", (e) => {
+      activeM = e.target.value;
+      linkSource = null;
+      render(hooks.getState());
+    });
+    $("plan-w-select").addEventListener("change", (e) => {
+      activeW = e.target.value;
+      linkSource = null;
+      render(hooks.getState());
+    });
+
+    if ($("plan-daily-m-select")) {
+      $("plan-daily-m-select").addEventListener("change", (e) => {
+        activeM = e.target.value;
+        // 선택한 월에 맞춰 activeQ도 자동 동기화
+        if (activeM === "2026-12") activeQ = "Q1";
+        else {
+          const mm = parseInt(activeM.slice(5, 7), 10) || 1;
+          activeQ = mm <= 3 ? "Q1" : mm <= 6 ? "Q2" : mm <= 9 ? "Q3" : "Q4";
+        }
+        document.querySelectorAll("#plan-q-pills .tf-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.pq === activeQ);
+        });
+        render(hooks.getState());
+      });
+    }
+    if ($("plan-daily-w-select")) {
+      $("plan-daily-w-select").addEventListener("change", (e) => {
+        activeW = e.target.value;
+        render(hooks.getState());
+      });
+    }
+    if ($("btn-plan-daily-fb-save")) {
+      $("btn-plan-daily-fb-save").addEventListener("click", () => {
+        const state = hooks.getState();
+        const plan = getPlan(state);
+        plan.weeklyFeedback = plan.weeklyFeedback || {};
+        const wKey = `${activeM}-${activeW}`;
+        plan.weeklyFeedback[wKey] = ($("plan-daily-feedback").value || "").trim();
+        hooks.onMutate();
+        alert(`${wKey} 주간 실행 피드백이 저장되었습니다.`);
+      });
+    }
+    if ($("btn-plan-fill-master")) {
+      $("btn-plan-fill-master").addEventListener("click", () => {
+        if (activeYear !== "2027" || !window.HSPC.create2027MasterCascade) {
+          return alert("2027년 마스터 플랜 보충만 지원됩니다.");
+        }
+        const state = hooks.getState();
+        const plan = getPlan(state);
+        plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+        const master = window.HSPC.create2027MasterCascade();
+        let added = 0;
+        Object.entries(master.quarters).forEach(([qk, list]) => {
+          if (!Array.isArray(plan.cascade.quarters[qk]) || plan.cascade.quarters[qk].length === 0) {
+            plan.cascade.quarters[qk] = list;
+            added += list.length;
+          }
+        });
+        Object.entries(master.months).forEach(([mk, list]) => {
+          if (!Array.isArray(plan.cascade.months[mk]) || plan.cascade.months[mk].length === 0) {
+            plan.cascade.months[mk] = list;
+            added += list.length;
+          }
+        });
+        Object.entries(master.weeks).forEach(([wk, list]) => {
+          if (!Array.isArray(plan.cascade.weeks[wk]) || plan.cascade.weeks[wk].length === 0) {
+            plan.cascade.weeks[wk] = list;
+            added += list.length;
+          }
+        });
+        hooks.onMutate();
+        render(state);
+        alert(added > 0
+          ? `비어있던 2027 분기/월간/주간 계획 ${added}건이 채워졌습니다. (기존 수정 내역은 보존됨)`
+          : "이미 모든 2027 분기/월간/주간 계획이 채워져 있습니다.");
+      });
+    }
+
+    $("chk-plan-active-week-only").addEventListener("change", (e) => {
+      activeWeekOnly = e.target.checked;
+      renderCascade(hooks.getState());
+    });
+
+    document.querySelectorAll("#plan-pillar-filter .tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#plan-pillar-filter .tf-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activePillarFilter = btn.dataset.pf || "all";
+        renderCascade(hooks.getState());
+      });
+    });
+
+    $("btn-cancel-link").addEventListener("click", () => {
+      linkSource = null;
+      renderCascade(hooks.getState());
+    });
+
+    $("btn-plan-node-add").addEventListener("click", () => {
+      const text = $("plan-node-text").value.trim();
+      if (!text) return;
+      const lvl = $("plan-node-level").value;
+      const pid = parseInt($("plan-node-pillar").value, 10) || 1;
+      const pm = PILLAR_META[pid] || PILLAR_META[1];
+      const kpiTarget = parseFloat($("plan-node-kpi-target").value);
+      const kpiUnit = $("plan-node-kpi-unit").value.trim();
+
+      const node = {
+        id: `p${lvl.toLowerCase()}-` + Date.now(),
+        pillarId: pm.id,
+        div: pm.div,
+        text,
+        done: false,
+        parentId: null,
+        kpiCur: 0,
+        kpiTarget: Number.isFinite(kpiTarget) && kpiTarget > 0 ? kpiTarget : null,
+        kpiUnit
+      };
+
+      const state = hooks.getState();
+      const plan = getPlan(state);
+      plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+      if (lvl === "Q") {
+        plan.cascade.quarters[activeQ] = plan.cascade.quarters[activeQ] || [];
+        plan.cascade.quarters[activeQ].push(node);
+      } else if (lvl === "M") {
+        plan.cascade.months[activeM] = plan.cascade.months[activeM] || [];
+        plan.cascade.months[activeM].push(node);
+      } else {
+        const wKey = `${activeM}-${activeW}`;
+        plan.cascade.weeks[wKey] = plan.cascade.weeks[wKey] || [];
+        plan.cascade.weeks[wKey].push(node);
+      }
+
+      $("plan-node-text").value = "";
+      $("plan-node-kpi-target").value = "";
+      $("plan-node-kpi-unit").value = "";
+      hooks.onMutate();
+      render(state);
+    });
+
+    window.addEventListener("resize", () => {
+      if (activeSubPane === "plan-pane-cascade" && hooks) {
+        const plan = getPlan(hooks.getState());
+        drawTreeConnectors(
+          plan.cascade?.quarters?.[activeQ] || [],
+          plan.cascade?.months?.[activeM] || [],
+          plan.cascade?.weeks?.[`${activeM}-${activeW}`] || []
+        );
+      }
+    });
+
+    // 실적발표·가이던스 연동
+    $("btn-q-to-report").addEventListener("click", () => {
+      const plan = getPlan(hooks.getState());
+      const qList = plan.cascade.quarters[activeQ] || [];
+      if (!qList.length) return alert("전송할 분기 계획이 없습니다.");
+      const summary = qList.map((t) => `[${(DIVS[t.div] || DIVS.rnd).name}] ${t.text}`).join("\n");
+      hooks.sendToReports("분기", summary);
+    });
+    $("btn-m-to-report").addEventListener("click", () => {
+      const plan = getPlan(hooks.getState());
+      const mList = plan.cascade.months[activeM] || [];
+      if (!mList.length) return alert("전송할 월간 계획이 없습니다.");
+      const summary = mList.map((t) => `[${(DIVS[t.div] || DIVS.rnd).name}] ${t.text}`).join("\n");
+      hooks.sendToReports("월간", summary);
+    });
+    $("btn-w-to-report").addEventListener("click", () => {
+      const plan = getPlan(hooks.getState());
+      const wList = plan.cascade.weeks[`${activeM}-${activeW}`] || [];
+      if (!wList.length) return alert("연동할 주간 계획이 없습니다.");
+      hooks.sendWeeklyToReports(wList);
+    });
+  }
+
+  function getCurrentPlanWeekKey(dateStr) {
+    const dt = dateStr || window.HSPC.getTodayLocalStr();
+    const d = new Date(dt + "T09:00:00");
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    if (y === 2026 && m === 12) {
+      if (day <= 19) return "2026-12-W51";
+      if (day <= 26) return "2026-12-W52";
+      return "2026-12-W53";
+    }
+    const mm = String(m).padStart(2, "0");
+    const wNum = Math.min(5, Math.floor((day - 1) / 7) + 1);
+    return `${y}-${mm}-W${wNum}`;
+  }
+
+  function applyProgressToCurrentWeek(state, opts) {
+    const plan = state?.plans?.["2027"];
+    if (!plan || !plan.cascade || !plan.cascade.weeks) return null;
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const wKey = getCurrentPlanWeekKey(todayStr);
+    const wList = plan.cascade.weeks[wKey];
+    if (!Array.isArray(wList) || !wList.length) return null;
+
+    const keywords = (opts.keywords || []).map((k) => String(k).toLowerCase()).filter(Boolean);
+    const pillarFilter = opts.pillarIds || null;
+    const todayDow = ["일", "월", "화", "수", "목", "금", "토"][new Date(todayStr + "T09:00:00").getDay()];
+
+    // 가장 잘 맞는 미완료 과제 우선 탐색
+    let matched = null;
+    let bestScore = -1;
+    wList.forEach((task) => {
+      if (pillarFilter && !pillarFilter.includes(task.pillarId)) return;
+      const txt = String(task.text || "").toLowerCase();
+      let score = 0;
+      keywords.forEach((kw) => {
+        if (txt.includes(kw)) score += kw.length >= 4 ? 10 : 5;
+      });
+      if (score === 0) return;
+      if (!task.done) score += 3;
+      if (task.dayHint && String(task.dayHint).includes(todayDow)) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        matched = task;
+      }
+    });
+    if (!matched) return null;
+
+    const prevDone = !!matched.done;
+    const prevDoneUnits = Number(matched.doneUnits || 0);
+    const est = getNodeEstPages(matched);
+    if (opts.forceComplete || est <= 0) {
+      matched.done = true;
+      matched.doneUnits = est;
+    } else {
+      matched.doneUnits = Math.min(est, prevDoneUnits + Number(opts.units || 0));
+      if (matched.doneUnits >= est) matched.done = true;
+    }
+
+    return {
+      wKey,
+      taskId: matched.id,
+      matchedTaskText: matched.text,
+      matchedTaskDone: !!matched.done,
+      doneUnits: matched.doneUnits || 0,
+      estPages: est,
+      prevDone,
+      prevDoneUnits
+    };
+  }
+
+  function undoWeekProgress(state, rec) {
+    if (!rec || !rec.wKey || !rec.taskId) return;
+    const wList = state?.plans?.["2027"]?.cascade?.weeks?.[rec.wKey];
+    if (!Array.isArray(wList)) return;
+    const task = wList.find((t) => t.id === rec.taskId);
+    if (!task) return;
+    task.done = !!rec.prevDone;
+    task.doneUnits = rec.prevDoneUnits || 0;
+  }
+
+  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress };
+})();

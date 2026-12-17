@@ -1,0 +1,949 @@
+/**
+ * HSPC Corp. Per-Division Analytics Charts with Pan & Zoom (Drag / Wheel / Swipe)
+ * - Weight / NetZero / Stock: Daily = Line + MA(5/21/55/120), Weekly/Monthly = OHLC Candles + MA/BB/Ichimoku (No Volume/RSI)
+ * - Study Hours / Pages / Workout Volume: Bar + Moving Average Line
+ * - InBody 3-Series: Muscle / Fat% / FatKg with 4-Week MA
+ * - Monthly Sleep Heatmap: Numeric hours without 'h' suffix
+ */
+window.HSPC = window.HSPC || {};
+
+window.HSPC.PerfCharts = (function () {
+  const COLORS = {
+    up: "#e5404b",
+    down: "#2e7cf6",
+    ma5: "#e68a00",
+    ma21: "#2b7de9",
+    ma55: "#2e8b57",
+    ma120: "#0891b2",
+    bbUpper: "#2563eb",
+    bbLower: "#3f6212",
+    span1: "#d94854",
+    span2: "#2b7de9"
+  };
+
+  // 캔버스별 좌우 팬/줌 상태 저장소
+  const panRegistry = new Map();
+
+  function attachPanHandlers(canvas, renderFn) {
+    if (!canvas) return;
+    if (panRegistry.has(canvas.id)) {
+      panRegistry.get(canvas.id).renderFn = renderFn;
+    }
+    if (canvas.dataset.panBound === "1") return;
+    canvas.dataset.panBound = "1";
+    canvas.style.cursor = "grab";
+    canvas.style.touchAction = "none";
+
+    const getState = () => {
+      if (!panRegistry.has(canvas.id)) {
+        panRegistry.set(canvas.id, { viewCount: 90, viewEnd: null, totalLen: 0, dragging: false, startX: 0, startEnd: 0, renderFn });
+      }
+      return panRegistry.get(canvas.id);
+    };
+
+    canvas.addEventListener("mousedown", (e) => {
+      const st = getState();
+      st.dragging = true;
+      st.startX = e.clientX;
+      st.startEnd = st.viewEnd ?? st.totalLen;
+      canvas.style.cursor = "grabbing";
+    });
+
+    window.addEventListener("mouseup", () => {
+      const st = panRegistry.get(canvas.id);
+      if (st && st.dragging) {
+        st.dragging = false;
+        canvas.style.cursor = "grab";
+      }
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (!st || !st.dragging || !st.totalLen) return;
+      const rect = canvas.getBoundingClientRect();
+      const plotW = Math.max(120, rect.width - 82);
+      const dx = e.clientX - st.startX;
+      const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
+      const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
+      st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
+      if (st.renderFn) st.renderFn();
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const st = getState();
+      if (!st.totalLen) return;
+      const delta = e.deltaY > 0 ? Math.max(5, Math.round(st.viewCount * 0.15)) : -Math.max(5, Math.round(st.viewCount * 0.15));
+      st.viewCount = Math.max(12, Math.min(st.totalLen, st.viewCount + delta));
+      if (st.viewEnd === null) st.viewEnd = st.totalLen;
+      const minEnd = Math.min(st.totalLen, st.viewCount);
+      st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.viewEnd));
+      if (st.renderFn) st.renderFn();
+    }, { passive: false });
+
+    canvas.addEventListener("touchstart", (e) => {
+      const st = getState();
+      if (e.touches.length === 1) {
+        e.preventDefault();
+        st.dragging = true;
+        st.pinchStartDist = 0;
+        st.startX = e.touches[0].clientX;
+        st.startEnd = st.viewEnd ?? st.totalLen;
+      } else if (e.touches.length === 2) {
+        e.preventDefault();
+        st.dragging = false;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        st.pinchStartDist = Math.hypot(dx, dy);
+        st.pinchStartCount = st.viewCount || st.totalLen || 60;
+      }
+    }, { passive: false });
+    canvas.addEventListener("touchmove", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (!st || !st.totalLen) return;
+      if (e.touches.length === 1 && st.dragging) {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const axisW = rect.width < 420 ? 58 : 74;
+        const plotW = Math.max(120, rect.width - 10 - axisW);
+        const dx = e.touches[0].clientX - st.startX;
+        const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
+        const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
+        st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
+        if (st.renderFn) st.renderFn();
+      } else if (e.touches.length === 2 && st.pinchStartDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 10) {
+          const ratio = st.pinchStartDist / dist;
+          st.viewCount = Math.max(12, Math.min(st.totalLen, Math.round(st.pinchStartCount * ratio)));
+          if (st.viewEnd === null) st.viewEnd = st.totalLen;
+          const minEnd = Math.min(st.totalLen, st.viewCount);
+          st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.viewEnd));
+          if (st.renderFn) st.renderFn();
+        }
+      }
+    }, { passive: false });
+    canvas.addEventListener("touchend", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (st && e.touches.length === 0) {
+        st.dragging = false;
+        st.pinchStartDist = 0;
+      }
+    });
+  }
+
+  function panActiveCharts(deltaRatio) {
+    panRegistry.forEach((st) => {
+      if (!st.totalLen) return;
+      const step = Math.max(3, Math.round(Math.min(st.viewCount, st.totalLen) * deltaRatio));
+      const cur = st.viewEnd ?? st.totalLen;
+      const minEnd = Math.min(st.totalLen, Math.min(st.viewCount, st.totalLen));
+      st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, cur + step));
+      if (st.renderFn) st.renderFn();
+    });
+  }
+
+  function resetAllPans() {
+    panRegistry.forEach((st) => {
+      st.viewEnd = st.totalLen || null;
+      if (st.renderFn) st.renderFn();
+    });
+  }
+
+  function setupCanvas(canvas, height = 360) {
+    if (!canvas || !canvas.parentElement) return null;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const width = Math.max(240, Math.floor(rect.width));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    return { ctx, width, height };
+  }
+
+  function parseWeightImportText(rawText) {
+    const lines = rawText.trim().split(/\r?\n/);
+    const entries = [];
+    if (rawText.trim().startsWith("[")) {
+      const arr = JSON.parse(rawText);
+      arr.forEach((item) => {
+        const date = item.date || item.DATE || item.dt;
+        const w = parseFloat(item.weight ?? item.weightKg ?? item.kg ?? item.value);
+        if (date && !Number.isNaN(w) && w > 20 && w < 250) {
+          entries.push({ date: String(date).slice(0, 10), weightKg: w });
+        }
+      });
+      return entries;
+    }
+
+    lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const dateMatch = trimmed.match(/(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+      if (!dateMatch) return;
+      const dateStr = `${dateMatch[1]}-${dateMatch[2].padStart(2, "0")}-${dateMatch[3].padStart(2, "0")}`;
+      const rest = trimmed.replace(dateMatch[0], "");
+      const numMatch = rest.match(/(\d{2,3}(?:\.\d{1,2})?)/);
+      if (numMatch) {
+        const w = parseFloat(numMatch[1]);
+        if (w > 20 && w < 250) entries.push({ date: dateStr, weightKg: w });
+      }
+    });
+    return entries;
+  }
+
+  function buildCombinedWeightSeries(state) {
+    const map = new Map();
+    (state.externalWeightHistory || []).forEach((item) => {
+      if (item.date && item.weightKg > 0) map.set(item.date, Number(item.weightKg));
+    });
+    state.dailyRecords.forEach((r) => {
+      const w = r.actuals?.healthcare?.weightKg;
+      if (w && w > 0) map.set(r.date, Number(w));
+    });
+    Object.values(state.partialRecords || {}).forEach((p) => {
+      const w = p.actuals?.healthcare?.weightKg;
+      if (w && w > 0) map.set(p.date, Number(w));
+    });
+    return Array.from(map.entries())
+      .map(([date, value]) => ({ date, value }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function aggregateSeries(series, tf) {
+    if (!series.length) return [];
+    const daily = series.map((pt, idx) => {
+      const open = idx === 0 ? pt.value : series[idx - 1].value;
+      const close = pt.value;
+      return { date: pt.date, open, high: Math.max(open, close), low: Math.min(open, close), close };
+    });
+    if (tf === "D") return daily;
+
+    const groups = new Map();
+    daily.forEach((b) => {
+      let key = b.date.slice(0, 7);
+      if (tf === "W") {
+        const d = new Date(b.date + "T09:00:00");
+        const sunday = new Date(d);
+        sunday.setDate(d.getDate() - d.getDay());
+        key = sunday.toISOString().slice(0, 10);
+      }
+      if (!groups.has(key)) {
+        groups.set(key, { date: b.date, open: b.open, high: b.high, low: b.low, close: b.close });
+      } else {
+        const g = groups.get(key);
+        g.high = Math.max(g.high, b.high);
+        g.low = Math.min(g.low, b.low);
+        g.close = b.close;
+      }
+    });
+    return Array.from(groups.values());
+  }
+
+  function calcSMA(vals, period) {
+    return vals.map((_, i) => {
+      if (i < period - 1) return null;
+      let s = 0;
+      for (let j = i - period + 1; j <= i; j++) s += vals[j];
+      return s / period;
+    });
+  }
+
+  function calcBB(closes, period = 20, mult = 2) {
+    const upper = [];
+    const lower = [];
+    for (let i = 0; i < closes.length; i++) {
+      if (i < period - 1) { upper.push(null); lower.push(null); continue; }
+      let sum = 0;
+      for (let j = i - period + 1; j <= i; j++) sum += closes[j];
+      const mean = sum / period;
+      let sq = 0;
+      for (let j = i - period + 1; j <= i; j++) sq += (closes[j] - mean) ** 2;
+      const std = Math.sqrt(sq / period);
+      upper.push(mean + mult * std);
+      lower.push(mean - mult * std);
+    }
+    return { upper, lower };
+  }
+
+  function calcIchimoku(bars, futureSlots) {
+    const total = bars.length + futureSlots;
+    const span1 = new Array(total).fill(null);
+    const span2 = new Array(total).fill(null);
+    const shift = Math.min(26, Math.max(6, Math.floor(bars.length * 0.25)));
+
+    function mid(endIdx, lookback) {
+      const startIdx = Math.max(0, endIdx - lookback + 1);
+      let hi = -Infinity;
+      let lo = Infinity;
+      for (let k = startIdx; k <= endIdx; k++) {
+        if (bars[k].high > hi) hi = bars[k].high;
+        if (bars[k].low < lo) lo = bars[k].low;
+      }
+      return (hi + lo) / 2;
+    }
+
+    for (let i = 0; i < bars.length; i++) {
+      if (i >= 8) {
+        const s1 = (mid(i, 9) + mid(i, Math.min(26, i + 1))) / 2;
+        const s2 = mid(i, Math.min(52, i + 1));
+        const target = i + shift;
+        if (target < total) {
+          span1[target] = s1;
+          span2[target] = s2;
+        }
+      }
+    }
+    return { span1, span2 };
+  }
+
+  function drawLineSlice(ctx, series, startIdx, endIdx, xAtLocal, yAt, color, width = 1.4) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    let started = false;
+    for (let g = startIdx; g < endIdx; g++) {
+      const v = series[g];
+      if (v === null || v === undefined || Number.isNaN(v)) { started = false; continue; }
+      const x = xAtLocal(g - startIdx);
+      const y = yAt(v);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * 체중 / Net Zero / 주식 변동용 차트:
+   * - 일간(D): 실선 + 이동평균선(5/21/55/120) (+ BB/일목 선택 가능)
+   * - 주간(W)/월간(M): OHLC 캔들 + 지표 (거래량·RSI 제외)
+   * - 좌우 드래그 팬 & 휠 확대/축소 지원
+   */
+  function drawIndicatorChart(canvas, series, opts = {}) {
+    if (!canvas) return;
+    const render = () => drawIndicatorChart(canvas, series, opts);
+    attachPanHandlers(canvas, render);
+
+    const tf = opts.tf || "D";
+    const unit = opts.unit || "";
+    const decimals = opts.decimals ?? 1;
+    const goalLine = opts.goalLine ?? null;
+    const indicators = opts.indicators || { ma: true, bb: true, ichimoku: true };
+    const bars = aggregateSeries(series, tf);
+
+    const setup = setupCanvas(canvas, opts.height || 380);
+    if (!setup) return;
+    const { ctx, width, height } = setup;
+
+    if (!bars.length) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "700 13px 'Paperlogy', sans-serif";
+      ctx.fillText("표시할 데이터가 없습니다.", 20, 40);
+      return;
+    }
+
+    if (!panRegistry.has(canvas.id)) {
+      panRegistry.set(canvas.id, { viewCount: Math.min(bars.length, 90), viewEnd: bars.length, totalLen: bars.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
+    }
+    const pst = panRegistry.get(canvas.id);
+    pst.renderFn = render;
+    if (pst.totalLen !== bars.length) {
+      pst.totalLen = bars.length;
+      pst.viewCount = Math.min(bars.length, tf === "D" ? (pst.viewCount || 90) : bars.length);
+      pst.viewEnd = bars.length;
+    }
+
+    const endIdx = Math.min(bars.length, Math.max(1, pst.viewEnd || bars.length));
+    const visCount = Math.min(endIdx, pst.viewCount || bars.length);
+    const startIdx = Math.max(0, endIdx - visCount);
+    const visibleBars = bars.slice(startIdx, endIdx);
+    const isAtLatest = endIdx === bars.length;
+    const futureSlots = (tf !== "D" && isAtLatest) ? (tf === "W" ? 4 : 2) : (indicators.ichimoku && isAtLatest ? 8 : 0);
+    const totalSlots = visibleBars.length + futureSlots;
+
+    const closes = bars.map((b) => b.close);
+    const ma5 = calcSMA(closes, 5);
+    const ma21 = calcSMA(closes, 21);
+    const ma55 = calcSMA(closes, 55);
+    const ma120 = calcSMA(closes, 120);
+    const bb = calcBB(closes, 20, 2);
+    const ichi = calcIchimoku(bars, 26);
+
+    const padLeft = 8;
+    const axisW = width < 420 ? 58 : 74;
+    const plotW = width - padLeft - axisW;
+    const axisX = padLeft + plotW;
+    const topY = 26;
+    const plotH = height - topY - 24;
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    let hiLocal = 0;
+    let loLocal = 0;
+
+    visibleBars.forEach((b, li) => {
+      const hiVal = tf === "D" ? b.close : b.high;
+      const loVal = tf === "D" ? b.close : b.low;
+      if (hiVal > maxV) { maxV = hiVal; hiLocal = li; }
+      if (loVal < minV) { minV = loVal; loLocal = li; }
+    });
+    if (indicators.bb) {
+      for (let g = startIdx; g < endIdx; g++) {
+        if (bb.upper[g] !== null) maxV = Math.max(maxV, bb.upper[g]);
+        if (bb.lower[g] !== null) minV = Math.min(minV, bb.lower[g]);
+      }
+    }
+    if (indicators.ichimoku) {
+      for (let g = startIdx; g < endIdx + futureSlots; g++) {
+        if (ichi.span1[g] != null) { maxV = Math.max(maxV, ichi.span1[g]); minV = Math.min(minV, ichi.span1[g]); }
+        if (ichi.span2[g] != null) { maxV = Math.max(maxV, ichi.span2[g]); minV = Math.min(minV, ichi.span2[g]); }
+      }
+    }
+    if (goalLine !== null) {
+      maxV = Math.max(maxV, goalLine);
+      minV = Math.min(minV, goalLine);
+    }
+
+    const span = Math.max(1e-3, maxV - minV);
+    minV -= span * 0.1;
+    maxV += span * 0.1;
+
+    const step = plotW / Math.max(1, totalSlots);
+    const xAtLocal = (li) => padLeft + step * li + step / 2;
+    const yAt = (v) => topY + ((maxV - v) / (maxV - minV)) * plotH;
+    const candleW = Math.max(2, Math.min(14, step * 0.6));
+
+    ctx.strokeStyle = "#dde3ec";
+    ctx.beginPath();
+    ctx.moveTo(axisX, 0);
+    ctx.lineTo(axisX, height);
+    ctx.stroke();
+
+    ctx.font = "700 10.5px 'Paperlogy', sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 5; i++) {
+      const val = minV + ((maxV - minV) * i) / 5;
+      const y = yAt(val);
+      ctx.strokeStyle = "#eef2f6";
+      ctx.beginPath();
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(axisX, y);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(decimals === 0 ? Math.round(val).toLocaleString() : val.toFixed(decimals), width - 6, y);
+    }
+
+    const stride = Math.max(1, Math.ceil(visibleBars.length / 5));
+    visibleBars.forEach((b, li) => {
+      if (li % stride === 0 || li === visibleBars.length - 1) {
+        const x = xAtLocal(li);
+        ctx.strokeStyle = "#eef2f6";
+        ctx.beginPath();
+        ctx.moveTo(x, topY);
+        ctx.lineTo(x, topY + plotH);
+        ctx.stroke();
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.fillText(b.date.slice(2).replace(/-/g, "."), x, height - 10);
+      }
+    });
+
+    if (goalLine !== null) {
+      const gy = yAt(goalLine);
+      ctx.save();
+      ctx.strokeStyle = "#10b981";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padLeft, gy);
+      ctx.lineTo(axisX, gy);
+      ctx.stroke();
+      ctx.fillStyle = "#059669";
+      ctx.textAlign = "left";
+      ctx.fillText(`목표 ${goalLine}${unit}`, padLeft + 4, gy - 8);
+      ctx.restore();
+    }
+
+    if (indicators.ichimoku) {
+      const { span1, span2 } = ichi;
+      const maxG = Math.min(span1.length - 1, endIdx + futureSlots - 1);
+      for (let g = startIdx; g < maxG; g++) {
+        if (span1[g] == null || span2[g] == null || span1[g + 1] == null || span2[g + 1] == null) continue;
+        const avg1 = (span1[g] + span1[g + 1]) / 2;
+        const avg2 = (span2[g] + span2[g + 1]) / 2;
+        ctx.fillStyle = avg1 >= avg2 ? "rgba(229, 77, 87, 0.20)" : "rgba(74, 144, 226, 0.22)";
+        ctx.beginPath();
+        ctx.moveTo(xAtLocal(g - startIdx), yAt(span1[g]));
+        ctx.lineTo(xAtLocal(g + 1 - startIdx), yAt(span1[g + 1]));
+        ctx.lineTo(xAtLocal(g + 1 - startIdx), yAt(span2[g + 1]));
+        ctx.lineTo(xAtLocal(g - startIdx), yAt(span2[g]));
+        ctx.closePath();
+        ctx.fill();
+      }
+      drawLineSlice(ctx, span1, startIdx, endIdx + futureSlots, xAtLocal, yAt, COLORS.span1, 1);
+      drawLineSlice(ctx, span2, startIdx, endIdx + futureSlots, xAtLocal, yAt, COLORS.span2, 1);
+    }
+
+    if (indicators.bb) {
+      drawLineSlice(ctx, bb.upper, startIdx, endIdx, xAtLocal, yAt, COLORS.bbUpper, 1.1);
+      drawLineSlice(ctx, bb.lower, startIdx, endIdx, xAtLocal, yAt, COLORS.bbLower, 1.1);
+    }
+
+    // 일간(D)이면 실선 + 이평선, 주/월이면 캔들 + 이평선
+    if (tf === "D") {
+      drawLineSlice(ctx, closes, startIdx, endIdx, xAtLocal, yAt, "#94a3b8", 1.5);
+    } else {
+      visibleBars.forEach((b, li) => {
+        const cx = xAtLocal(li);
+        const color = b.close >= b.open ? COLORS.up : COLORS.down;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx, yAt(b.high));
+        ctx.lineTo(cx, yAt(b.low));
+        ctx.stroke();
+        const yO = yAt(b.open);
+        const yC = yAt(b.close);
+        ctx.fillStyle = color;
+        ctx.fillRect(cx - candleW / 2, Math.min(yO, yC), candleW, Math.max(2, Math.abs(yO - yC)));
+      });
+    }
+
+    if (indicators.ma) {
+      drawLineSlice(ctx, ma120, startIdx, endIdx, xAtLocal, yAt, COLORS.ma120, 1.25);
+      drawLineSlice(ctx, ma55, startIdx, endIdx, xAtLocal, yAt, COLORS.ma55, 1.25);
+      drawLineSlice(ctx, ma21, startIdx, endIdx, xAtLocal, yAt, COLORS.ma21, 1.45);
+      drawLineSlice(ctx, ma5, startIdx, endIdx, xAtLocal, yAt, COLORS.ma5, 1.8);
+    }
+
+    const fmt = (v) => (decimals === 0 ? Math.round(v).toLocaleString() : v.toFixed(decimals));
+    const latest = visibleBars[visibleBars.length - 1];
+    const hiBar = visibleBars[hiLocal];
+    const loBar = visibleBars[loLocal];
+    if (hiBar) {
+      const hv = tf === "D" ? hiBar.close : hiBar.high;
+      const hx = xAtLocal(hiLocal);
+      ctx.fillStyle = "#c92a2a";
+      ctx.textAlign = hx > axisX - 140 ? "right" : "left";
+      ctx.fillText(`→ ${fmt(hv)}${unit} (${hiBar.date.slice(2).replace(/-/g, ".")})`, hx, Math.max(topY + 10, yAt(hv) - 8));
+    }
+    if (loBar) {
+      const lv = tf === "D" ? loBar.close : loBar.low;
+      const lx = xAtLocal(loLocal);
+      ctx.fillStyle = "#1d4ed8";
+      ctx.textAlign = lx < 150 ? "left" : "right";
+      ctx.fillText(`${fmt(lv)}${unit} (${loBar.date.slice(2).replace(/-/g, ".")}) ←`, lx, Math.min(topY + plotH - 8, yAt(lv) + 12));
+    }
+
+    const ly = yAt(latest.close);
+    ctx.fillStyle = latest.close >= latest.open ? COLORS.up : COLORS.down;
+    ctx.fillRect(axisX + 2, ly - 10, axisW - 5, 20);
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "right";
+    ctx.fillText(`${fmt(latest.close)}${unit}`, width - 7, ly);
+
+    ctx.textAlign = "left";
+    const legends = [
+      { t: tf === "D" ? "- 실선" : "- 캔들", c: "#475569", on: true },
+      { t: "- 5", c: COLORS.ma5, on: indicators.ma },
+      { t: "- 21", c: COLORS.ma21, on: indicators.ma },
+      { t: "- 55", c: COLORS.ma55, on: indicators.ma },
+      { t: "- 120", c: COLORS.ma120, on: indicators.ma },
+      { t: "- BB(20,2)", c: COLORS.bbUpper, on: indicators.bb },
+      { t: "- 일목구름", c: COLORS.span1, on: indicators.ichimoku }
+    ];
+    let lxPos = padLeft;
+    legends.forEach((lg) => {
+      ctx.fillStyle = lg.on ? lg.c : "#cbd5e1";
+      ctx.fillText(lg.t, lxPos, 12);
+      lxPos += ctx.measureText(lg.t).width + 8;
+    });
+  }
+
+  /**
+   * 순공시간 / 공부량 / 운동 볼륨용 깔끔한 막대 + 이동평균 꺾은선 차트 (일/주/월 + 좌우 팬 지원)
+   */
+  function drawBarLineChart(canvas, series, opts = {}) {
+    if (!canvas) return;
+    const render = () => drawBarLineChart(canvas, series, opts);
+    attachPanHandlers(canvas, render);
+
+    const tf = opts.tf || "D";
+    const unit = opts.unit || "";
+    const decimals = opts.decimals ?? 1;
+    const goalLine = opts.goalLine ?? null;
+    const barColor = opts.barColor || "#93c5fd";
+    const lineColor = opts.lineColor || "#2563eb";
+
+    // 일/주/월 합산 집계
+    let grouped = series.slice();
+    if (tf !== "D") {
+      const m = new Map();
+      series.forEach((pt) => {
+        let key = pt.date.slice(0, 7);
+        if (tf === "W") {
+          const d = new Date(pt.date + "T09:00:00");
+          const sun = new Date(d);
+          sun.setDate(d.getDate() - d.getDay());
+          key = sun.toISOString().slice(0, 10);
+        }
+        m.set(key, (m.get(key) || 0) + pt.value);
+      });
+      grouped = Array.from(m.entries()).map(([date, value]) => ({ date, value }));
+    }
+
+    const setup = setupCanvas(canvas, opts.height || 300);
+    if (!setup) return;
+    const { ctx, width, height } = setup;
+    if (!grouped.length) return;
+
+    if (!panRegistry.has(canvas.id)) {
+      panRegistry.set(canvas.id, { viewCount: Math.min(grouped.length, 40), viewEnd: grouped.length, totalLen: grouped.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
+    }
+    const pst = panRegistry.get(canvas.id);
+    pst.renderFn = render;
+    if (pst.totalLen !== grouped.length) {
+      pst.totalLen = grouped.length;
+      pst.viewCount = Math.min(grouped.length, tf === "D" ? 40 : grouped.length);
+      pst.viewEnd = grouped.length;
+    }
+
+    const endIdx = Math.min(grouped.length, Math.max(1, pst.viewEnd || grouped.length));
+    const visCount = Math.min(endIdx, pst.viewCount || grouped.length);
+    const startIdx = Math.max(0, endIdx - visCount);
+    const vis = grouped.slice(startIdx, endIdx);
+
+    const vals = grouped.map((g) => g.value);
+    const ma5 = calcSMA(vals, 5);
+
+    const pad = { l: 48, r: 16, t: 24, b: 26 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+
+    const maxV = Math.max(goalLine || 1, ...vis.map((v) => v.value), 1) * 1.15;
+    const step = plotW / Math.max(1, vis.length);
+    const barW = Math.max(4, Math.min(24, step * 0.56));
+    const yAt = (v) => pad.t + ((maxV - v) / maxV) * plotH;
+
+    ctx.font = "700 10.5px 'Paperlogy', sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 4; i++) {
+      const v = (maxV * i) / 4;
+      const y = yAt(v);
+      ctx.strokeStyle = "#eef2f6";
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(decimals === 0 ? Math.round(v).toLocaleString() : v.toFixed(decimals), pad.l - 6, y);
+    }
+
+    if (goalLine !== null && tf === "D") {
+      const gy = yAt(goalLine);
+      ctx.save();
+      ctx.strokeStyle = "#f59e0b";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, gy);
+      ctx.lineTo(pad.l + plotW, gy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const stride = Math.max(1, Math.ceil(vis.length / 6));
+    vis.forEach((pt, li) => {
+      const cx = pad.l + step * li + step / 2;
+      const yTop = yAt(pt.value);
+      ctx.fillStyle = barColor;
+      ctx.fillRect(cx - barW / 2, yTop, barW, pad.t + plotH - yTop);
+      if (li % stride === 0 || li === vis.length - 1) {
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.fillText(pt.date.slice(2).replace(/-/g, "."), cx, height - 10);
+      }
+    });
+
+    // 5기간 이동평균 꺾은선
+    drawLineSlice(ctx, ma5, startIdx, endIdx, (li) => pad.l + step * li + step / 2, yAt, lineColor, 2.0);
+
+    const latest = vis[vis.length - 1];
+    const fmt = (v) => (decimals === 0 ? Math.round(v).toLocaleString() : v.toFixed(decimals));
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#1e293b";
+    ctx.fillText(`최근: ${fmt(latest.value)}${unit} (선: 5기간 이동평균)`, pad.l, 11);
+  }
+
+  /**
+   * 인바디 3종 차트 (골격근량, 체지방률, 체지방량 + 4주 평균선 · 좌우 팬/줌 지원)
+   */
+  function drawInbodyLineChart(canvas, inbodyList, fieldKey, label, unit, lineColor) {
+    if (!canvas) return;
+    const render = () => drawInbodyLineChart(canvas, inbodyList, fieldKey, label, unit, lineColor);
+    attachPanHandlers(canvas, render);
+
+    const setup = setupCanvas(canvas, 210);
+    if (!setup) return;
+    const { ctx, width, height } = setup;
+    if (!inbodyList || !inbodyList.length) return;
+
+    if (!panRegistry.has(canvas.id)) {
+      panRegistry.set(canvas.id, { viewCount: inbodyList.length, viewEnd: inbodyList.length, totalLen: inbodyList.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
+    }
+    const pst = panRegistry.get(canvas.id);
+    pst.renderFn = render;
+    if (pst.totalLen !== inbodyList.length) {
+      pst.totalLen = inbodyList.length;
+      pst.viewCount = inbodyList.length;
+      pst.viewEnd = inbodyList.length;
+    }
+
+    const endIdx = Math.min(inbodyList.length, Math.max(1, pst.viewEnd || inbodyList.length));
+    const visCount = Math.min(endIdx, pst.viewCount || inbodyList.length);
+    const startIdx = Math.max(0, endIdx - visCount);
+
+    const vals = inbodyList.map((d) => Number(d[fieldKey] || 0));
+    const ma4w = vals.map((_, i) => {
+      const s = Math.max(0, i - 3);
+      const sl = vals.slice(s, i + 1);
+      return sl.reduce((a, b) => a + b, 0) / sl.length;
+    });
+
+    const visVals = vals.slice(startIdx, endIdx);
+    const visMa = ma4w.slice(startIdx, endIdx);
+    const minV = Math.min(...visVals, ...visMa) - 0.5;
+    const maxV = Math.max(...visVals, ...visMa) + 0.5;
+    const pad = { l: 42, r: 58, t: 22, b: 24 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+
+    const xAtLocal = (li) => pad.l + (visVals.length === 1 ? plotW / 2 : (li / (visVals.length - 1)) * plotW);
+    const yAt = (v) => pad.t + ((maxV - v) / (maxV - minV)) * plotH;
+
+    ctx.font = "700 10.5px 'Paperlogy', sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 3; i++) {
+      const v = minV + ((maxV - minV) * i) / 3;
+      const y = yAt(v);
+      ctx.strokeStyle = "#eef2f6";
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(v.toFixed(1), pad.l - 6, y);
+    }
+
+    drawLineSlice(ctx, vals, startIdx, endIdx, xAtLocal, yAt, lineColor, 1.8);
+    drawLineSlice(ctx, ma4w, startIdx, endIdx, xAtLocal, yAt, "#f59e0b", 2.0);
+
+    const stride = Math.max(1, Math.ceil(visVals.length / 4));
+    visVals.forEach((v, li) => {
+      const gi = startIdx + li;
+      if (visVals.length <= 24 || li === visVals.length - 1) {
+        ctx.fillStyle = lineColor;
+        ctx.beginPath();
+        ctx.arc(xAtLocal(li), yAt(v), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (li % stride === 0 || li === visVals.length - 1) {
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.fillText(inbodyList[gi].date.slice(2).replace(/-/g, "."), xAtLocal(li), height - 10);
+      }
+    });
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#1e293b";
+    const latest = visVals[visVals.length - 1];
+    const latestMa = visMa[visMa.length - 1];
+    ctx.font = "700 11px 'Paperlogy', sans-serif";
+    ctx.fillText(`${label} (4주평균 ${latestMa.toFixed(2)})`, pad.l, 11);
+
+    // 마지막 점 우측에 현재 체성분 수치 강조 (선 색상 · Paperlogy 9)
+    const lastX = xAtLocal(visVals.length - 1);
+    const lastY = yAt(latest);
+    ctx.fillStyle = lineColor;
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = "900 12px 'Paperlogy', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${latest.toFixed(1)}${unit}`, lastX + 7, lastY);
+  }
+
+  /**
+   * 경영지원: 월간 수면패턴 (우측 수면시간에서 'h' 단위 제거)
+   */
+  function drawMonthlySleepHeatmap(canvas, state, yearMonth) {
+    const [yStr, mStr] = yearMonth.split("-");
+    const year = parseInt(yStr, 10);
+    const month = parseInt(mStr, 10);
+    const daysInMonth = new Date(year, month, 0).getDate();
+
+    const rowH = 11;
+    const pad = { l: 40, r: 32, t: 20, b: 8 };
+    const totalH = pad.t + daysInMonth * rowH + pad.b;
+
+    const setup = setupCanvas(canvas, totalH);
+    if (!setup) return;
+    const { ctx, width } = setup;
+
+    const recMap = new Map();
+    state.dailyRecords.forEach((r) => recMap.set(r.date, r));
+    Object.values(state.partialRecords || {}).forEach((p) => recMap.set(p.date, p));
+
+    const plotW = width - pad.l - pad.r;
+    const colW = plotW / 48;
+
+    ctx.font = "700 10px 'Paperlogy', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#64748b";
+    for (let h = 0; h < 24; h += 2) {
+      const hourLabel = ((h + 1) % 24 || 24);
+      ctx.fillText(`${hourLabel}`, pad.l + h * 2 * colW + colW, 14);
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const rec = recMap.get(dStr);
+      const y = pad.t + (day - 1) * rowH;
+
+      ctx.fillStyle = "#475569";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${month}/${day}`, pad.l - 6, y + rowH / 2);
+
+      const slots = rec?.actuals?.infra?.sleepSlots || [];
+      const totalMin = rec?.actuals?.infra?.totalSleepMinutes || 0;
+
+      for (let col = 0; col < 48; col++) {
+        const x = pad.l + col * colW;
+        const active = !!slots[col];
+        ctx.fillStyle = active ? (totalMin < 240 ? "#e5404b" : "#2563eb") : "#f1f5f9";
+        ctx.fillRect(x + 0.5, y + 1, Math.max(1, colW - 1), rowH - 2);
+      }
+
+      if (rec) {
+        ctx.fillStyle = totalMin < 240 ? "#e5404b" : "#1e293b";
+        ctx.textAlign = "left";
+        ctx.fillText(`${(totalMin / 60).toFixed(1)}`, pad.l + plotW + 6, y + rowH / 2);
+      }
+    }
+  }
+
+  /**
+   * 경영지원: 매출 / 영업이익 / 당기순이익 추이 도트 차트 (확정치 실원 · 추정/목표 빈원)
+   */
+  function drawInfraEarningsChart(canvas, items, metricLabel) {
+    if (!canvas) return;
+    const setup = setupCanvas(canvas, 300);
+    if (!setup) return;
+    const { ctx, width, height } = setup;
+    if (!items || !items.length) return;
+
+    const vals = items.map((d) => d.value);
+    const minVal = Math.min(0, ...vals);
+    const maxVal = Math.max(...vals, 1);
+    const span = Math.max(1, maxVal - minVal);
+    const yMin = minVal - span * 0.12;
+    const yMax = maxVal + span * 0.18;
+
+    const pad = { l: 54, r: 24, t: 22, b: 28 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+    const xAt = (i) => pad.l + (items.length === 1 ? plotW / 2 : (i / (items.length - 1)) * plotW);
+    const yAt = (v) => pad.t + ((yMax - v) / (yMax - yMin)) * plotH;
+
+    // 가로 눈금선
+    ctx.font = "700 10.5px 'Paperlogy', sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 4; i++) {
+      const v = yMin + ((yMax - yMin) * i) / 4;
+      const y = yAt(v);
+      ctx.strokeStyle = "#eef2f6";
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      const eok = v / 100000000;
+      ctx.fillText(Math.abs(eok) >= 0.1 ? `${eok.toFixed(1)}억` : `${Math.round(v / 10000)}만`, pad.l - 6, y);
+    }
+
+    // 마지막 추정/목표 점 위치 수직 점선
+    const lastIdx = items.length - 1;
+    const lx = xAt(lastIdx);
+    ctx.save();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(lx, pad.t);
+    ctx.lineTo(lx, pad.t + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    // 연결 선 (은은하게)
+    ctx.save();
+    ctx.strokeStyle = "#fed7aa";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    items.forEach((it, i) => {
+      const x = xAt(i);
+      const y = yAt(it.value);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // 도트 & X축 라벨
+    items.forEach((it, i) => {
+      const x = xAt(i);
+      const y = yAt(it.value);
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      if (it.isEstimate) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = "#64748b";
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "#f97316";
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(it.label, x, height - 18);
+    });
+  }
+
+  return {
+    parseWeightImportText,
+    buildCombinedWeightSeries,
+    drawIndicatorChart,
+    drawBarLineChart,
+    drawInbodyLineChart,
+    drawMonthlySleepHeatmap,
+    drawInfraEarningsChart,
+    panActiveCharts,
+    resetAllPans
+  };
+})();

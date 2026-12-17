@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#1428a0" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%231428a0'/%3E%3Cpath d='M36 132 L78 88 L108 114 L156 60' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M124 60 H156 V92' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <title>HSPC</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 좌측 사이드바 -->
+    <aside class="sidebar">
+      <div>
+        <div class="brand-box">
+          <div class="brand-row">
+            <span class="brand-mark">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
+            </span>
+            <div class="brand-title">HSPC</div>
+          </div>
+        </div>
+        <nav class="nav-list" id="main-nav">
+          <div class="nav-group-label">DAILY</div>
+          <button class="nav-item active" data-view="view-dashboard">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+            대시보드
+          </button>
+          <button class="nav-item" data-view="view-input">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            데이터 입력
+            <span class="nav-badge" id="nav-missing-count" style="display:none;">0</span>
+          </button>
+          <button class="nav-item" data-view="view-plan">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/></svg>
+            계획
+          </button>
+          <button class="nav-item" data-view="view-study">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            학습
+          </button>
+          <button class="nav-item" data-view="view-workout">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.5 6.5h11"/><path d="M6.5 17.5h11"/><path d="M4 10v4"/><path d="M20 10v4"/><path d="M7 8v8"/><path d="M17 8v8"/><path d="M7 12h10"/></svg>
+            운동
+          </button>
+          <button class="nav-item" data-view="view-calendar">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            일정
+          </button>
+
+          <div class="nav-group-label">ANALYTICS · IR</div>
+          <button class="nav-item" data-view="view-analytics">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            핵심 지표
+          </button>
+          <button class="nav-item" data-view="view-finance">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8m8 4H8m2-8H8"/></svg>
+            재무제표
+          </button>
+          <button class="nav-item" data-view="view-reports">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/></svg>
+            실적 · 리포트
+          </button>
+
+          <div class="nav-group-label">SYSTEM</div>
+          <button class="nav-item" data-view="view-settings">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            설정
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div id="hdr-mode-badge" class="badge badge-neutral">일간 평시</div>
+        <div id="sync-status-label" style="margin-top:6px;font-size:11px;color:var(--text-muted);">로컬 저장</div>
+      </div>
+    </aside>
+
+    <!-- 우측 메인 -->
+    <main class="main-content">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">대시보드</h1>
+          <p class="page-subtitle" id="hdr-week-label">2026년 12월 3주차</p>
+        </div>
+        <div class="header-controls">
+          <div class="pill-select tabular" id="hdr-today-date">기준일 2026-12-16</div>
+          <div class="pill-select tabular">발행주식 <span id="hdr-shares">813,778주</span></div>
+          <button class="timer-toggle-btn tabular" id="btn-toggle-timer-drawer" title="우측 공부 타이머 열기/닫기">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>타이머</span>
+            <strong id="timer-mini-clock">00:00:00</strong>
+          </button>
+        </div>
+      </header>
+
+      <!-- 미입력 알림 배너 -->
+      <div class="missing-banner" id="missing-banner" style="display:none;">
+        <div>
+          <div class="missing-title" id="missing-banner-title">미입력 데이터 알림</div>
+          <div class="missing-sub">날짜를 클릭하면 입력 화면으로 이동합니다.</div>
+        </div>
+        <div class="missing-pills" id="missing-pills"></div>
+      </div>
+
+      <!-- 4개 핵심 KPI 요약 카드 -->
+      <section class="kpi-row tabular">
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">현재 주가 (<span id="kpi-price-date">12-10</span>)</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="hdr-price">17,470원</span>
+              <span class="kpi-delta text-down" id="hdr-change">▼0.57%</span>
+            </div>
+          </div>
+          <div class="kpi-icon-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">시가총액</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="hdr-mcap">142.2억</span>
+              <span class="kpi-delta text-muted" id="hdr-buyback">813,778주</span>
+            </div>
+          </div>
+          <div class="kpi-icon-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">주간 순공시간</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="kpi-rnd-pct">55%</span>
+              <span class="kpi-delta text-muted" id="kpi-rnd-sub">11h 4m / 20h</span>
+            </div>
+          </div>
+          <div class="kpi-icon-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div>
+            <div class="kpi-label">EPS / PER</div>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="hdr-per">1.98x</span>
+              <span class="kpi-delta text-muted" id="hdr-eps">EPS 8,811원</span>
+            </div>
+          </div>
+          <div class="kpi-icon-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: 대시보드 -->
+      <section class="view-section active" id="view-dashboard">
+        <!-- 듀오링고 감성 일일 학습 모멘텀 & 스트릭 바 -->
+        <div class="momentum-strip" id="momentum-strip">
+          <div class="momentum-left">
+            <span class="streak-badge tabular" id="duo-streak-badge">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.7 3.2-1.2 5.4-2.8 7.1C7.6 10.8 7 12.2 7 14a5 5 0 0 0 10 0c0-2.5-1.5-4.8-3-6.5-.2 1.4-.9 2.4-2 3 1-2.5 1.1-5.5 0-8.5z"/></svg>
+              <span id="duo-streak-text">연속 40일 기록</span>
+            </span>
+            <div>
+              <div class="momentum-copy" id="duo-greeting">오늘도 좋은 성과를 만들어 보세요</div>
+              <div class="momentum-sub" id="duo-sub">매일의 순공시간과 기록이 HSPC 기업가치를 끌어올립니다.</div>
+            </div>
+          </div>
+          <div class="momentum-right">
+            <div class="duo-progress-wrap">
+              <div class="duo-progress-meta tabular"><span>오늘 순공 목표</span><strong id="duo-study-meta">0h 0m / 4h</strong></div>
+              <div class="duo-progress-track"><div class="duo-progress-fill" id="duo-study-bar" style="width:0%;"></div></div>
+            </div>
+            <button class="btn btn-energy btn-sm" id="btn-duo-timer">타이머 켜기</button>
+            <button class="btn btn-primary btn-sm" id="btn-duo-input">오늘 실적 입력 →</button>
+          </div>
+        </div>
+
+        <div class="dashboard-split">
+          <div class="card">
+            <div class="chart-toolbar">
+              <h2 class="card-title">주가 차트</h2>
+              <div class="indicator-toggles">
+                <label><input type="checkbox" id="chk-ind-ma" checked /> 이동평균(5/21/55/120)</label>
+                <label><input type="checkbox" id="chk-ind-bb" checked /> 볼린저밴드(20,2)</label>
+                <label><input type="checkbox" id="chk-ind-ichi" checked /> 일목균형표</label>
+              </div>
+            </div>
+
+            <div class="chart-frame">
+              <canvas id="ohlcv-canvas"></canvas>
+              <div class="chart-tooltip" id="chart-tooltip"></div>
+            </div>
+
+            <div class="chart-tf-bar">
+              <div class="btn-row">
+                <div class="tf-pills" id="tf-pills">
+                  <button class="tf-btn" data-tf="5m">5분</button>
+                  <button class="tf-btn active" data-tf="D">일</button>
+                  <button class="tf-btn" data-tf="W">주</button>
+                  <button class="tf-btn" data-tf="M">월</button>
+                </div>
+                <button class="btn btn-sm" id="chart-pan-left" title="과거로 이동">◀</button>
+                <button class="btn btn-sm" id="chart-pan-right" title="최근으로 이동">▶</button>
+                <button class="btn btn-sm" id="chart-pan-latest">최신</button>
+              </div>
+              <span class="page-subtitle" id="chart-preview-caption">드래그·휠로 기간 이동</span>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">주간 KPI 진행률</h2></div>
+              <div id="kpi-gauges"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">다가오는 주요 일정</h2>
+                <button class="btn btn-sm" id="btn-dash-goto-cal">전체 →</button>
+              </div>
+              <div class="activity-list" id="dashboard-upcoming-events"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">최근 시세 로그</h2></div>
+              <div class="activity-list" id="history-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: 데이터 입력 (상단 단독 + 5열 2행) -->
+      <section class="view-section" id="view-input">
+        <div class="top-control-bar">
+          <div class="top-control-fields">
+            <div class="field">
+              <label>대상 일자</label>
+              <input type="date" id="pm-date" />
+            </div>
+            <div class="field" style="min-width:240px;">
+              <label>민감도 설정</label>
+              <select id="pm-rerating-trigger">
+                <option value="AUTO">자동 감지 (발표 직후 특례 자동 전환)</option>
+                <option value="NONE">일간 평시 고정</option>
+                <option value="WEEKLY_EARNINGS">주간 결산 직후 특례</option>
+                <option value="MONTHLY_EARNINGS">월간 어닝 리레이팅</option>
+                <option value="QUARTERLY_EARNINGS">분기 구조적 리레이팅</option>
+              </select>
+            </div>
+            <div id="pm-shock-badge" style="padding-bottom:6px;"></div>
+          </div>
+
+          <div class="btn-row">
+            <div style="text-align:right;margin-right:8px;">
+              <div class="tabular" style="font-size:14.5px;font-weight:900;" id="live-preview-price">예상 종가 17,470원</div>
+              <div class="page-subtitle tabular" id="live-preview-ohlc"></div>
+            </div>
+            <button class="btn btn-sm" id="btn-open-parser">텍스트 불러오기</button>
+          </div>
+        </div>
+
+        <div class="subcard" id="parser-drawer" style="display:none;margin-bottom:10px;">
+          <h3>일일 공시 텍스트 파서 <button class="btn btn-sm" id="btn-close-parser">닫기</button></h3>
+          <textarea id="parser-textarea" placeholder="기존 일간 실적발표 텍스트를 붙여넣으세요..."></textarea>
+          <div class="btn-row" style="margin-top:8px;">
+            <input type="file" id="parser-file" accept=".txt" style="width:auto;" />
+            <button class="btn btn-primary btn-sm" id="btn-run-parse">파싱 적용</button>
+          </div>
+        </div>
+
+        <!-- 1행: 주간 가이던스 (5열 · 수정 잠금, 실적발표 탭에서 제시 시 갱신) -->
+        <div class="matrix-section-head">
+          <h3>주간 가이던스 <span class="badge badge-neutral" style="margin-left:6px;">실적발표 확정 시 갱신</span></h3>
+          <button class="btn btn-sm" id="btn-goto-guidance">실적발표에서 가이던스 수정 →</button>
+        </div>
+        <div class="matrix-5col">
+          <div class="col-card is-guidance is-locked">
+            <div class="col-card-title">1. R&D</div>
+            <div class="field"><label>주간 목표 (p)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-rnd-pages" disabled /></div>
+            <div class="field"><label>주간 순공 (시간)</label><input type="text" inputmode="decimal" id="wg-rnd-study-min" disabled /></div>
+            <div class="field"><label>일일 순공 기준 (시간)</label><input type="text" inputmode="decimal" id="wg-rnd-daily-min" disabled /></div>
+          </div>
+
+          <div class="col-card is-guidance is-locked">
+            <div class="col-card-title">2. 헬스케어</div>
+            <div class="field"><label>주간 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-hc-volume" disabled /></div>
+            <div class="field"><label>일일 칼로리 (kcal)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-hc-kcal" disabled /></div>
+            <div class="field"><label>일일 단백질 (g)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-hc-protein" disabled /></div>
+          </div>
+
+          <div class="col-card is-guidance is-locked">
+            <div class="col-card-title">3. 자산관리</div>
+            <div class="field"><label>주간 지출 한도 (원)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-fin-limit" disabled /></div>
+          </div>
+
+          <div class="col-card is-guidance is-locked">
+            <div class="col-card-title">4. 미디어</div>
+            <div class="field"><label>미디어 목표</label><input type="text" id="wg-media-note" disabled /></div>
+          </div>
+
+          <div class="col-card is-guidance is-locked">
+            <div class="col-card-title">5. 경영지원</div>
+            <div class="field"><label>최소 수면 (시간)</label><input type="text" inputmode="decimal" id="wg-infra-min-sleep" disabled /></div>
+            <div class="field"><label>최대 수면 (시간)</label><input type="text" inputmode="decimal" id="wg-infra-max-sleep" disabled /></div>
+            <div class="field"><label>규칙성 목표 (점)</label><input type="text" inputmode="numeric" class="comma-input" id="wg-infra-reg" disabled /></div>
+          </div>
+        </div>
+
+        <!-- 2행: 일간 실적 입력 (5열) -->
+        <div class="matrix-section-head">
+          <h3>일간 실적 입력</h3>
+        </div>
+        <div class="matrix-5col">
+          <div class="col-card">
+            <div class="col-card-title">1. R&D</div>
+            <div class="field"><label>가이던스 (p)</label><input type="text" inputmode="numeric" class="comma-input" id="in-rnd-guidance" /></div>
+            <div class="field">
+              <label>완료 (p)</label>
+              <input type="text" inputmode="numeric" class="comma-input req-field" id="in-rnd-completed" placeholder="미입력" />
+              <div class="field-error">완료 페이지를 입력하세요.</div>
+            </div>
+            <div class="field">
+              <label>순공시간</label>
+              <div class="field-row" style="margin-bottom:0;">
+                <input type="text" inputmode="numeric" class="comma-input req-field" id="in-rnd-hours" placeholder="시간" />
+                <input type="text" inputmode="numeric" class="comma-input req-field" id="in-rnd-mins" placeholder="분" />
+              </div>
+              <div class="field-error">순공시간을 입력하세요.</div>
+            </div>
+          </div>
+
+          <div class="col-card">
+            <div class="col-card-title">2. 헬스케어</div>
+            <div class="field"><label>운동 여부</label><select id="in-hc-worked"><option value="true">O</option><option value="false">X</option></select></div>
+            <div class="field"><label>루틴명</label><input type="text" id="in-hc-routine" placeholder="Push / Pull / Legs" /></div>
+            <div class="field"><label>총 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-volume" /></div>
+            <div class="field"><label>상체 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-upper" /></div>
+            <div class="field"><label>체중 (kg)</label><input type="text" inputmode="decimal" class="decimal-input req-field" id="in-hc-weight" placeholder="68.8" /></div>
+            <div class="field"><label>칼로리 (kcal)</label><input type="text" inputmode="numeric" class="comma-input req-field" id="in-hc-kcal" placeholder="미입력" /></div>
+            <div class="field-row" style="grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:0;">
+              <div class="field" style="margin-bottom:0;"><label>탄(g)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-carb" /></div>
+              <div class="field" style="margin-bottom:0;"><label>단(g)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-prot" /></div>
+              <div class="field" style="margin-bottom:0;"><label>지(g)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-fat" /></div>
+            </div>
+          </div>
+
+          <div class="col-card">
+            <div class="col-card-title">3. 자산관리</div>
+            <div class="field"><label>수입 (원)</label><input type="text" inputmode="numeric" class="comma-input req-field" id="in-fin-income" placeholder="미입력" /></div>
+            <div class="field"><label>지출 (원)</label><input type="text" inputmode="numeric" class="comma-input req-field" id="in-fin-expense" placeholder="미입력" /></div>
+            <div class="field"><label>고정비 (원)</label><input type="text" inputmode="numeric" class="comma-input" id="in-fin-fixed" /></div>
+            <div class="field">
+              <label>주식 변동 (원)</label>
+              <input type="text" inputmode="numeric" class="comma-signed req-field" id="in-fin-stock" placeholder="미입력 (+/-)" />
+              <div class="field-error">주식 변동을 입력하세요.</div>
+            </div>
+            <div class="field"><label>예금 (원)</label><input type="text" inputmode="numeric" class="comma-signed" id="in-fin-deposit" /></div>
+            <div class="field"><label>아르바이트 (분)</label><input type="text" inputmode="numeric" class="comma-input" id="in-fin-parttime" /></div>
+          </div>
+
+          <div class="col-card">
+            <div class="col-card-title">4. 미디어</div>
+            <div class="field"><label>작업 여부</label><select id="in-media-worked"><option value="false">X</option><option value="true">O</option></select></div>
+            <div class="field"><label>작업 내용</label><input type="text" id="in-media-work" placeholder="작업 내용" /></div>
+          </div>
+
+          <div class="col-card">
+            <div class="col-card-title">5. 경영지원</div>
+            <div class="field">
+              <label>수면 타임블럭 (30분 단위)</label>
+              <div class="sleep-picker-wrap">
+                <div class="sleep-slot-grid" id="sleep-slot-grid"></div>
+                <div class="sleep-summary-line tabular">
+                  <span>총 수면: <strong id="sleep-calc-hours">0.0</strong></span>
+                  <span>규칙성: <strong id="sleep-calc-reg">0.0</strong></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="krds-action-bar">
+          <button class="btn" id="btn-clear-draft">초기화</button>
+          <div class="btn-row">
+            <button class="btn" id="btn-save-partial">임시저장</button>
+            <button class="btn btn-primary" id="btn-commit-day">실적 확정 및 주가 반영</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: 핵심 지표 (사업부별 탭 + 팬/줌 지원) -->
+      <section class="view-section" id="view-analytics">
+        <div class="chart-toolbar" style="margin-bottom:10px;">
+          <div class="div-tabs" id="analytics-div-tabs" style="margin-bottom:0;">
+            <button class="div-tab-btn active" data-div="div-rnd">R&D</button>
+            <button class="div-tab-btn" data-div="div-hc">헬스케어</button>
+            <button class="div-tab-btn" data-div="div-fin">자산관리</button>
+            <button class="div-tab-btn" data-div="div-media">미디어</button>
+            <button class="div-tab-btn" data-div="div-infra">경영지원</button>
+          </div>
+          <div class="btn-row">
+            <div class="tf-pills" id="perf-tf-pills">
+              <button class="tf-btn active" data-ptf="D">일</button>
+              <button class="tf-btn" data-ptf="W">주</button>
+              <button class="tf-btn" data-ptf="M">월</button>
+            </div>
+            <button class="btn btn-sm" id="perf-pan-left">◀</button>
+            <button class="btn btn-sm" id="perf-pan-right">▶</button>
+            <button class="btn btn-sm" id="perf-pan-latest">최신</button>
+            <div class="indicator-toggles">
+              <label><input type="checkbox" id="pchk-ma" checked /> 이평(5/21/55/120)</label>
+              <label><input type="checkbox" id="pchk-bb" checked /> BB(20,2)</label>
+              <label><input type="checkbox" id="pchk-ichi" checked /> 일목균형표</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- R&D: 순공시간 & 공부량 (막대+이평 꺾은선) -->
+        <div class="div-pane active" id="div-rnd">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">순공시간 (시간)</h2></div>
+              <div class="chart-frame"><canvas id="perf-rnd-study"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">공부량 (페이지)</h2></div>
+              <div class="chart-frame"><canvas id="perf-rnd-pages"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 헬스케어: 체중(좌 넓게) + 인바디 3종 세로(우) + 운동 볼륨 -->
+        <div class="div-pane" id="div-hc">
+          <div class="grid-2" style="grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr);margin-bottom:14px;">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">체중 추이 (kg)</h2>
+                <span class="page-subtitle">일간: 실선 + 이동평균선 · 주/월: 봉차트 (드래그·휠 이동)</span>
+              </div>
+              <div class="chart-frame"><canvas id="perf-hc-weight"></canvas></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">인바디 체성분</h2>
+                <button class="btn btn-sm" id="btn-toggle-inbody-add">+ 인바디 추가</button>
+              </div>
+              <div class="subcard" id="inbody-add-drawer" style="display:none;margin-bottom:10px;">
+                <div class="top-control-fields">
+                  <div class="field"><label>측정일</label><input type="date" id="ib-date" /></div>
+                  <div class="field"><label>골격근량(kg)</label><input type="text" inputmode="decimal" id="ib-muscle" /></div>
+                  <div class="field"><label>체지방량(kg)</label><input type="text" inputmode="decimal" id="ib-fatkg" /></div>
+                  <div class="field"><label>체지방률(%)</label><input type="text" inputmode="decimal" id="ib-fatpct" /></div>
+                  <button class="btn btn-primary btn-sm" id="btn-save-inbody">저장</button>
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div class="chart-frame"><canvas id="perf-ib-muscle"></canvas></div>
+                <div class="chart-frame"><canvas id="perf-ib-fatpct"></canvas></div>
+                <div class="chart-frame"><canvas id="perf-ib-fatkg"></canvas></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">운동 볼륨 (kg)</h2></div>
+            <div class="chart-frame"><canvas id="perf-hc-volume"></canvas></div>
+          </div>
+        </div>
+
+        <!-- 자산관리: 예적금 + Net Zero & 주식 변동 좌우 2열 배치 -->
+        <div class="div-pane" id="div-fin">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-header">
+              <h2 class="card-title">예적금 현황</h2>
+              <span class="page-subtitle" id="savings-asof-label">기준일 2026-12-16</span>
+            </div>
+            <div class="grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;" id="savings-cards"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">누적 Net Zero 추이 (원)</h2></div>
+              <div class="chart-frame"><canvas id="perf-fin-net"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">주식 변동 추이 (원)</h2></div>
+              <div class="chart-frame"><canvas id="perf-fin-stock"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 미디어 -->
+        <div class="div-pane" id="div-media">
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">미디어 현황</h2></div>
+            <p class="page-subtitle">YouTube Studio 외부 계정 연동은 보류 중입니다.</p>
+          </div>
+        </div>
+
+        <!-- 경영지원: 월간 수면패턴(축소) + 매출/영업이익/당기순이익 실적 추이 -->
+        <div class="div-pane" id="div-infra">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">월간 수면패턴</h2>
+                <input type="month" id="sleep-month-picker" style="width:auto;" />
+              </div>
+              <div class="chart-frame" style="padding:6px;"><canvas id="perf-sleep-heatmap"></canvas></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">실적 추이</h2>
+                <span class="page-subtitle tabular" id="infra-fin-asof">2026.12.16 기준</span>
+              </div>
+              <div class="chart-toolbar" style="margin-bottom:8px;">
+                <div class="tf-pills" id="infra-fin-metric-pills">
+                  <button class="tf-btn active" data-im="revenue">매출</button>
+                  <button class="tf-btn" data-im="operatingProfit">영업이익</button>
+                  <button class="tf-btn" data-im="netIncome">당기순이익</button>
+                </div>
+                <div class="tf-pills" id="infra-fin-tf-pills">
+                  <button class="tf-btn active" data-itf="W">주간</button>
+                  <button class="tf-btn" data-itf="M">월간</button>
+                  <button class="tf-btn" data-itf="Y">연간</button>
+                </div>
+              </div>
+              <div class="rep-linked-box" id="infra-fin-summary" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;"></div>
+              <div class="chart-frame"><canvas id="perf-infra-earnings"></canvas></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: 재무제표 -->
+      <section class="view-section" id="view-finance">
+        <div class="fin-period-bar">
+          <span class="fin-period-label">조회 기간</span>
+          <div class="tf-pills" id="fin-scope-pills">
+            <button class="tf-btn active" data-fin-scope="50W">50W</button>
+            <button class="tf-btn" data-fin-scope="4Q">4Q</button>
+          </div>
+        </div>
+
+        <div class="grid-2 finance-cards-grid" style="margin-bottom:14px;">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">손익계산서</h2>
+              <span class="badge badge-neutral" id="fin-scope-badge">50W</span>
+            </div>
+            <table class="data-table tabular" id="weekly-is-table"><tbody></tbody></table>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">재무상태 및 투자지표</h2>
+              <span class="badge badge-neutral">실시간</span>
+            </div>
+            <table class="data-table tabular" id="weekly-metrics-table"><tbody></tbody></table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2 class="card-title">확정 주차별 실적 요약 (45W~49W 확정분)</h2></div>
+          <table class="data-table tabular" id="weekly-history-table">
+            <thead><tr><th>주차</th><th>매출액</th><th>영업이익</th><th>당기순이익</th><th>기말 현금 잔고</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 6: 실적 · 리포트 -->
+      <section class="view-section" id="view-reports">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">실적발표 발행</h2></div>
+            <div class="field-row">
+              <div class="field">
+                <label>공시 구분</label>
+                <select id="rep-period-type">
+                  <option value="주간">주간 실적발표</option>
+                  <option value="인바디">인바디 실적발표</option>
+                  <option value="월간">월간 실적발표</option>
+                  <option value="분기">분기 실적발표</option>
+                  <option value="연간">연간 실적발표</option>
+                </select>
+              </div>
+              <div class="field"><label>공시 라벨</label><input type="text" id="rep-label" placeholder="예: 2026년 12월 2주차 (50W)" /></div>
+            </div>
+
+            <!-- 인바디 실적발표 선택 시 신규 측정치 입력란 -->
+            <div class="subcard" id="rep-inbody-inputs" style="display:none;margin-bottom:10px;">
+              <h3>인바디 측정치 입력</h3>
+              <div class="rep-guidance-grid cols-4">
+                <div class="field"><label>측정일</label><input type="date" id="rep-ib-date" /></div>
+                <div class="field"><label>골격근량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-muscle" placeholder="예: 32.0" /></div>
+                <div class="field"><label>체지방률 (%)</label><input type="text" inputmode="decimal" id="rep-ib-fatpct" placeholder="예: 19.2" /></div>
+                <div class="field"><label>체지방량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-fatkg" placeholder="예: 13.3" /></div>
+              </div>
+            </div>
+
+            <!-- D-1 컨센서스 & 재무제표 확정치(또는 인바디) 연동 요약 -->
+            <div class="rep-linked-grid" id="rep-linked-panel"></div>
+
+            <!-- 사업부별 코멘트 (CEO 코멘트 상단) -->
+            <div class="subcard" style="margin-bottom:10px;">
+              <h3 id="rep-cmt-section-title">사업부별 코멘트</h3>
+              <div class="rep-cmt-grid">
+                <div class="field" id="rep-cmt-wrap-rnd"><label>1. R&D</label><input type="text" id="rep-cmt-rnd" placeholder="순공시간 및 진도 리뷰" /></div>
+                <div class="field" id="rep-cmt-wrap-hc"><label>2. 헬스케어</label><input type="text" id="rep-cmt-hc" placeholder="운동 볼륨 · 식단 · 체중 리뷰" /></div>
+                <div class="field" id="rep-cmt-wrap-fin"><label>3. 자산관리</label><input type="text" id="rep-cmt-fin" placeholder="지출 · 변동현금흐름 리뷰" /></div>
+                <div class="field" id="rep-cmt-wrap-media"><label>4. 미디어</label><input type="text" id="rep-cmt-media" placeholder="작업/업로드 리뷰" /></div>
+                <div class="field" id="rep-cmt-wrap-infra" style="grid-column:1 / -1;"><label>5. 경영지원</label><input type="text" id="rep-cmt-infra" placeholder="수면 시간 · 규칙성 리뷰" /></div>
+              </div>
+            </div>
+
+            <!-- CEO 코멘트 (사업부별 코멘트 하단) -->
+            <div class="field">
+              <label id="rep-ceo-label">CEO 코멘트</label>
+              <textarea id="rep-ceo-comment" placeholder="전반적 실적 총평 및 핵심 메시지..."></textarea>
+            </div>
+
+            <!-- 차기 가이던스 제시 (확정 시 주간 가이던스에 자동 반영) -->
+            <div class="subcard" id="rep-guidance-section" style="margin-bottom:12px;">
+              <h3 id="rep-gd-section-title">차기 가이던스 제시 <span class="badge badge-neutral" id="rep-gd-badge">확정 시 자동 반영</span></h3>
+              <div class="rep-guidance-groups">
+                <div class="rep-guidance-div" id="rep-gd-rnd">
+                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">1. R&D</span></div>
+                  <div class="rep-guidance-grid">
+                    <div class="field"><label>주간 목표 (p)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-rnd-pages" /></div>
+                    <div class="field"><label>주간 순공 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-study-min" /></div>
+                    <div class="field"><label>일일 기준 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-daily-min" /></div>
+                  </div>
+                </div>
+
+                <div class="rep-guidance-div" id="rep-gd-hc">
+                  <div class="rep-guidance-div-head">
+                    <span class="rep-guidance-div-title">2. 헬스케어 <span id="rep-diet-weight-info" style="font-weight:400;color:var(--text-muted);"></span></span>
+                    <button type="button" class="btn btn-sm" id="btn-calc-diet-guidance" style="height:24px;padding:0 8px;font-size:11px;">식단 자동계산</button>
+                  </div>
+                  <div class="rep-guidance-grid cols-4" style="margin-bottom:8px;">
+                    <div class="field"><label>주간 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-volume" /></div>
+                    <div class="field"><label>칼로리 (kcal)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-kcal" /></div>
+                    <div class="field"><label>단백질 (g)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-protein" /></div>
+                    <div class="field"><label>탄/지 (g)</label><input type="text" id="rep-wg-hc-carb-fat" disabled /></div>
+                  </div>
+                </div>
+
+                <div class="rep-guidance-div" id="rep-gd-finmedia">
+                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">3. 자산관리 · 4. 미디어</span></div>
+                  <div class="rep-guidance-grid cols-2">
+                    <div class="field"><label>주간 지출 한도 (원)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-fin-limit" /></div>
+                    <div class="field"><label>미디어 목표</label><input type="text" id="rep-wg-media-note" /></div>
+                  </div>
+                </div>
+
+                <div class="rep-guidance-div" id="rep-gd-infra">
+                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">5. 경영지원</span></div>
+                  <div class="rep-guidance-grid">
+                    <div class="field"><label>최소 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-min-sleep" /></div>
+                    <div class="field"><label>최대 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-max-sleep" /></div>
+                    <div class="field"><label>규칙성 목표 (점)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-infra-reg" /></div>
+                  </div>
+                </div>
+
+                <div class="rep-guidance-div" id="rep-gd-macro" style="display:none;">
+                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title" id="rep-macro-gd-title">중장기 전략 가이던스</span></div>
+                  <div class="field" style="margin-bottom:0;">
+                    <textarea id="rep-macro-guidance-note" placeholder="차기 월간/분기/연간 핵심 목표 및 전략 가이던스..."></textarea>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button class="btn btn-primary btn-sm" id="btn-publish-earnings">실적발표 확정</button>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">증권가 리포트</h2>
+              <div class="btn-row">
+                <select id="rep-broker-mode" style="width:auto;height:32px;">
+                  <option value="consensus">D-1 증권가 예상치</option>
+                  <option value="close">일일 장 마감 리포트</option>
+                </select>
+                <button class="btn btn-sm" id="btn-copy-close-report">복사</button>
+              </div>
+            </div>
+            <div class="report-box" id="close-report-text" style="max-height:540px;"></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px;">
+          <div class="card-header"><h2 class="card-title">발행된 실적발표 이력</h2></div>
+          <div id="published-reports-list" class="page-subtitle">발행된 실적발표가 없습니다.</div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: 일정 -->
+      <section class="view-section" id="view-calendar">
+        <div class="card">
+          <div class="cal-header">
+            <div class="btn-row">
+              <button class="btn btn-sm" id="cal-prev-month">&lt;</button>
+              <h2 class="card-title tabular" id="cal-month-title" style="min-width:104px;text-align:center;">2026년 12월</h2>
+              <button class="btn btn-sm" id="cal-next-month">&gt;</button>
+              <button class="btn btn-sm" id="cal-go-today">오늘</button>
+            </div>
+            <div class="btn-row">
+              <span class="cal-ev ir">인바디/주간</span>
+              <span class="cal-ev ir-major">월간/분기/연간</span>
+              <span class="cal-ev consensus">예상치 리포트</span>
+              <span class="cal-ev macro">금통위/FOMC</span>
+              <button class="btn btn-primary btn-sm" id="btn-open-add-event">+ 일정 추가</button>
+            </div>
+          </div>
+
+          <div class="subcard" id="cal-add-drawer" style="display:none;margin-bottom:12px;">
+            <h3>새 일정 추가 <button class="btn btn-sm" id="btn-close-add-event">닫기</button></h3>
+            <div class="top-control-fields">
+              <div class="field"><label>일자</label><input type="date" id="cal-new-date" /></div>
+              <div class="field" style="min-width:220px;"><label>제목</label><input type="text" id="cal-new-title" /></div>
+              <div class="field">
+                <label>구분</label>
+                <select id="cal-new-type"><option value="custom">기타</option><option value="ir">IR</option><option value="macro">거시경제</option></select>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-save-cal-event">저장</button>
+            </div>
+          </div>
+
+          <div class="cal-grid" id="cal-grid"></div>
+
+          <div class="subcard" id="cal-day-detail" style="margin-top:12px;">
+            <h3 id="cal-selected-title">선택 일자 일정</h3>
+            <div id="cal-selected-list" class="page-subtitle"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: 계획 (연간 만다라트 + 주요 일정 + 분기>월간>주간 세분화) -->
+      <section class="view-section" id="view-plan">
+        <div class="plan-top-bar">
+          <div class="btn-row">
+            <select id="plan-year-select" style="width:auto;font-weight:700;">
+              <option value="2027" selected>2027년</option>
+              <option value="2028">2028년</option>
+              <option value="2029">2029년</option>
+              <option value="2030">2030년</option>
+            </select>
+            <div class="div-tabs" id="plan-sub-tabs" style="margin-bottom:0;">
+              <button class="div-tab-btn active" data-plan-pane="plan-pane-manda">만다라트 (Y)</button>
+              <button class="div-tab-btn" data-plan-pane="plan-pane-cascade">분기 · 월간 · 주간</button>
+              <button class="div-tab-btn" data-plan-pane="plan-pane-daily">일간 가이드 (D)</button>
+              <button class="div-tab-btn" data-plan-pane="plan-pane-habits">습관 트래커</button>
+            </div>
+          </div>
+          <div class="manda-legend" id="plan-div-legend">
+            <span class="manda-leg-item"><i style="background:#2563eb;"></i>R&D (1·2)</span>
+            <span class="manda-leg-item"><i style="background:#10b981;"></i>헬스케어 (3·4)</span>
+            <span class="manda-leg-item"><i style="background:#8b5cf6;"></i>경영지원 (5·8)</span>
+            <span class="manda-leg-item"><i style="background:#f59e0b;"></i>미디어 (7)</span>
+            <span class="manda-leg-item"><i style="background:#e11d48;"></i>자산관리 (6)</span>
+          </div>
+        </div>
+
+        <!-- 달성 통계 요약 -->
+        <div class="plan-stats-bar tabular" id="plan-stats-bar"></div>
+
+        <!-- 하위 탭 1: 9x9 만다라트 -->
+        <div class="div-pane active" id="plan-pane-manda">
+          <div class="card" style="margin-bottom:12px;">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title" id="plan-manda-title">2027 만다라트 계획표</h2>
+                <div class="page-subtitle" id="plan-manda-sub">좌측 상단부터 시계방향 1-2-3-4-5-8-7-6 · 셀 클릭 시 편집 및 Q/M/W 계획 연결</div>
+              </div>
+              <div class="tf-pills" id="plan-type-filter">
+                <button class="tf-btn active" data-mtype="all">전체</button>
+                <button class="tf-btn" data-mtype="kpi">정량 KPI</button>
+                <button class="tf-btn" data-mtype="habit">습관·운영</button>
+                <button class="tf-btn" data-mtype="milestone">마일스톤</button>
+              </div>
+            </div>
+
+            <div class="manda-outer-grid" id="manda-grid"></div>
+          </div>
+
+          <!-- 선택 셀 상세 편집 & 하위 계획 전송 패널 -->
+          <div class="card" id="plan-cell-editor" style="display:none;">
+            <div class="card-header" style="margin-bottom:10px;">
+              <h2 class="card-title" id="plan-editor-heading">항목 편집</h2>
+              <button class="btn btn-sm" id="btn-close-plan-editor">닫기</button>
+            </div>
+            <div class="rep-guidance-grid cols-4" style="margin-bottom:10px;">
+              <div class="field" style="grid-column:span 2;"><label>목표 / 항목명</label><input type="text" id="pe-text" /></div>
+              <div class="field">
+                <label>유형 구분</label>
+                <select id="pe-type">
+                  <option value="kpi">정량 KPI (수치 달성)</option>
+                  <option value="habit">습관 · 상시 운영</option>
+                  <option value="milestone">마일스톤 (완료 과제)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>달성률 (<span id="pe-prog-val">0</span>%)</label>
+                <input type="range" id="pe-progress" min="0" max="100" step="5" value="0" style="padding:0;" />
+              </div>
+            </div>
+            <div class="field"><label>세부 실행 메모 / 실적발표·가이던스 연결 메모</label><input type="text" id="pe-memo" placeholder="구체적 실행 기준 또는 가이던스 반영 메모..." /></div>
+            <div id="pe-live-kpi-box" class="page-subtitle" style="margin-bottom:10px;display:none;"></div>
+            <div class="btn-row" style="justify-content:space-between;">
+              <div class="btn-row">
+                <select id="pe-send-level" style="width:auto;height:32px;">
+                  <option value="Q1">1Q 분기계획으로 복사</option>
+                  <option value="Q2">2Q 분기계획으로 복사</option>
+                  <option value="Q3">3Q 분기계획으로 복사</option>
+                  <option value="Q4">4Q 분기계획으로 복사</option>
+                  <option value="M">선택 월간계획으로 복사</option>
+                  <option value="W">선택 주간계획으로 복사</option>
+                </select>
+                <button class="btn btn-sm" id="btn-pe-send-cascade">하위 계획에 추가</button>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-pe-save">변경 저장</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 하위 탭 2: 분기 > 월간 > 주간 구조도 (칸 생성 · 연결선 · 정량 KPI 자동집계) -->
+        <div class="div-pane" id="plan-pane-cascade">
+          <div class="card">
+            <div class="plan-tree-toolbar">
+              <div class="btn-row">
+                <div class="tf-pills" id="plan-q-pills">
+                  <button class="tf-btn active" data-pq="Q1">1Q</button>
+                  <button class="tf-btn" data-pq="Q2">2Q</button>
+                  <button class="tf-btn" data-pq="Q3">3Q</button>
+                  <button class="tf-btn" data-pq="Q4">4Q</button>
+                </div>
+                <select id="plan-m-select" style="width:auto;height:32px;"></select>
+                <select id="plan-w-select" style="width:auto;height:32px;"></select>
+              </div>
+              <div class="btn-row">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                  <input type="checkbox" id="chk-plan-active-week-only" style="width:auto;" />
+                  이번 주 연결만 보기
+                </label>
+                <button class="btn btn-sm" id="btn-plan-fill-master" title="비어있는 분기/월간/주간을 2027 마스터 플랜으로 자동 채웁니다">마스터 보충</button>
+                <button class="btn btn-sm" id="btn-q-to-report">분기→가이던스</button>
+                <button class="btn btn-sm" id="btn-m-to-report">월간→가이던스</button>
+                <button class="btn btn-sm" id="btn-w-to-report">주간→코멘트</button>
+              </div>
+            </div>
+
+            <div class="plan-pillar-filter" id="plan-pillar-filter">
+              <button class="tf-btn active" data-pf="all">전체</button>
+              <button class="tf-btn" data-pf="1">1. PSAT+헌법</button>
+              <button class="tf-btn" data-pf="2">2. 기상학</button>
+              <button class="tf-btn" data-pf="3">3. 운동</button>
+              <button class="tf-btn" data-pf="4">4. 식단</button>
+              <button class="tf-btn" data-pf="5">5. 휴식</button>
+              <button class="tf-btn" data-pf="6">6. 자산</button>
+              <button class="tf-btn" data-pf="7">7. 신야적지</button>
+              <button class="tf-btn" data-pf="8">8. 계획</button>
+            </div>
+
+            <div class="plan-node-creator">
+              <select id="plan-node-level" style="width:82px;height:34px;">
+                <option value="Q">분기</option>
+                <option value="M">월간</option>
+                <option value="W">주간</option>
+              </select>
+              <select id="plan-node-pillar" style="width:146px;height:34px;">
+                <option value="1">● 1. PSAT+헌법</option>
+                <option value="2">● 2. 기상학</option>
+                <option value="3">● 3. 운동</option>
+                <option value="4">● 4. 식단</option>
+                <option value="5">● 5. 휴식</option>
+                <option value="6">● 6. 자산</option>
+                <option value="7">● 7. 신야적지</option>
+                <option value="8">● 8. 계획</option>
+              </select>
+              <input type="text" id="plan-node-text" placeholder="목표/계획 내용 입력..." style="flex:1;min-width:160px;height:34px;" />
+              <input type="number" id="plan-node-kpi-target" min="0" placeholder="KPI 목표(선택)" style="width:110px;height:34px;" />
+              <input type="text" id="plan-node-kpi-unit" placeholder="단위(p/회)" style="width:82px;height:34px;" />
+              <button class="btn btn-primary btn-sm" id="btn-plan-node-add" style="height:34px;">+ 칸 생성</button>
+            </div>
+
+            <div class="plan-link-banner" id="plan-link-banner" style="display:none;">
+              <span id="plan-link-banner-text">연결할 하위 칸을 클릭하세요.</span>
+              <button class="btn btn-sm" id="btn-cancel-link">취소</button>
+            </div>
+
+            <div class="plan-tree-board" id="plan-tree-board">
+              <svg class="plan-tree-svg" id="plan-tree-svg"></svg>
+              <div class="plan-tree-cols" id="plan-tree-grid">
+                <div class="plan-tree-col-head" style="grid-column:1;grid-row:1;">분기 <span class="badge badge-neutral" id="plan-cnt-q">0</span></div>
+                <div class="plan-tree-col-head" style="grid-column:2;grid-row:1;">월간 <span class="badge badge-neutral" id="plan-cnt-m">0</span></div>
+                <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 <span class="badge badge-neutral" id="plan-cnt-w">0</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 하위 탭 3: 일간 실행 가이드 (선택 주차 월~일 자동 분배 · 고정일정 반영 · 피드백 루프) -->
+        <div class="div-pane" id="plan-pane-daily">
+          <div class="card" style="margin-bottom:12px;">
+            <div class="plan-tree-toolbar" style="margin-bottom:12px;">
+              <div class="btn-row">
+                <h2 class="card-title" id="plan-daily-heading">2026년 12월 · 51주차 일간 실행 가이드</h2>
+                <span class="badge badge-neutral" id="plan-daily-fixed-badge">아르바이트 일 13:15~21:30 · 운동 월화수금토 저녁</span>
+              </div>
+              <div class="btn-row">
+                <select id="plan-daily-m-select" style="width:auto;height:32px;"></select>
+                <select id="plan-daily-w-select" style="width:auto;height:32px;"></select>
+              </div>
+            </div>
+
+            <!-- 오늘의 핵심 액션 요약 -->
+            <div class="daily-today-hero" id="plan-daily-today-hero"></div>
+
+            <!-- 월~일 7일 실행 보드 -->
+            <div class="daily-week-grid" id="plan-daily-grid"></div>
+          </div>
+
+          <!-- 단계별 계획(Y/Q/M/W/D) 주간 피드백 메모 -->
+          <div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div>
+                <h2 class="card-title">주간 실행 피드백 (Y/Q/M/W/D 루프)</h2>
+                <div class="page-subtitle">이번 주 일정의 과부하·병목·개선점을 기록해 다음 주 가이던스에 반영합니다.</div>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-plan-daily-fb-save">피드백 저장</button>
+            </div>
+            <textarea id="plan-daily-feedback" rows="3" placeholder="예: 목요일 운동 휴식일에 헌법 진도가 가장 잘 나감 / 일요일 알바 후에는 복습 대신 바로 수면 고정..."></textarea>
+          </div>
+        </div>
+
+        <!-- 하위 탭 4: 습관 · 상시 트래커 (만다라트 습관형 21개 분리 관리) -->
+        <div class="div-pane" id="plan-pane-habits">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title">자동 연동 습관 (최근 7일 실적 자동 집계)</h2>
+                <div class="page-subtitle">일간 데이터 입력(식단·수면·자산)과 자동으로 연동되어 달성률이 계산됩니다.</div>
+              </div>
+              <span class="badge badge-info" id="plan-habit-auto-badge">자동 연동 7개</span>
+            </div>
+            <div class="habit-section-grid" id="plan-habits-auto-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title">주간 상시 습관 체크 (월~일)</h2>
+                <div class="page-subtitle">만다라트 습관형 과제를 분기/월간/주간 트리에서 분리해 깔끔하게 트래킹합니다.</div>
+              </div>
+              <span class="badge badge-neutral tabular" id="plan-habit-week-label">2026-12-W51</span>
+            </div>
+            <div class="habit-section-grid" id="plan-habits-manual-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8.5: 학습 (듀오링고형 헌법·PSAT·기상학 내장 학습관) -->
+      <section class="view-section" id="view-study">
+        <div class="plan-stats-bar tabular" id="study-stats-bar"></div>
+
+        <!-- 인터랙티브 레슨 플레이어 (학습 시작 시 표시) -->
+        <div class="card study-player-card" id="study-player-card" style="display:none;margin-bottom:14px;">
+          <div style="display:flex;justify-content:flex-end;margin-bottom:6px;">
+            <button class="btn btn-sm" id="btn-study-close-player">종료</button>
+          </div>
+          <div id="study-player-body"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:12px;">
+          <div class="plan-tree-toolbar" style="margin-bottom:10px;">
+            <div class="div-tabs" id="study-track-tabs" style="margin-bottom:0;"></div>
+            <div class="btn-row">
+              <button class="btn btn-sm" id="btn-study-wrong-review">오답 집중 복습</button>
+            </div>
+          </div>
+          <div class="page-subtitle" id="study-track-desc" style="margin-bottom:12px;"></div>
+          <div class="study-unit-grid" id="study-unit-grid"></div>
+        </div>
+
+        <!-- 나만의 판례·기출·오답 문항 추가 -->
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div>
+              <h2 class="card-title">문항 직접 추가 (최신판례 · 오답 아카이브)</h2>
+              <div class="page-subtitle">1월 최신판례 특강이나 오답노트 내용을 추가하면 앱에서 계속 반복 복습할 수 있습니다.</div>
+            </div>
+          </div>
+          <div class="rep-guidance-grid cols-4" style="margin-bottom:8px;">
+            <div class="field"><label>유닛</label><select id="study-add-unit"></select></div>
+            <div class="field">
+              <label>유형</label>
+              <select id="study-add-type">
+                <option value="ox">OX 퀴즈</option>
+                <option value="recall">서술형 키워드 인출</option>
+              </select>
+            </div>
+            <div class="field" style="grid-column:span 2;"><label>정답 (OX는 O/X, 서술형은 핵심 키워드)</label><input type="text" id="study-add-ans" placeholder="O 또는 핵심 키워드..." /></div>
+          </div>
+          <div class="field"><label>문제 / 지문</label><input type="text" id="study-add-q" placeholder="판례 지문이나 기상학 개념 질문을 입력하세요..." /></div>
+          <div class="field"><label>해설 (선택)</label><input type="text" id="study-add-exp" placeholder="간단한 해설 또는 판례 번호..." /></div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button class="btn btn-primary btn-sm" id="btn-study-add-q">+ 학습 덱에 추가</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 10: 운동 트래커 (2026 9th Routine · Top/Back-off 70% · 휴식 타이머) -->
+      <section class="view-section" id="view-workout">
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header" style="margin-bottom:10px;">
+            <div>
+              <h2 class="card-title">2026 9th Routine · 운동 트래커</h2>
+              <div class="page-subtitle">루틴을 선택하면 직전 기록이 자동 로드되며, TOP 세트 중량 입력 시 BO(70%)가 자동 계산됩니다.</div>
+            </div>
+          </div>
+          <div class="wo-routine-pills" id="wo-routine-pills"></div>
+        </div>
+
+        <div class="wo-summary-strip tabular" id="wo-summary-strip">
+          <div class="wo-sum-box">
+            <div class="wo-sum-lbl">현재 루틴</div>
+            <div class="wo-sum-val" id="wo-sum-routine">루틴 선택 대기</div>
+          </div>
+          <div class="wo-sum-box">
+            <div class="wo-sum-lbl">총 볼륨</div>
+            <div class="wo-sum-val" id="wo-sum-vol">0 kg</div>
+          </div>
+          <div class="wo-sum-box">
+            <div class="wo-sum-lbl">상체 볼륨</div>
+            <div class="wo-sum-val" id="wo-sum-upper">0 kg</div>
+          </div>
+          <div class="wo-sum-box">
+            <div class="wo-sum-lbl">완료 세트</div>
+            <div class="wo-sum-val" id="wo-sum-sets">0 / 0 세트</div>
+          </div>
+          <div class="wo-sum-box">
+            <div class="wo-sum-lbl">경과 시간</div>
+            <div class="wo-sum-val" id="wo-sum-elapsed">00:00</div>
+          </div>
+        </div>
+
+        <div class="card" id="wo-session-empty" style="text-align:center;padding:32px 16px;margin-bottom:14px;">
+          <div style="font-family:var(--font-display);font-size:17px;margin-bottom:6px;">오늘 수행할 루틴을 선택하세요</div>
+          <div class="page-subtitle">Pull · Push · Legs · Upper · Lower 중 하나를 누르면 종목과 직전 기록이 즉시 불러와집니다.</div>
+        </div>
+
+        <div id="wo-session-body" class="wo-session-body"></div>
+
+        <div class="wo-session-actions" id="wo-session-actions" style="display:none;">
+          <div class="btn-row">
+            <button class="btn btn-sm" id="btn-wo-add-exercise">+ 종목 추가</button>
+            <button class="btn btn-sm" id="btn-wo-cancel-session">세션 취소</button>
+          </div>
+          <button class="btn btn-primary" id="btn-wo-finish-session">운동 종료 및 실적·계획 자동 반영</button>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-header"><h2 class="card-title">최근 완료 운동 기록</h2></div>
+          <div id="wo-history-list" class="wo-history-list"></div>
+        </div>
+
+        <!-- 하단 고정 휴식 타이머 바 -->
+        <div class="wo-rest-bar" id="wo-rest-bar" style="display:none;">
+          <div class="wo-rest-bar-top">
+            <div class="wo-rest-info">
+              <span class="wo-rest-title" id="wo-rest-label">휴식 중</span>
+              <strong class="wo-rest-clock tabular" id="wo-rest-time">1:30</strong>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-sm" id="btn-wo-rest-dec">-15s</button>
+              <button class="btn btn-sm" id="btn-wo-rest-inc">+15s</button>
+              <button class="btn btn-sm" id="btn-wo-rest-pause">일시정지</button>
+              <button class="btn btn-primary btn-sm" id="btn-wo-rest-skip">스킵</button>
+            </div>
+          </div>
+          <div class="wo-rest-track"><div class="wo-rest-fill" id="wo-rest-fill" style="width:100%;"></div></div>
+        </div>
+      </section>
+
+      <!-- VIEW 9: 설정 (과거 체중/인바디 임포트, 백업, 서버 동기화 안내) -->
+      <section class="view-section" id="view-settings">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">데이터 백업 및 복구</h2></div>
+            <div class="btn-row" style="margin-bottom:12px;">
+              <button class="btn btn-primary btn-sm" id="btn-export-json">JSON 백업</button>
+              <label class="btn btn-sm" style="margin:0;">
+                JSON 복원
+                <input type="file" id="btn-import-json" accept=".json" style="display:none;" />
+              </label>
+              <button class="btn btn-sm" id="btn-reset-seed">초기 데이터 복구</button>
+              <button class="btn btn-energy btn-sm" id="btn-pwa-install" style="display:none;">앱 설치 (PWA)</button>
+            </div>
+            <div class="page-subtitle" id="settings-sync-info"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">과거 데이터 일괄 가져오기</h2></div>
+            <div class="field">
+              <label>과거 체중 (CSV/JSON: 예 2019-08-11, 55.4)</label>
+              <textarea id="weight-import-text" placeholder="2019-08-11, 55.4"></textarea>
+            </div>
+            <div class="btn-row" style="margin-bottom:12px;">
+              <input type="file" id="weight-import-file" accept=".csv,.txt,.json" style="width:auto;" />
+              <button class="btn btn-primary btn-sm" id="btn-run-weight-import">체중 데이터 병합</button>
+            </div>
+            <div class="field">
+              <label>과거 인바디 표 붙여넣기 (날짜, 골격근량, 체지방량, 체지방률)</label>
+              <textarea id="inbody-import-text" placeholder="2026-10-26, 31.2, 13.9, 20.1"></textarea>
+            </div>
+            <button class="btn btn-sm" id="btn-run-inbody-import">인바디 데이터 병합</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 우측 도킹 공부 타이머 패널 (모든 메뉴에서 상시 표시·조작 가능) -->
+    <aside class="timer-drawer" id="timer-drawer">
+      <div class="timer-drawer-head">
+        <h2 class="card-title">공부 타이머</h2>
+        <button class="btn btn-sm" id="btn-close-timer-drawer">닫기</button>
+      </div>
+
+      <div class="timer-hero" style="padding:14px 10px;margin-bottom:12px;">
+        <div class="subject-pills" id="timer-subject-pills">
+          <button class="subj-btn active" data-subj="헌법">헌법</button>
+          <button class="subj-btn" data-subj="언어논리">언어논리</button>
+          <button class="subj-btn" data-subj="자료해석">자료해석</button>
+          <button class="subj-btn" data-subj="상황판단">상황판단</button>
+          <button class="subj-btn" data-subj="기상역학">기상역학</button>
+          <button class="subj-btn" data-subj="일기분석및예보법">일기분석및예보법</button>
+          <button class="subj-btn" data-subj="물리기상학">물리기상학</button>
+          <button class="subj-btn" data-subj="계획">계획</button>
+        </div>
+        <div class="page-subtitle" id="timer-active-subj-label">선택 과목: 헌법</div>
+        <div class="timer-clock tabular" id="timer-clock-display" style="font-size:36px;margin:8px 0;">00:00:00</div>
+        <div class="btn-row" style="justify-content:center;">
+          <button class="btn btn-primary btn-sm" id="btn-timer-start">시작</button>
+          <button class="btn btn-sm" id="btn-timer-stop" disabled>종료</button>
+          <button class="btn btn-sm" id="btn-timer-apply-rnd" title="오늘 타이머에 저장된 누적 공부시간을 데이터 입력 탭의 오늘 R&D 순공시간(시/분)에 자동 합산 기입합니다.">R&D 반영</button>
+        </div>
+        <div class="btn-row" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-strong);justify-content:center;flex-wrap:wrap;gap:4px;">
+          <select id="timer-manual-subj" style="width:auto;height:30px;font-size:11.5px;">
+            <option value="헌법">헌법</option>
+            <option value="언어논리">언어논리</option>
+            <option value="자료해석">자료해석</option>
+            <option value="상황판단">상황판단</option>
+            <option value="기상역학">기상역학</option>
+            <option value="일기분석및예보법">일기분석및예보법</option>
+            <option value="물리기상학">물리기상학</option>
+            <option value="계획">계획</option>
+          </select>
+          <input type="number" id="timer-manual-hours" min="0" max="24" placeholder="시" style="width:54px;height:30px;" />
+          <input type="number" id="timer-manual-mins" min="0" max="59" placeholder="분" style="width:54px;height:30px;" />
+          <button class="btn btn-sm" id="btn-timer-manual-add" style="height:30px;">추가</button>
+        </div>
+      </div>
+
+      <div class="subcard" style="margin-bottom:10px;">
+        <h3>오늘 과목별 누적 순공시간</h3>
+        <table class="data-table tabular" id="timer-subject-summary"><tbody></tbody></table>
+      </div>
+      <div class="subcard">
+        <h3>오늘 학습 세션 기록</h3>
+        <div id="timer-logs-list" class="activity-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="js/weightSeed.js"></script>
+  <script src="js/plan2027Master.js"></script>
+  <script src="js/planSeed.js"></script>
+  <script src="js/constPastDb1.js"></script>
+  <script src="js/constPastDb2.js"></script>
+  <script src="js/meteorologyPastDb.js"></script>
+  <script src="js/studySubnoteRenderer.js"></script>
+  <script src="js/subnotesConst.js"></script>
+  <script src="js/subnotesMet.js"></script>
+  <script src="js/studyData.js"></script>
+  <script src="js/study.js"></script>
+  <script src="js/models.js"></script>
+  <script src="js/valuationEngine.js"></script>
+  <script src="js/intraday.js"></script>
+  <script src="js/templates.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/perfCharts.js"></script>
+  <script src="js/calendar.js"></script>
+  <script src="js/plan.js"></script>
+  <script src="js/workoutData.js"></script>
+  <script src="js/workout.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,505 @@
+/**
+ * HSPC Corp. Valuation, Sensitivity, Excel Accounting & Missing Data Detector
+ */
+window.HSPC = window.HSPC || {};
+
+window.HSPC.Engine = (function () {
+  const C = window.HSPC.CONSTANTS;
+  const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  function clamp(val, min, max) {
+    return Math.max(min, Math.min(max, val));
+  }
+
+  function roundTick10(price) {
+    return Math.max(100, Math.round(price / C.KRX_TICK) * C.KRX_TICK);
+  }
+
+  function avoidDoubleZero(n) {
+    let val = Math.round(n);
+    if (val === 0) return 13;
+    if (Math.abs(val) % 100 === 0) {
+      val += val >= 0 ? 17 : -17;
+    }
+    return val;
+  }
+
+  function seededPseudoRandom(seedStr) {
+    let h = 2166136261;
+    for (let i = 0; i < seedStr.length; i++) {
+      h ^= seedStr.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return ((h >>> 0) % 10000) / 10000;
+  }
+
+  // 엑셀 BYCOL 수면 규칙성 공식:
+  // 각 30분 타임블럭(48열)별 7일간 출현 비율 평균 * 100 (단, 7일 중 한 번도 수면하지 않은 열은 제외)
+  function computeSleepRegularityFromSlots(recordsSlice, currentSlots) {
+    const matrix = [];
+    (recordsSlice || []).slice(-6).forEach((r) => {
+      if (Array.isArray(r.actuals?.infra?.sleepSlots) && r.actuals.infra.sleepSlots.length === 48) {
+        matrix.push(r.actuals.infra.sleepSlots);
+      }
+    });
+    if (Array.isArray(currentSlots) && currentSlots.length === 48) {
+      matrix.push(currentSlots);
+    }
+    if (!matrix.length) return 50;
+
+    const daysCount = matrix.length;
+    let colSum = 0;
+    let activeCols = 0;
+    for (let col = 0; col < 48; col++) {
+      let cnt = 0;
+      for (let row = 0; row < daysCount; row++) {
+        if (matrix[row][col]) cnt += 1;
+      }
+      if (cnt > 0) {
+        colSum += cnt / daysCount;
+        activeCols += 1;
+      }
+    }
+    return activeCols > 0 ? Number(((colSum / activeCols) * 100).toFixed(1)) : 0;
+  }
+
+  // 0. 오늘 기준 미입력 / 부분입력 날짜 탐지기
+  function detectMissingEntries(dailyRecords, partialRecords, todayStr) {
+    const closedMap = new Map(dailyRecords.map((r) => [r.date, r]));
+    const partialMap = partialRecords || {};
+    const missingList = [];
+
+    // 기준 시작일: 2026-11-01부터 어제(todayStr - 1일)까지 스캔 (당일 미입력은 익일부터 알림)
+    const cursor = new Date(C.IPO_DATE + "T09:00:00");
+    const end = new Date(todayStr + "T09:00:00");
+
+    while (cursor < end) {
+      const y = cursor.getFullYear();
+      const m = String(cursor.getMonth() + 1).padStart(2, "0");
+      const d = String(cursor.getDate()).padStart(2, "0");
+      const dateStr = `${y}-${m}-${d}`;
+      const dow = DAYS[cursor.getDay()];
+
+      const closed = closedMap.get(dateStr);
+      const partial = partialMap[dateStr];
+
+      if (!closed) {
+        const missingFields = [];
+        if (partial) {
+          const a = partial.actuals;
+          if (a.rnd.completedPages === null || a.rnd.completedPages === undefined) missingFields.push("R&D 페이지");
+          if (a.rnd.studyMinutes === null || a.rnd.studyMinutes === undefined) missingFields.push("순공시간");
+          if (a.finance.stockDelta === null || a.finance.stockDelta === undefined) missingFields.push("주식변동");
+          missingFields.push("주가 미확정");
+        } else {
+          missingFields.push("전체 일간 실적 미입력");
+        }
+
+        missingList.push({
+          date: dateStr,
+          dayOfWeek: dow,
+          isToday: dateStr === todayStr,
+          isPartial: !!partial,
+          missingFields
+        });
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    return missingList;
+  }
+
+  // 민감도 자동 판정 (PDF 2: 상위 시간 단위 실적발표 직후 개장일 특례 자동 반영)
+  function resolveSensitivityTrigger(dateStr, manualTrigger) {
+    if (manualTrigger && manualTrigger !== "AUTO") return manualTrigger;
+    if (!dateStr) return "NONE";
+    const d = new Date(dateStr + "T09:00:00");
+    const month = d.getMonth() + 1;
+    const day = d.getDate();
+    const dow = d.getDay(); // 0=일(토요일 주간 결산 직후 개장일)
+
+    // 분기 직후 개장일 (1/1, 4/1, 7/1, 10/1)
+    if (day === 1 && (month === 1 || month === 4 || month === 7 || month === 10)) {
+      return "QUARTERLY_EARNINGS";
+    }
+    // 월간 직후 개장일 (매월 1일)
+    if (day === 1) {
+      return "MONTHLY_EARNINGS";
+    }
+    // 주간 결산(토요일) 직후 개장일 (매주 일요일)
+    if (dow === 0) {
+      return "WEEKLY_EARNINGS";
+    }
+    return "NONE";
+  }
+
+  // 1. 장전 시황 (Pre-Market) 시뮬레이션
+  function evaluatePreMarket(draft, prevClose, weeklyGuidance, company) {
+    const infra = draft.actuals.infra;
+    const totalSleep = Number(infra.totalSleepMinutes || 0);
+    const infraShock = totalSleep > 0 && totalSleep < C.SLEEP_SHOCK_THRESHOLD_MIN;
+
+    let sleepGapPct = 0;
+    if (infraShock) {
+      sleepGapPct = -0.011;
+    } else if (totalSleep >= C.SLEEP_OPTIMAL_MIN_MIN && totalSleep <= C.SLEEP_OPTIMAL_MAX_MIN) {
+      sleepGapPct = 0.0035;
+    } else if (totalSleep > C.SLEEP_OPTIMAL_MAX_MIN) {
+      sleepGapPct = -0.0015;
+    } else if (totalSleep > 0) {
+      sleepGapPct = -0.003;
+    }
+
+    const regularity = Number(infra.regularityScore || 50);
+    sleepGapPct += regularity >= C.SLEEP_REGULARITY_MIN ? 0.0015 : -0.002;
+
+    const remainingBuyback = Math.max(0, company.buyback.totalLimit - company.buyback.executedAmount);
+    const buybackGapPct = remainingBuyback > 0 && company.buyback.dailyPlannedShares > 0 ? 0.0025 : 0;
+
+    const resolvedTrigger = resolveSensitivityTrigger(draft.date, draft.reRatingTrigger);
+    const modeKey =
+      resolvedTrigger === "WEEKLY_EARNINGS"
+        ? "WEEKLY_RERATING"
+        : resolvedTrigger === "MONTHLY_EARNINGS"
+        ? "MONTHLY_RERATING"
+        : resolvedTrigger === "QUARTERLY_EARNINGS"
+        ? "QUARTERLY_RERATING"
+        : "DAILY_FROZEN";
+
+    const modeCfg = C.SENSITIVITY_MODES[modeKey];
+    let reRatingGapPct = 0;
+    if (modeKey === "WEEKLY_RERATING") reRatingGapPct = 0.012;
+    if (modeKey === "MONTHLY_RERATING") reRatingGapPct = 0.032;
+    if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = 0.055;
+
+    const totalGapPct = clamp(sleepGapPct + buybackGapPct + reRatingGapPct, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+    const expectedOpen = roundTick10(prevClose * (1 + totalGapPct));
+
+    const watchPoints = [];
+    if (infraShock) {
+      watchPoints.push(`인프라 쇼크 경보: 수면 ${(totalSleep / 60).toFixed(1)}h (4시간 미만) → 장전 갭하락 압력`);
+    } else if (totalSleep >= C.SLEEP_OPTIMAL_MIN_MIN && totalSleep <= C.SLEEP_OPTIMAL_MAX_MIN) {
+      watchPoints.push(`수면 인프라 최적 밴드 안착 (${(totalSleep / 60).toFixed(1)}h)`);
+    } else {
+      watchPoints.push(`수면 ${Math.floor(totalSleep / 60)}h ${totalSleep % 60}m / 규칙성 ${regularity}점 (목표 50+)`);
+    }
+
+    if (modeKey !== "DAILY_FROZEN") {
+      watchPoints.push(`상위 시간단위 특례 발동 [${modeCfg.label}] — 평시 일간 동결 해제`);
+    }
+    watchPoints.push(`R&D 가이던스 ${draft.actuals.rnd.guidancePages || 0}p (순공시간 목표 우선)`);
+
+    return {
+      expectedOpen,
+      gapPct: Number((((expectedOpen - prevClose) / prevClose) * 100).toFixed(2)),
+      infraShock,
+      modeKey,
+      modeCfg,
+      watchPoints
+    };
+  }
+
+  // 2. 5대 사업부 일일 스코어링
+  function scoreDivisions(actuals, weeklyGuidance) {
+    const rnd = actuals.rnd;
+    const hc = actuals.healthcare;
+    const fin = actuals.finance;
+    const media = actuals.media;
+    const infra = actuals.infra;
+
+    const dailyStudyTarget = weeklyGuidance.rnd.dailyTargetStudyMinutes || 240;
+    const studyMin = Number(rnd.studyMinutes || 0);
+    const completedPages = Number(rnd.completedPages || 0);
+    const guidancePages = Number(rnd.guidancePages || 0);
+    const studyRatio = dailyStudyTarget > 0 ? studyMin / dailyStudyTarget : 1;
+    const pageRatio = guidancePages > 0 ? completedPages / guidancePages : completedPages > 0 ? 1.2 : 0.7;
+
+    let rndScore = 0;
+    if (guidancePages === 0 && studyMin === 0) {
+      rndScore = -0.05;
+    } else {
+      const studyComp = clamp((studyRatio - 0.85) * 1.1, -1, 1);
+      const pageComp = clamp((pageRatio - 0.85) * 0.9, -1, 1);
+      rndScore = clamp(studyComp * 0.65 + pageComp * 0.35, -1, 1);
+      if (studyMin >= 480) rndScore = clamp(rndScore + 0.2, -1, 1);
+    }
+
+    const targetKcal = weeklyGuidance.healthcare.targetKcal || 2553;
+    const targetProtein = weeklyGuidance.healthcare.targetProteinG || 138;
+    const dailyVolTarget = (weeklyGuidance.healthcare.targetWeeklyVolumeKg || 55000) / 5;
+    const kcalErr = targetKcal > 0 ? Math.abs((hc.kcal || 0) - targetKcal) / targetKcal : 0;
+    const proteinRatio = targetProtein > 0 ? clamp((hc.proteinG || 0) / targetProtein, 0, 1.3) : 1;
+    const dietScore = clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
+
+    let workoutScore = 0;
+    if (hc.workedOut) {
+      const volRatio = dailyVolTarget > 0 ? (hc.volumeKg || 0) / dailyVolTarget : 1;
+      workoutScore = clamp((volRatio - 0.75) * 0.9 + 0.25, -0.5, 1);
+    } else {
+      workoutScore = hc.routineName && hc.routineName.includes("휴식") ? 0.05 : -0.45;
+    }
+    const hcScore = clamp(workoutScore * 0.6 + dietScore * 0.4, -1, 1);
+
+    const dailyVarLimit = (weeklyGuidance.finance.weeklyVariableLimit || 100000) / 7;
+    const varExpense = Math.max(0, (fin.expense || 0) - (fin.fixedExpense || 0));
+    const expenseScore = clamp((dailyVarLimit - varExpense) / dailyVarLimit, -1, 0.7);
+    const incomeBonus = (fin.income || 0) > 0 ? 0.35 : 0;
+    const laborBonus = (fin.partTimeMinutes || 0) > 0 ? clamp(fin.partTimeMinutes / 360, 0, 0.4) : 0;
+    const finScore = clamp(expenseScore * 0.65 + incomeBonus + laborBonus, -1, 1);
+
+    let mediaScore = 0;
+    const rndTargetMet = studyMin >= dailyStudyTarget * 0.85;
+    if (media.workSummary && media.workSummary.trim().length > 0) {
+      mediaScore = rndTargetMet ? 0.7 : 0.2;
+    }
+
+    const sleepMin = infra.totalSleepMinutes || 0;
+    const infraShock = sleepMin > 0 && sleepMin < C.SLEEP_SHOCK_THRESHOLD_MIN;
+    let infraScore = 0;
+    if (infraShock) {
+      infraScore = -1.0;
+    } else if (sleepMin >= C.SLEEP_OPTIMAL_MIN_MIN && sleepMin <= C.SLEEP_OPTIMAL_MAX_MIN) {
+      infraScore = 0.6;
+    } else if (sleepMin > 0) {
+      infraScore = -0.25;
+    }
+    infraScore += (infra.regularityScore || 0) >= C.SLEEP_REGULARITY_MIN ? 0.25 : -0.25;
+    infraScore = clamp(infraScore, -1, 1);
+
+    const weightedCore =
+      rndScore * C.DIVISION_WEIGHTS.rnd +
+      hcScore * C.DIVISION_WEIGHTS.healthcare +
+      finScore * C.DIVISION_WEIGHTS.finance +
+      mediaScore * C.DIVISION_WEIGHTS.media;
+
+    const totalScore = clamp(weightedCore + infraScore * 0.18, -1.2, 1.2);
+
+    const divisionImpacts = [
+      { key: "rnd", label: "R&D (50%)", score: rndScore, absImpact: Math.abs(rndScore) * 0.5 },
+      { key: "healthcare", label: "헬스케어 (20%)", score: hcScore, absImpact: Math.abs(hcScore) * 0.25 },
+      { key: "finance", label: "자산관리 (20%)", score: finScore, absImpact: Math.abs(finScore) * 0.2 },
+      { key: "media", label: "미디어 (10%)", score: mediaScore, absImpact: Math.abs(mediaScore) * 0.1 },
+      { key: "infra", label: "경영지원(수면)", score: infraScore, absImpact: Math.abs(infraScore) * 0.28 }
+    ].sort((a, b) => b.absImpact - a.absImpact);
+
+    return {
+      scores: { rnd: rndScore, healthcare: hcScore, finance: finScore, media: mediaScore, infra: infraScore },
+      totalScore,
+      infraShock,
+      anomalies: divisionImpacts.slice(0, 2)
+    };
+  }
+
+  // 3. S&P Net-Zero 수급 생성기
+  function generateOrderFlow(dateStr, closeChangePct, infraShock, buybackShares, seedSalt) {
+    const r1 = seededPseudoRandom(dateStr + "-vol-" + seedSalt);
+    const r2 = seededPseudoRandom(dateStr + "-inst-" + seedSalt);
+    const r3 = seededPseudoRandom(dateStr + "-for-" + seedSalt);
+
+    const baseVol = 480000 + Math.abs(closeChangePct) * 65000 + r1 * 180000;
+    const volume = Math.max(310013, avoidDoubleZero(baseVol));
+
+    const trendDir = closeChangePct >= 0 ? 1 : -1;
+    const inst = avoidDoubleZero(trendDir * (45000 + Math.abs(closeChangePct) * 32000 + r2 * 60000));
+    const foreign = avoidDoubleZero((infraShock ? -1 : trendDir) * (25000 + Math.abs(closeChangePct) * 18000 + r3 * 35000));
+    const otherCorp = buybackShares > 0 ? avoidDoubleZero(buybackShares + (r1 > 0.5 ? 213 : -187)) : 0;
+
+    let retail = -(inst + foreign + otherCorp);
+    let adjInst = inst;
+    if (retail !== 0 && Math.abs(retail) % 100 === 0) {
+      adjInst += 17;
+      retail -= 17;
+    }
+    const netSum = adjInst + foreign + retail + otherCorp;
+    if (netSum !== 0) retail -= netSum;
+
+    return {
+      volume,
+      orderFlow: { inst: adjInst, foreign, retail, otherCorp }
+    };
+  }
+
+  // 4. 일간 OHLCV 시뮬레이션
+  function simulateDailyMarket(draft, prevClose, weeklyGuidance, company) {
+    const pre = evaluatePreMarket(draft, prevClose, weeklyGuidance, company);
+    const divEval = scoreDivisions(draft.actuals, weeklyGuidance);
+    const modeCfg = pre.modeCfg;
+
+    let targetReturnPct = divEval.totalScore * modeCfg.maxMovePct;
+    if (divEval.infraShock && pre.modeKey === "DAILY_FROZEN") {
+      targetReturnPct = Math.min(targetReturnPct, -0.008) - 0.005;
+    }
+    if (pre.modeKey !== "DAILY_FROZEN") {
+      targetReturnPct = clamp(targetReturnPct + ((pre.expectedOpen - prevClose) / prevClose) * 0.45, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+    }
+
+    const open = pre.expectedOpen;
+    const close = roundTick10(prevClose * (1 + targetReturnPct));
+
+    const rHigh = seededPseudoRandom(draft.date + "-H-" + close);
+    const rLow = seededPseudoRandom(draft.date + "-L-" + open);
+    const baseSwing = Math.max(0.005, Math.abs(targetReturnPct) * 0.55) * modeCfg.intradayRangeMult;
+
+    const high = Math.max(open, close, roundTick10(Math.max(open, close) * (1 + baseSwing * (0.4 + rHigh * 0.6))));
+    const low = Math.min(open, close, roundTick10(Math.min(open, close) * (1 - baseSwing * (0.4 + rLow * 0.6))));
+
+    const change = close - prevClose;
+    const changePct = Number(((change / prevClose) * 100).toFixed(2));
+    const marketCap = close * company.sharesOutstanding;
+
+    const remainingBuyback = Math.max(0, company.buyback.totalLimit - company.buyback.executedAmount);
+    const plannedBuybackShares = remainingBuyback > 0 ? company.buyback.dailyPlannedShares : 0;
+    const flowData = generateOrderFlow(draft.date, changePct, divEval.infraShock, plannedBuybackShares, String(close));
+
+    return {
+      preMarket: pre,
+      divisionEval: divEval,
+      market: {
+        open, high, low, close, prevClose, change, changePct,
+        volume: flowData.volume,
+        marketCap,
+        sensitivityMode: pre.modeKey,
+        reRatingTrigger: draft.reRatingTrigger || "NONE",
+        anomalyDivisions: divEval.anomalies.map((a) => a.key),
+        orderFlow: flowData.orderFlow
+      }
+    };
+  }
+
+  // 5. 엑셀 '자본' 시트 정확 공식 기반 주간 손익 & 누적 멀티플(EPS·PER·ROE·ROS)
+  function computeWeeklyFinancials(weekRecords, allRecords, company, weeklyHistory, latestClose, prevInbody = { muscleKg: 31.7, fatKg: 14.5 }, additionalCancelShares = 0, additionalBuybackKrw = 0) {
+    const coef = C.COEFFICIENTS;
+    const slice = Array.isArray(weekRecords) ? weekRecords : allRecords.slice(-7);
+
+    let rndPages = 0;
+    let rndStudyMin = 0;
+    let hcWorkouts = 0;
+    let hcVolume = 0;
+    let totalIncome = 0;
+    let totalExpense = 0;
+    let totalFixed = 0;
+    let totalStockDelta = 0;
+    let totalDeposit = 0;
+    let totalSleepMin = 0;
+    let sleepDays = 0;
+    let totalReg = 0;
+    let closeSum = 0;
+    let latestInbody = prevInbody;
+
+    slice.forEach((rec) => {
+      const a = rec.actuals;
+      rndPages += Number(a.rnd.completedPages || 0);
+      rndStudyMin += Number(a.rnd.studyMinutes || 0);
+      if (a.healthcare.workedOut) hcWorkouts += 1;
+      hcVolume += Number(a.healthcare.volumeKg || 0);
+      if (a.healthcare.inbodyW1) latestInbody = a.healthcare.inbodyW1;
+      totalIncome += Number(a.finance.income || 0);
+      totalExpense += Number(a.finance.expense || 0);
+      totalFixed += Number(a.finance.fixedExpense || 0);
+      totalStockDelta += Number(a.finance.stockDelta || 0);
+      totalDeposit += Number(a.finance.depositDeltaExcluded || 0);
+      if ((a.infra.totalSleepMinutes || 0) > 0) {
+        totalSleepMin += a.infra.totalSleepMinutes;
+        totalReg += a.infra.regularityScore || 45;
+        sleepDays += 1;
+      }
+      closeSum += rec.market ? rec.market.close : latestClose;
+    });
+
+    const avgClose = slice.length > 0 ? Math.round(closeSum / slice.length) : latestClose;
+    const avgSleepH = sleepDays > 0 ? totalSleepMin / sleepDays / 60 : 7.0;
+    const avgReg = sleepDays > 0 ? totalReg / sleepDays : 45;
+
+    // 자본 시트 정확한 수식 (Z, AA, AB, AC, AD, AE, AF, AG, AH, AI, AJ)
+    const rndRev = Math.round((rndPages * coef.rndPerPage + (rndStudyMin / 60) * coef.rndPerStudyHour) * 100);
+    const deltaMuscle = (latestInbody.muscleKg || prevInbody.muscleKg) - prevInbody.muscleKg;
+    const deltaFat = (latestInbody.fatKg || prevInbody.fatKg) - prevInbody.fatKg;
+    const hcRev = Math.round((hcVolume * coef.hcPerVolumeKg + (coef.hcInbodyBase + coef.hcMuscleDeltaCoef * deltaMuscle - coef.hcFatDeltaCoef * deltaFat)) * 100);
+
+    const sleepDeviation = Math.max(0, 7 - avgSleepH, avgSleepH - 9);
+    const sleepInBandBonus = avgSleepH >= 7 && avgSleepH <= 9 ? 100 : 0;
+    const infraBaseScore = Math.max(0, coef.infraSleepBase - coef.infraPenaltyPerHour * sleepDeviation + sleepInBandBonus);
+    const infraRev = Math.round(infraBaseScore * (0.5 + avgReg / 100) * 100);
+
+    const revenue = rndRev + hcRev + infraRev;
+    const cogs = 24 * avgClose * 100; // AC = 24 * J * 100
+    const grossProfit = revenue - cogs;
+    const depreciation = coef.weeklyDepreciation; // 32,500,000
+    const sga = totalExpense * 100; // AF = 실적!W * 100
+    const operatingProfit = grossProfit - sga - depreciation;
+
+    const spread = C.CREDIT_RATINGS[company.bond.creditRating || "A+"] || 0.009;
+    const totalRate = (company.bond.baseRate || 0.0325) + spread;
+    const nonOpProfit = -Math.round((company.bond.principal * totalRate) / 365 * 7); // AH = -W*(K+M)/365*7
+    const financialIncome = (totalIncome + totalStockDelta + totalDeposit) * 100; // AI
+    const netIncome = operatingProfit + financialIncome + nonOpProfit;
+
+    const newShares = Math.max(100000, company.sharesOutstanding - additionalCancelShares);
+    const newCash = Math.max(0, company.cashBalance + netIncome + depreciation - additionalBuybackKrw);
+
+    // 누적 재무지표 (자본 시트 13행 방식: 확정 주간 누적 + 연율화)
+    const closedWeeks = (weeklyHistory || []).slice(0, 5); // 45W~49W 확정분
+    const sumClosedRev = closedWeeks.reduce((s, w) => s + w.incomeStatement.revenue, 0);
+    const sumClosedNet = closedWeeks.reduce((s, w) => s + w.incomeStatement.netIncome, 0);
+    const cumRevenue = sumClosedRev + revenue;
+    const cumNetIncome = sumClosedNet + netIncome;
+    const elapsedDays = Math.max(35, allRecords.length);
+
+    const eps = Math.round(((cumNetIncome / elapsedDays) * 365) / newShares);
+    const per = eps > 0 ? Number((latestClose / eps).toFixed(2)) : 0;
+    const roe = Number((((cumNetIncome / elapsedDays) * 365 / (company.equityBookValue || 14572827094)) * 100).toFixed(1));
+    const ros = cumRevenue > 0 ? Number(((cumNetIncome / cumRevenue) * 100).toFixed(1)) : 0;
+
+    return {
+      periodDays: slice.length,
+      kpis: {
+        rndStudyMin,
+        rndPages,
+        hcWorkouts,
+        hcVolume,
+        netCashFlow: totalIncome - totalExpense,
+        varExpense: Math.max(0, totalExpense - totalFixed),
+        avgSleepHours: Number(avgSleepH.toFixed(1)),
+        avgRegularity: Number(avgReg.toFixed(1))
+      },
+      incomeStatement: {
+        revenue,
+        rndRev,
+        hcRev,
+        infraRev,
+        cogs,
+        grossProfit,
+        depreciation,
+        sga,
+        operatingProfit,
+        nonOpProfit,
+        financialIncome,
+        netIncome
+      },
+      metrics: {
+        avgClose,
+        totalRatePct: Number((totalRate * 100).toFixed(2)),
+        sharesOutstanding: newShares,
+        endingCash: newCash,
+        eps,
+        per,
+        roe,
+        ros,
+        cumRevenue,
+        cumNetIncome
+      }
+    };
+  }
+
+  return {
+    roundTick10,
+    avoidDoubleZero,
+    resolveSensitivityTrigger,
+    computeSleepRegularityFromSlots,
+    detectMissingEntries,
+    evaluatePreMarket,
+    scoreDivisions,
+    simulateDailyMarket,
+    computeWeeklyFinancials
+  };
+})();

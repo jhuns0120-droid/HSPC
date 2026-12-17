@@ -1,0 +1,95 @@
+/**
+ * HSPC Corp. PWA Service Worker
+ * - App Shell Precache for instant offline startup on mobile data / Wi-Fi
+ * - Stale-While-Revalidate for static assets
+ * - Network-First with cache fallback for /api/state
+ */
+const CACHE_NAME = "hspc-shell-v3";
+const API_CACHE = "hspc-api-v1";
+
+const APP_SHELL_URLS = [
+  "./",
+  "./index.html",
+  "./styles.css",
+  "./manifest.json",
+  "./js/weightSeed.js",
+  "./js/plan2027Master.js",
+  "./js/planSeed.js",
+  "./js/constPastDb1.js",
+  "./js/constPastDb2.js",
+  "./js/meteorologyPastDb.js",
+  "./js/studySubnoteRenderer.js",
+  "./js/subnotesConst.js",
+  "./js/subnotesMet.js",
+  "./js/studyData.js",
+  "./js/study.js",
+  "./js/models.js",
+  "./js/valuationEngine.js",
+  "./js/intraday.js",
+  "./js/templates.js",
+  "./js/chart.js",
+  "./js/perfCharts.js",
+  "./js/calendar.js",
+  "./js/plan.js",
+  "./js/workoutData.js",
+  "./js/workout.js",
+  "./js/app.js"
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_URLS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== API_CACHE)
+          .map((k) => caches.delete(k))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+
+  // /api/state: Network-First, fallback to cached JSON when offline
+  if (url.pathname === "/api/state") {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(API_CACHE).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || new Response("{}", { headers: { "Content-Type": "application/json" } })))
+    );
+    return;
+  }
+
+  // Same-origin static assets: Stale-While-Revalidate
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        const netPromise = fetch(req)
+          .then((res) => {
+            if (res && res.ok && res.type === "basic") {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || netPromise;
+      })
+    );
+  }
+});

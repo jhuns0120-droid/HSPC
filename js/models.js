@@ -1,0 +1,503 @@
+/**
+ * HSPC Corp. (Ticker: HSPC) Exact Excel-Backed Domain Models
+ * Source: ★ 실적 및 주가 변동.xlsx (실적, 자본, 주가, etc. 시트 전수 반영)
+ */
+window.HSPC = window.HSPC || {};
+
+window.HSPC.CONSTANTS = {
+  TICKER: "HSPC",
+  COMPANY_NAME: "HSPC Corp.",
+  IPO_DATE: "2026-11-01",
+  IPO_PRICE: 10000,
+  INITIAL_SHARES: 1000000,
+  CURRENT_SHARES: 813778, // 1,000,000 - 150,000(11월) - 36,222(12/05)
+  KRX_TICK: 10,
+
+  DIVISION_WEIGHTS: {
+    rnd: 0.50,
+    healthcare: 0.20,
+    finance: 0.20,
+    media: 0.10
+  },
+
+  // 자본 시트 현행 계수 (47W~50W 확정치)
+  COEFFICIENTS: {
+    rndPerPage: 1625,
+    rndPerStudyHour: 32500,
+    hcPerVolumeKg: 10.5,
+    hcInbodyBase: 315000,
+    hcMuscleDeltaCoef: 525000,
+    hcFatDeltaCoef: 315000,
+    infraSleepBase: 200000,
+    infraPenaltyPerHour: 40000,
+    baseRate: 0.0325,
+    creditRating: "A+",
+    capexAssetValue: 3250000000,
+    weeklyDepreciation: 32500000,
+    bondPrincipal: 1500000000
+  },
+
+  // etc. 시트 신용등급표
+  CREDIT_RATINGS: {
+    "AAA+": 0.003, "AAA0": 0.004, "AAA-": 0.005,
+    "AA+": 0.006, "AA0": 0.007, "AA-": 0.008,
+    "A+": 0.009, "A0": 0.0135, "A-": 0.015,
+    "BBB+": 0.019, "BBB0": 0.027, "BBB-": 0.035,
+    "BB+": 0.04, "BB0": 0.045, "BB-": 0.05,
+    "B+": 0.055, "B0": 0.06, "B-": 0.07
+  },
+
+  BUYBACK_TOTAL_LIMIT: 3000000000,
+  SLEEP_OPTIMAL_MIN_MIN: 420,
+  SLEEP_OPTIMAL_MAX_MIN: 540,
+  SLEEP_SHOCK_THRESHOLD_MIN: 240,
+  SLEEP_REGULARITY_MIN: 50,
+  FINANCE_WEEKLY_VAR_EXPENSE_LIMIT: 100000,
+
+  SENSITIVITY_MODES: {
+    DAILY_FROZEN: { code: "DAILY_FROZEN", label: "일간 평시 (민감도 동결)", maxMovePct: 0.012, intradayRangeMult: 1.15, badgeClass: "badge-neutral" },
+    WEEKLY_RERATING: { code: "WEEKLY_RERATING", label: "주간 발표 특례 (중상 확대)", maxMovePct: 0.038, intradayRangeMult: 1.45, badgeClass: "badge-weekly" },
+    MONTHLY_RERATING: { code: "MONTHLY_RERATING", label: "월간 어닝 리레이팅 (고 강화)", maxMovePct: 0.075, intradayRangeMult: 1.85, badgeClass: "badge-monthly" },
+    QUARTERLY_RERATING: { code: "QUARTERLY_RERATING", label: "분기 구조적 리레이팅 (최고)", maxMovePct: 0.12, intradayRangeMult: 2.2, badgeClass: "badge-quarterly" }
+  }
+};
+
+window.HSPC.getTodayLocalStr = function getTodayLocalStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+window.HSPC.createInitialState = function createInitialState() {
+  const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  // 주가 시트(Rows 3..42: 11/01~12/10) 정확한 OHLCV & 주체별 수급
+  const stockRows = [
+    ["2026-11-01", 184120, 112450, 46300, 342870, 10800, 11500, 10800, 11350, 1350, 13.50, "DAILY_FROZEN"],
+    ["2026-11-02", 42450, 284193, 162484, 489127, 12200, 13850, 12050, 13400, 2050, 18.06, "DAILY_FROZEN"],
+    ["2026-11-03", -311196, 112854, 198342, 523847, 14250, 14400, 12800, 13100, -300, -2.24, "DAILY_FROZEN"],
+    ["2026-11-04", -440314, 198421, 241893, 612483, 14050, 15100, 13800, 14650, 1550, 11.83, "DAILY_FROZEN"],
+    ["2026-11-05", -184358, 312849, -128491, 784192, 16500, 16500, 12850, 13050, -1600, -10.92, "DAILY_FROZEN"],
+    ["2026-11-06", -432315, 284105, 348210, 721438, 14200, 15000, 14150, 14800, 1750, 13.41, "DAILY_FROZEN"],
+    ["2026-11-07", -102443, -112450, 214893, 648391, 15600, 16100, 13900, 14250, -550, -3.72, "DAILY_FROZEN"],
+    ["2026-11-08", -413600, 224190, 189410, 584120, 14500, 14850, 14400, 14780, 530, 3.72, "WEEKLY_RERATING"],
+    ["2026-11-09", -399600, 215400, 184200, 612450, 14780, 15300, 14780, 15050, 270, 1.83, "DAILY_FROZEN"],
+    ["2026-11-10", -460570, 248120, 212450, 648900, 15050, 15450, 14900, 15250, 200, 1.33, "DAILY_FROZEN"],
+    ["2026-11-11", -218912, 138417, 94223, 589200, 15250, 15350, 15020, 15180, -70, -0.46, "DAILY_FROZEN"],
+    ["2026-11-12", -212534, 125433, 104127, 542163, 15180, 15400, 15120, 15320, 140, 0.92, "DAILY_FROZEN"],
+    ["2026-11-13", -89612, 184327, -112843, 489213, 15320, 15480, 15250, 15360, 40, 0.26, "DAILY_FROZEN"],
+    ["2026-11-14", -41283, 92438, -58914, 318467, 15380, 15410, 15190, 15240, -120, -0.78, "DAILY_FROZEN"],
+    ["2026-11-15", -86147, 54812, 38491, 412839, 15310, 15520, 15270, 15480, 240, 1.57, "WEEKLY_RERATING"],
+    ["2026-11-16", -321411, 154233, 112847, 482134, 15510, 15640, 15090, 15160, -320, -2.07, "DAILY_FROZEN"],
+    ["2026-11-17", -276351, 124810, 98320, 512431, 15200, 15340, 14850, 14920, -240, -1.58, "DAILY_FROZEN"],
+    ["2026-11-18", -341838, 168423, 134597, 496743, 14980, 15280, 14940, 15210, 290, 1.94, "DAILY_FROZEN"],
+    ["2026-11-19", 18943, -142619, 96412, 534827, 14960, 15020, 14760, 14850, -360, -2.37, "DAILY_FROZEN"],
+    ["2026-11-20", -354371, 189417, 142836, 561943, 14930, 15240, 14900, 15170, 320, 2.15, "DAILY_FROZEN"],
+    ["2026-11-21", -398417, 214682, 167931, 618473, 15250, 15680, 15210, 15590, 420, 2.77, "DAILY_FROZEN"],
+    ["2026-11-22", -74289, 42318, 19642, 429617, 15640, 15730, 15540, 15660, 70, 0.45, "WEEKLY_RERATING"],
+    ["2026-11-23", -336847, 187429, 124683, 684917, 15740, 16080, 15690, 16020, 360, 2.30, "DAILY_FROZEN"],
+    ["2026-11-24", -156938, 83419, 54829, 573849, 16120, 16240, 15960, 16070, 50, 0.31, "DAILY_FROZEN"],
+    ["2026-11-25", 163819, -118462, -64291, 619473, 16160, 16230, 15820, 15930, -140, -0.87, "DAILY_FROZEN"],
+    ["2026-11-26", 236417, -162843, -94718, 648371, 15880, 15990, 15610, 15720, -210, -1.32, "DAILY_FROZEN"],
+    ["2026-11-27", -203647, 114382, 68914, 634827, 15790, 16010, 15730, 15940, 220, 1.40, "DAILY_FROZEN"],
+    ["2026-11-28", -265318, 154283, 89641, 587429, 16010, 16340, 15920, 16210, 270, 1.69, "DAILY_FROZEN"],
+    ["2026-11-29", -298412, 124618, 81349, 481927, 16240, 16420, 16180, 16350, 140, 0.86, "WEEKLY_RERATING"],
+    ["2026-11-30", -415850, 184320, 112680, 648912, 16380, 16560, 16220, 16470, 120, 0.73, "DAILY_FROZEN"],
+    ["2026-12-01", -562920, 274180, 168540, 984620, 17920, 18540, 17680, 18120, 1650, 10.02, "MONTHLY_RERATING"],
+    ["2026-12-02", -438194, 198643, 114328, 742815, 18280, 18580, 17890, 18430, 310, 1.71, "DAILY_FROZEN"],
+    ["2026-12-03", -331742, 142386, 84519, 618473, 18390, 18540, 18080, 18460, 30, 0.16, "DAILY_FROZEN"],
+    ["2026-12-04", 186460, -118463, -74219, 684917, 18410, 18560, 18040, 18210, -250, -1.35, "DAILY_FROZEN"],
+    ["2026-12-05", 148194, -94617, -61843, 593742, 18160, 18290, 17840, 17920, -290, -1.59, "DAILY_FROZEN"],
+    ["2026-12-06", 141852, -98421, -54719, 642387, 18240, 18410, 17630, 17730, -190, -1.06, "WEEKLY_RERATING"],
+    ["2026-12-07", 128951, -89314, -47628, 587432, 17680, 17810, 17410, 17490, -240, -1.35, "DAILY_FROZEN"],
+    ["2026-12-08", -76419, 42186, 28741, 618943, 17440, 17680, 17280, 17590, 100, 0.57, "DAILY_FROZEN"],
+    ["2026-12-09", -62891, 38412, 19654, 694518, 17450, 17860, 17330, 17570, -20, -0.11, "DAILY_FROZEN"],
+    ["2026-12-10", 63791, -46832, -21548, 658214, 17510, 17640, 17440, 17470, -100, -0.57, "DAILY_FROZEN"]
+  ];
+
+  // 실적 시트(Rows 4..44: 11/01~12/11) 정확한 일간 성과
+  // [date, rndA, rndG, studyMin, workedOut, hcVol, hcUpper, weight, kcal, carb, prot, fat, inc, exp, stockDelta, deposit, sleepHours]
+  const perfRows = {
+    "2026-11-01": [0, 0, 42, false, 0, 0, 67.1, 2063, 213, 105, 75, 128500, 0, 0, 0, 8.0],
+    "2026-11-02": [3.5, 3, 291, true, 9405, 9405, 67.8, 2527, 282, 137, 74, 0, 0, 100079, 0, 9.0],
+    "2026-11-03": [2.17, 2.5, 376, true, 9852, 9852, 67.8, 2014, 234, 117, 56, 0, 2000, -451615, 0, 9.5],
+    "2026-11-04": [1.5, 2.33, 380, true, 9330, 285, 67.8, 2756, 267, 155, 97, 0, 66150, 152794, 0, 3.5],
+    "2026-11-05": [0.5, 2.33, 226, false, 0, 0, 67.8, 3296, 273, 201, 142, 600, 4090, -218437, 0, 9.5],
+    "2026-11-06": [1.83, 2, 357, true, 8274, 8274, 68.2, 2273, 273, 114, 65, 632110, 4850, -944776, 0, 6.5],
+    "2026-11-07": [0, 2.5, 53, true, 9428, 3961, 67.9, 889, 104, 37, 31, 0, 13407, 199770, 0, 7.5],
+    "2026-11-08": [0.75, 1, 283, false, 0, 0, 67.5, 2143, 234, 104, 81, 0, 0, 0, 0, 6.0],
+    "2026-11-09": [1.08, 2.33, 305, true, 8955, 8955, 68.0, 2803, 333, 156, 74, 0, 86527, 80923, 0, 6.0],
+    "2026-11-10": [0.5, 1.33, 58, true, 10210, 10210, 68.4, 2126, 227, 87, 82, 0, 2000, 611747, 0, 10.5],
+    "2026-11-11": [0.375, 1.08, 138, true, 10470, 1380, 67.8, 2500, 219, 146, 87, 0, 2000, -38342, 0, 7.0],
+    "2026-11-12": [0.875, 1, 261, false, 0, 0, 67.8, 1927, 132, 162, 79, 0, 2000, 158904, 0, 11.0],
+    "2026-11-13": [1.25, 1.25, 379, true, 11681, 11681, 67.5, 2419, 303, 141, 55, 0, 9213, -65137, 0, 7.0],
+    "2026-11-14": [0, 6, 0, true, 9715, 4220, 67.5, 3448, 420, 134, 122, 21048, 32001, -124435, 0, 8.0],
+    "2026-11-15": [45, 0, 125, false, 0, 0, 68.5, 1124, 117, 78, 33, 0, 0, 0, 0, 3.5],
+    "2026-11-16": [0, 32, 122, true, 9824, 9824, 67.5, 3716, 506, 149, 100, 6000, 32800, -247157, 0, 9.5],
+    "2026-11-17": [0, 31, 33, true, 11316, 11316, 68.3, 2975, 341, 134, 103, 0, 22390, -351359, 0, 7.5],
+    "2026-11-18": [40, 32, 257, true, 10890, 450, 68.3, 2819, 299, 154, 74, 0, 8400, -75457, 0, 9.5],
+    "2026-11-19": [0, 31, 30, false, 0, 0, 69.3, 1440, 172, 51, 39, 0, 12200, 77524, 0, 6.0],
+    "2026-11-20": [63, 32, 94, true, 10756, 10756, 67.3, 1855, 221, 75, 69, 80000, 0, -697701, 720000, 10.0],
+    "2026-11-21": [54, 0, 158, true, 14745, 8220, 67.4, 2988, 363, 147, 88, 0, 99122, -637890, 0, 8.5],
+    "2026-11-22": [26, 0, 174, false, 0, 0, 68.2, 2814, 380, 131, 75, 0, 2298, 0, 0, 6.5],
+    "2026-11-23": [86, 24, 305, true, 11468, 11468, 68.5, 2655, 360, 134, 56, 0, 37000, -80850, 0, 8.5],
+    "2026-11-24": [26, 24, 184, false, 0, 0, 68.9, 3011, 340, 138, 101, 0, 11400, 1030229, 0, 10.5],
+    "2026-11-25": [14, 24, 99, true, 11575, 11575, 69.0, 2641, 272, 143, 85, 0, 7600, -810710, 0, 9.5],
+    "2026-11-26": [0, 24, 0, false, 0, 0, 69.1, 2492, 123, 83, 120, 0, 115350, 114705, 0, 6.5],
+    "2026-11-27": [26, 24, 129, true, 13492, 13492, 69.1, 2090, 343, 78, 43, 0, 44000, 474995, 0, 9.5],
+    "2026-11-28": [0, 0, 75, true, 10590, 4110, 69.1, 1945, 221, 58, 78, 91, 27600, 266257, 0, 6.0],
+    "2026-11-29": [0, 0, 93, false, 0, 0, 69.2, 3363, 389, 180, 106, 0, 70630, 0, 0, 7.0],
+    "2026-11-30": [66, 40, 291, true, 8260, 8260, 68.7, 3235, 311, 167, 127, 0, 20400, 217341, 0, 9.5],
+    "2026-12-01": [28, 40, 102, true, 7475, 7475, 69.3, 1886, 138, 156, 66, 0, 45000, 216277, 0, 12.0],
+    "2026-12-02": [12, 40, 123, true, 7710, 300, 68.5, 2257, 314, 111, 44, 0, 29900, 291933, 0, 5.0],
+    "2026-12-03": [46, 40, 281, true, 11974, 11974, 69.7, 2986, 326, 147, 95, 0, 37650, 78123, 0, 8.5],
+    "2026-12-04": [0, 34, 0, true, 11710, 3840, 70.0, 4152, 193, 260, 173, 0, 10490, -211131, 0, 5.0],
+    "2026-12-05": [4, 42, 24, false, 0, 0, 69.23, 1581, 121, 88, 78, 0, 124590, -208446, 0, 13.0],
+    "2026-12-06": [0, 0, 0, false, 0, 0, 69.9, 1376, 186, 42, 49, 0, 0, 0, 0, 5.0],
+    "2026-12-07": [0, 0, 0, false, 0, 0, 68.6, 382, 19, 22, 24, 0, 10000, -85566, 0, 13.5],
+    "2026-12-08": [30, 54, 236, true, 15690, 15690, 67.5, 2732, 278, 143, 90, 652730, 14000, -24008, 0, 7.0],
+    "2026-12-09": [52, 54, 345, true, 9287, 9287, 68.5, 2881, 301, 162, 88, 0, 7000, -187393, 0, 6.0],
+    "2026-12-10": [8, 54, 83, true, 10693, 450, 68.5, 2794, 247, 155, 119, 0, 24500, 244342, 0, 9.5],
+    // 12월 11일: 엑셀 시트 부분 입력 (R&D 실적/순공시간, 주식변동, 주가 미입력)
+    "2026-12-11": [null, 54, null, true, 15708, 15708, 68.8, 2267, 240, 143, 70, 0, 7500, null, 0, 11.0]
+  };
+
+  function buildDefaultSleepSlots(sleepHours) {
+    const slots = new Array(48).fill(false);
+    const count = Math.max(0, Math.min(48, Math.round((sleepHours || 0) * 2)));
+    // 기본 야간 수면 패턴(03:00 = index 4부터 배치)
+    const startIdx = 4;
+    for (let k = 0; k < count; k++) {
+      slots[(startIdx + k) % 48] = true;
+    }
+    return slots;
+  }
+
+  // 주간 인바디 / 규칙성 확정치 (실적 시트 45W~50W)
+  const weeklyInbody = {
+    "2026-11-01": { muscleKg: 31.6, fatKg: 13.6, fatPct: 19.6 },
+    "2026-11-08": { muscleKg: 31.6, fatKg: 13.6, fatPct: 19.5 },
+    "2026-11-15": { muscleKg: 31.1, fatKg: 13.9, fatPct: 20.2 },
+    "2026-11-22": { muscleKg: 31.8, fatKg: 14.0, fatPct: 20.0 },
+    "2026-11-29": { muscleKg: 31.7, fatKg: 14.5, fatPct: 20.6 },
+    "2026-12-06": { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }
+  };
+
+  const inbodySeries = [
+    { date: "2025-08-23", muscleKg: 31.6, fatKg: 14.6, fatPct: 20.7 },
+    { date: "2025-08-30", muscleKg: 31.8, fatKg: 13.9, fatPct: 20.0 },
+    { date: "2025-09-06", muscleKg: 31.3, fatKg: 15.1, fatPct: 21.5 },
+    { date: "2025-09-13", muscleKg: 32.3, fatKg: 13.8, fatPct: 19.6 },
+    { date: "2025-09-20", muscleKg: 31.7, fatKg: 15.7, fatPct: 22.0 },
+    { date: "2025-09-27", muscleKg: 31.9, fatKg: 15.7, fatPct: 21.8 },
+    { date: "2025-10-04", muscleKg: 31.6, fatKg: 16.2, fatPct: 22.4 },
+    { date: "2025-10-11", muscleKg: 30.7, fatKg: 17.5, fatPct: 24.4 },
+    { date: "2025-10-18", muscleKg: 31.7, fatKg: 16.9, fatPct: 23.2 },
+    { date: "2025-11-01", muscleKg: 30.8, fatKg: 17.5, fatPct: 24.4 },
+    { date: "2025-11-08", muscleKg: 30.9, fatKg: 17.1, fatPct: 23.8 },
+    { date: "2025-11-15", muscleKg: 30.7, fatKg: 17.5, fatPct: 24.4 },
+    { date: "2025-11-22", muscleKg: 30.5, fatKg: 16.7, fatPct: 23.7 },
+    { date: "2025-11-29", muscleKg: 30.3, fatKg: 16.5, fatPct: 23.6 },
+    { date: "2025-12-06", muscleKg: 31.2, fatKg: 16.4, fatPct: 23.0 },
+    { date: "2025-12-13", muscleKg: 30.7, fatKg: 16.7, fatPct: 22.6 },
+    { date: "2025-12-20", muscleKg: 30.1, fatKg: 16.5, fatPct: 23.8 },
+    { date: "2026-01-03", muscleKg: 30.0, fatKg: 16.6, fatPct: 23.8 },
+    { date: "2026-01-10", muscleKg: 29.8, fatKg: 16.6, fatPct: 23.8 },
+    { date: "2026-01-17", muscleKg: 30.1, fatKg: 15.8, fatPct: 22.9 },
+    { date: "2026-01-24", muscleKg: 30.6, fatKg: 14.9, fatPct: 21.6 },
+    { date: "2026-01-31", muscleKg: 31.0, fatKg: 14.4, fatPct: 20.9 },
+    { date: "2026-02-07", muscleKg: 30.4, fatKg: 15.2, fatPct: 22.1 },
+    { date: "2026-02-14", muscleKg: 30.8, fatKg: 15.5, fatPct: 22.2 },
+    { date: "2026-02-28", muscleKg: 30.5, fatKg: 15.1, fatPct: 21.9 },
+    { date: "2026-03-07", muscleKg: 31.2, fatKg: 15.2, fatPct: 21.5 },
+    { date: "2026-03-14", muscleKg: 30.9, fatKg: 15.3, fatPct: 21.9 },
+    { date: "2026-03-21", muscleKg: 31.1, fatKg: 16.3, fatPct: 22.9 },
+    { date: "2026-03-28", muscleKg: 31.3, fatKg: 15.1, fatPct: 21.5 },
+    { date: "2026-04-04", muscleKg: 29.5, fatKg: 17.1, fatPct: 24.8 },
+    { date: "2026-04-11", muscleKg: 30.7, fatKg: 16.0, fatPct: 22.8 },
+    { date: "2026-04-18", muscleKg: 31.2, fatKg: 16.7, fatPct: 22.2 },
+    { date: "2026-04-25", muscleKg: 30.5, fatKg: 16.4, fatPct: 23.4 },
+    { date: "2026-05-02", muscleKg: 30.9, fatKg: 15.9, fatPct: 22.6 },
+    { date: "2026-05-16", muscleKg: 31.0, fatKg: 15.5, fatPct: 22.1 },
+    { date: "2026-05-23", muscleKg: 30.7, fatKg: 15.9, fatPct: 22.6 },
+    { date: "2026-05-30", muscleKg: 30.5, fatKg: 16.0, fatPct: 22.9 },
+    { date: "2026-06-06", muscleKg: 29.6, fatKg: 17.0, fatPct: 24.4 },
+    { date: "2026-06-13", muscleKg: 29.7, fatKg: 17.4, fatPct: 24.8 },
+    { date: "2026-06-20", muscleKg: 31.0, fatKg: 14.9, fatPct: 21.5 },
+    { date: "2026-06-27", muscleKg: 30.2, fatKg: 16.2, fatPct: 23.2 },
+    { date: "2026-07-04", muscleKg: 30.3, fatKg: 16.4, fatPct: 22.4 },
+    { date: "2026-07-11", muscleKg: 30.1, fatKg: 16.1, fatPct: 22.2 },
+    { date: "2026-07-18", muscleKg: 30.0, fatKg: 14.5, fatPct: 21.5 },
+    { date: "2026-07-25", muscleKg: 30.8, fatKg: 13.1, fatPct: 19.4 },
+    { date: "2026-08-01", muscleKg: 30.7, fatKg: 13.0, fatPct: 19.4 },
+    { date: "2026-08-08", muscleKg: 29.9, fatKg: 14.2, fatPct: 21.2 },
+    { date: "2026-08-15", muscleKg: 30.8, fatKg: 13.4, fatPct: 19.8 },
+    { date: "2026-08-22", muscleKg: 30.2, fatKg: 13.5, fatPct: 20.3 },
+    { date: "2026-08-29", muscleKg: 30.9, fatKg: 12.8, fatPct: 19.0 },
+    { date: "2026-09-05", muscleKg: 30.7, fatKg: 13.0, fatPct: 19.4 },
+    { date: "2026-09-12", muscleKg: 30.3, fatKg: 13.9, fatPct: 20.6 },
+    { date: "2026-09-19", muscleKg: 31.6, fatKg: 12.9, fatPct: 18.8 },
+    { date: "2026-09-26", muscleKg: 31.6, fatKg: 12.6, fatPct: 18.4 },
+    { date: "2026-10-03", muscleKg: 30.9, fatKg: 14.1, fatPct: 20.6 },
+    { date: "2026-10-10", muscleKg: 31.1, fatKg: 13.6, fatPct: 20.0 },
+    { date: "2026-10-17", muscleKg: 31.0, fatKg: 13.1, fatPct: 19.5 },
+    { date: "2026-10-24", muscleKg: 30.5, fatKg: 13.9, fatPct: 20.6 },
+    { date: "2026-10-31", muscleKg: 31.2, fatKg: 13.9, fatPct: 20.2 },
+    { date: "2026-11-07", muscleKg: 31.6, fatKg: 13.6, fatPct: 19.6 },
+    { date: "2026-11-14", muscleKg: 31.6, fatKg: 13.5, fatPct: 19.6 },
+    { date: "2026-11-21", muscleKg: 31.1, fatKg: 13.9, fatPct: 20.2 },
+    { date: "2026-11-28", muscleKg: 31.8, fatKg: 14.0, fatPct: 20.0 },
+    { date: "2026-12-05", muscleKg: 31.7, fatKg: 14.5, fatPct: 20.6 },
+    { date: "2026-12-12", muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }
+  ];
+
+  const dailyRecords = stockRows.map((s, idx) => {
+    const [date, retail, inst, foreign, volume, open, high, low, close, change, changePct, mode] = s;
+    const prevClose = idx === 0 ? 10000 : stockRows[idx - 1][8];
+    const p = perfRows[date];
+    const [rndA, rndG, studyMin, workedOut, hcVol, hcUpper, weight, kcal, carb, prot, fat, inc, exp, stockDelta, deposit, sleepH] = p;
+    const dObj = new Date(date + "T09:00:00");
+    const dayOfWeek = DAYS[dObj.getDay()];
+    const sharesAtDate = date <= "2026-11-30" ? 1000000 : date <= "2026-12-04" ? 850000 : 813778;
+    const otherCorp = idx === 0 ? 0 : -(retail + inst + foreign);
+    const sleepMin = Math.round(sleepH * 60);
+
+    return {
+      date,
+      dayOfWeek,
+      sessionStatus: "CLOSED",
+      preMarket: {
+        expectedOpen: open,
+        keyWatchPoints: [],
+        infraShock: sleepMin > 0 && sleepMin < 240
+      },
+      actuals: {
+        rnd: {
+          guidancePages: rndG,
+          completedPages: rndA,
+          isConstitutionalLaw: date >= "2026-11-18",
+          studyMinutes: studyMin,
+          note: ""
+        },
+        healthcare: {
+          workedOut,
+          routineName: workedOut ? (hcUpper === hcVol ? "Upper/Push/Pull" : "Legs/Mixed") : "휴식일",
+          volumeKg: hcVol,
+          upperVolumeKg: hcUpper,
+          volumeDeltaKg: 0,
+          weightKg: weight,
+          kcal,
+          carbG: carb,
+          proteinG: prot,
+          fatG: fat,
+          isMondayInbody: !!weeklyInbody[date],
+          inbodyW1: weeklyInbody[date] || null,
+          note: ""
+        },
+        finance: {
+          income: inc,
+          expense: exp,
+          fixedExpense: 0,
+          stockDelta,
+          partTimeMinutes: dayOfWeek === "일" ? 300 : 0,
+          depositDeltaExcluded: deposit,
+          note: ""
+        },
+        media: { workSummary: "", views: 0, watchHours: 0, subscribersDelta: 0 },
+        infra: {
+          sleepTime: "03:00",
+          wakeTime: "11:30",
+          sleepSlots: buildDefaultSleepSlots(sleepH),
+          totalSleepMinutes: sleepMin,
+          napMinutes: 0,
+          regularityScore: sleepMin < 240 ? 28 : sleepMin >= 420 && sleepMin <= 540 ? 55 : 40,
+          note: ""
+        }
+      },
+      market: {
+        open, high, low, close, prevClose, change, changePct,
+        volume,
+        marketCap: close * sharesAtDate,
+        sensitivityMode: mode,
+        reRatingTrigger: mode === "DAILY_FROZEN" ? "NONE" : mode === "WEEKLY_RERATING" ? "WEEKLY_EARNINGS" : "MONTHLY_EARNINGS",
+        anomalyDivisions: ["rnd", "healthcare"],
+        orderFlow: { inst, foreign, retail, otherCorp }
+      }
+    };
+  });
+
+  // 엑셀 자본 시트 45W~50W 확정 재무제표 히스토리
+  const weeklyEarningsHistory = [
+    {
+      weekLabel: "45W (11.01~11.07)", closedAt: "2026-11-07",
+      avgClose: 13514,
+      balanceSheet: { assets: 15210667927, cash: 10124443427, tangible: 0, investment: 5086224500, equity: 15210667927, debt: 0 },
+      incomeStatement: { revenue: 246122413, rndRev: 119500000, hcRev: 105289000, infraRev: 21333413, cogs: 32434286, grossProfit: 213688127, depreciation: 0, sga: 9049700, operatingProfit: 204638427, nonOpProfit: 0, financialIncome: -40097500, netIncome: 164540927 },
+      cashFlow: { endingCash: 10124443427, operating: 164540927, investing: -40097500, financing: 10000000000 },
+      irQuestions: [], ceoAnswers: {}
+    },
+    {
+      weekLabel: "46W (11.08~11.14)", closedAt: "2026-11-14",
+      avgClose: 15169,
+      balanceSheet: { assets: 15476227094, cash: 10325531794, tangible: 0, investment: 5150695300, equity: 15476227094, debt: 0 },
+      incomeStatement: { revenue: 186396238, rndRev: 83608333, hcRev: 81031000, infraRev: 21756905, cogs: 36404571, grossProfit: 149991667, depreciation: 0, sga: 13374100, operatingProfit: 136617567, nonOpProfit: 0, financialIncome: 64470800, netIncome: 201088367 },
+      cashFlow: { endingCash: 10390002594, operating: 201088367, investing: 64470800, financing: 0 },
+      irQuestions: [], ceoAnswers: {}
+    },
+    {
+      weekLabel: "47W (11.15~11.21)", closedAt: "2026-11-21",
+      avgClose: 15197,
+      balanceSheet: { assets: 16072827094, cash: 7784735794, tangible: 3250000000, investment: 5038091300, equity: 14572827094, debt: 1500000000 },
+      incomeStatement: { revenue: 155102709, rndRev: 77350000, hcRev: 56207550, infraRev: 21545159, cogs: 36473143, grossProfit: 118629566, depreciation: 32500000, sga: 17491200, operatingProfit: 68638366, nonOpProfit: -1121918, financialIncome: -112604000, netIncome: -45087552 },
+      cashFlow: { endingCash: 7722893124, operating: -12587552, investing: -3250000000, financing: 595478082 },
+      irQuestions: [], ceoAnswers: {}
+    },
+    {
+      weekLabel: "48W (11.22~11.28)", closedAt: "2026-11-28",
+      avgClose: 15936,
+      balanceSheet: { assets: 14960527094, cash: 6572964094, tangible: 3250000000, investment: 5137563000, equity: 13460527094, debt: 1500000000 },
+      incomeStatement: { revenue: 216807155, rndRev: 81358333, hcRev: 114581250, infraRev: 20867571, cogs: 38245714, grossProfit: 178561440, depreciation: 32500000, sga: 24524800, operatingProfit: 121536640, nonOpProfit: -1121918, financialIncome: 99471700, netIncome: 219886423 },
+      cashFlow: { endingCash: 6861857629, operating: 252386423, investing: 0, financing: -1113421918 },
+      irQuestions: [], ceoAnswers: {}
+    },
+    {
+      weekLabel: "49W (11.29~12.05)", closedAt: "2026-12-05",
+      avgClose: 17709,
+      balanceSheet: { assets: 13976227094, cash: 5550254394, tangible: 3250000000, investment: 5175972700, equity: 12476227094, debt: 1500000000 },
+      incomeStatement: { revenue: 153801192, rndRev: 75833333, hcRev: 59985450, infraRev: 17982409, cogs: 42500571, grossProfit: 111300621, depreciation: 32500000, sga: 24156000, operatingProfit: 54644621, nonOpProfit: -1193836, financialIncome: 38409700, netIncome: 91860485 },
+      cashFlow: { endingCash: 6001918114, operating: 124360485, investing: 0, financing: -984300000 },
+      irQuestions: [], ceoAnswers: {}
+    }
+  ];
+
+  const todayStr = window.HSPC.getTodayLocalStr();
+
+  return {
+    version: "2.0.0",
+    company: {
+      ticker: "HSPC",
+      name: "HSPC Corp.",
+      sharesOutstanding: 813778,
+      equityBookValue: 14572827094, // 자본 시트 U6 (ROE 계산 기준자본)
+      cashBalance: 5228728440, // 자본 시트 AK9
+      buyback: {
+        totalLimit: 3000000000,
+        executedAmount: 3000000000,
+        cancelledShares: 186222,
+        dailyPlannedShares: 0
+      },
+      bond: {
+        principal: 1500000000,
+        baseRate: 0.0325,
+        creditRating: "A+"
+      }
+    },
+
+    weeklyGuidance: {
+      weekLabel: "2026년 12월 3주차 (51W)",
+      startDate: "2026-12-13",
+      endDate: "2026-12-19",
+      rnd: {
+        targetPages: 270,
+        dailyTargetPages: 54,
+        targetStudyMinutes: 1200,
+        dailyTargetStudyMinutes: 240,
+        subjectNote: "헌법 진도 및 순공시간 20h 돌파"
+      },
+      healthcare: {
+        targetWorkouts: 5,
+        targetWeeklyVolumeKg: 59777,
+        targetKcal: 2553,
+        targetCarbG: 308,
+        targetProteinG: 138,
+        targetFatG: 85,
+        routineName: "2026 9th Routine"
+      },
+      finance: {
+        weeklyVariableLimit: 100000,
+        expectedFixedExpense: 52050,
+        note: "고정비 제외 주간 10만원 한도 관리"
+      },
+      media: {
+        active: false,
+        note: "R&D 사업부 정상화 전까지 후순위"
+      },
+      infra: {
+        minSleepMinutes: 420,
+        maxSleepMinutes: 540,
+        minRegularity: 50,
+        note: "평균 수면 7~9시간, 규칙성 50점 이상 방어"
+      }
+    },
+
+    // 엑셀 11/01~12/10 확정 시세 + 12/11 부분 입력 데이터 보관
+    dailyRecords,
+    partialRecords: {
+      "2026-12-11": {
+        date: "2026-12-11",
+        dayOfWeek: "금",
+        actuals: {
+          rnd: { guidancePages: 54, completedPages: null, isConstitutionalLaw: true, studyMinutes: null, note: "엑셀 12/11 부분 입력" },
+          healthcare: { workedOut: true, routineName: "Upper/Push/Pull", volumeKg: 15708, upperVolumeKg: 15708, volumeDeltaKg: 0, weightKg: 68.8, kcal: 2267, carbG: 240, proteinG: 143, fatG: 70, isMondayInbody: false, inbodyW1: null, note: "" },
+          finance: { income: 0, expense: 7500, fixedExpense: 0, stockDelta: null, partTimeMinutes: 0, depositDeltaExcluded: 0, note: "" },
+          media: { workSummary: "", views: 0, watchHours: 0, subscribersDelta: 0 },
+          infra: { sleepTime: "03:00", wakeTime: "14:00", sleepSlots: buildDefaultSleepSlots(11.0), totalSleepMinutes: 660, napMinutes: 0, regularityScore: 42, note: "" }
+        }
+      }
+    },
+
+    // 장기 체중 트래커 히스토리 (2019.08~2026.10 실측 데이터; 11/01~12/11은 dailyRecords 연동)
+    externalWeightHistory: (window.HSPC.WEIGHT_SEED || []).slice(),
+
+    // 인바디 시계열 (매주 월요일 측정치 + 4주 평균선 산출용)
+    inbodySeries,
+
+    // 예적금 계좌 (2026-12-16 기준 + 매월 22일 자동 적립 규칙)
+    savingsAccounts: {
+      asOfDate: "2026-12-16",
+      monthlyDay: 22,
+      accounts: [
+        { id: "youth", name: "청년도약계좌", balance: 18200000, monthlyDeposit: 700000 },
+        { id: "housing", name: "청약통장", balance: 6660000, monthlyDeposit: 20000 }
+      ]
+    },
+
+    // 공시 및 증권가 리포트 보관함
+    publishedReports: [],
+
+    // 캘린더 커스텀 일정
+    customEvents: [],
+
+    // 연도별 마스터 플랜 (만다라트 + 연간 주요 일정 + Q/M/W 세분화)
+    plans: {
+      "2027": window.HSPC.createDefaultPlanForYear ? window.HSPC.createDefaultPlanForYear("2027") : null
+    },
+
+    // 열품타 대체 내장 공부 타이머 상태
+    studyTimer: {
+      subject: "헌법",
+      running: false,
+      startedAtMs: null,
+      accumulatedSec: 0,
+      logs: [] // [{ id, date, subject, startTime, endTime, minutes }]
+    },
+
+    weeklyEarningsHistory,
+
+    // 기준일은 항상 오늘(getTodayLocalStr)로 시작
+    activeDraft: {
+      date: todayStr,
+      dayOfWeek: DAYS[new Date(todayStr + "T09:00:00").getDay()],
+      reRatingTrigger: "AUTO",
+      actuals: {
+        rnd: { guidancePages: 54, completedPages: null, isConstitutionalLaw: true, studyMinutes: null, note: "" },
+        healthcare: { workedOut: false, routineName: "Pull day", volumeKg: 0, upperVolumeKg: 0, volumeDeltaKg: 0, weightKg: 68.8, kcal: null, carbG: null, proteinG: null, fatG: null, isMondayInbody: false, inbodyW1: { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }, note: "" },
+        finance: { income: null, expense: null, fixedExpense: 0, stockDelta: null, partTimeMinutes: 0, depositDeltaExcluded: 0, note: "" },
+        media: { workSummary: "", views: 0, watchHours: 0, subscribersDelta: 0 },
+        infra: { sleepTime: "01:00", wakeTime: "08:30", sleepSlots: new Array(48).fill(false), totalSleepMinutes: null, napMinutes: 0, regularityScore: null, note: "" }
+      }
+    }
+  };
+};
