@@ -1,0 +1,142 @@
+/**
+ * HSPC Corp. Cloud Sync Module (GitHub Private Gist REST API)
+ * Enables 24/7 PC-less bidirectional sync between PC and Mobile PWA (5G/LTE/Wi-Fi).
+ * Credentials (PAT with 'gist' scope + gistId) are stored ONLY in localStorage.
+ */
+window.HSPC = window.HSPC || {};
+
+window.HSPC.CloudSync = (function () {
+  const CFG_KEY = "HSPC_CLOUD_GIST_CFG_V1";
+  const GIST_FILENAME = "hspc-state.json";
+  const API_BASE = "https://api.github.com/gists";
+
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CFG_KEY);
+      if (!raw) return { token: "", gistId: "" };
+      const parsed = JSON.parse(raw);
+      return {
+        token: String(parsed?.token || "").trim(),
+        gistId: String(parsed?.gistId || "").trim()
+      };
+    } catch (_) {
+      return { token: "", gistId: "" };
+    }
+  }
+
+  function saveConfig(token, gistId) {
+    const cfg = {
+      token: String(token || "").trim(),
+      gistId: String(gistId || "").trim()
+    };
+    localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    return cfg;
+  }
+
+  function clearConfig() {
+    localStorage.removeItem(CFG_KEY);
+  }
+
+  function isConfigured() {
+    const c = loadConfig();
+    return Boolean(c.token && c.gistId);
+  }
+
+  function authHeaders(token) {
+    return {
+      "Authorization": `Bearer ${token}`,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json"
+    };
+  }
+
+  async function createPrivateGist(token, initialState) {
+    const tk = String(token || "").trim();
+    if (!tk) throw new Error("GitHub Personal Access Token을 먼저 입력하세요.");
+    const res = await fetch(API_BASE, {
+      method: "POST",
+      headers: authHeaders(tk),
+      body: JSON.stringify({
+        description: "HSPC Corp. Private Cloud State Sync",
+        public: false,
+        files: {
+          [GIST_FILENAME]: { content: JSON.stringify(initialState) }
+        }
+      })
+    });
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => "");
+      throw new Error(`Gist 생성 실패 (HTTP ${res.status}): ${errTxt.slice(0, 120)}`);
+    }
+    const data = await res.json();
+    const gistId = String(data?.id || "").trim();
+    if (!gistId) throw new Error("생성된 Gist ID를 확인할 수 없습니다.");
+    saveConfig(tk, gistId);
+    return gistId;
+  }
+
+  async function pullState() {
+    const { token, gistId } = loadConfig();
+    if (!token || !gistId) return null;
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+      method: "GET",
+      headers: authHeaders(token),
+      cache: "no-store"
+    });
+    if (!res.ok) throw new Error(`클라우드 불러오기 실패 (HTTP ${res.status})`);
+    const data = await res.json();
+    const fileObj = data?.files?.[GIST_FILENAME];
+    if (!fileObj) return null;
+    let content = fileObj.content || "";
+    if (fileObj.truncated && fileObj.raw_url) {
+      const rawRes = await fetch(fileObj.raw_url, { cache: "no-store" });
+      if (rawRes.ok) content = await rawRes.text();
+    }
+    if (!content.trim()) return null;
+    return JSON.parse(content);
+  }
+
+  async function pushState(stateObj) {
+    const { token, gistId } = loadConfig();
+    if (!token || !gistId) return false;
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: JSON.stringify({
+        files: {
+          [GIST_FILENAME]: { content: JSON.stringify(stateObj) }
+        }
+      })
+    });
+    if (!res.ok) throw new Error(`클라우드 저장 실패 (HTTP ${res.status})`);
+    return true;
+  }
+
+  async function testConnection() {
+    const { token, gistId } = loadConfig();
+    if (!token || !gistId) throw new Error("토큰과 Gist ID를 모두 입력하세요.");
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+      method: "GET",
+      headers: authHeaders(token),
+      cache: "no-store"
+    });
+    if (!res.ok) throw new Error(`연결 실패 (HTTP ${res.status}) — 토큰 권한(gist)과 Gist ID를 확인하세요.`);
+    const data = await res.json();
+    return {
+      ok: true,
+      isPublic: Boolean(data?.public),
+      updatedAt: data?.updated_at || ""
+    };
+  }
+
+  return {
+    loadConfig,
+    saveConfig,
+    clearConfig,
+    isConfigured,
+    createPrivateGist,
+    pullState,
+    pushState,
+    testConnection
+  };
+})();

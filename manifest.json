@@ -1,9 +1,9 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "HSPC",
   "short_name": "HSPC",
-  "start_url": "/index.html",
-  "scope": "/",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#f5f7fa",

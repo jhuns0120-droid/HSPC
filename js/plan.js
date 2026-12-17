@@ -1077,35 +1077,51 @@ window.HSPC.PlanController = (function () {
         </div>`;
     }).join("");
 
-    const dows = ["월", "화", "수", "목", "금", "토", "일"];
     manGrid.innerHTML = manDefs.map((h) => {
       const col = (DIVS[h.div] || DIVS.infra).color;
-      const checkedDays = plan.habitLogs[wKey][h.id] || [];
+      const curVal = plan.habitLogs[wKey][h.id];
+      if (h.freq === "weekly_count") {
+        const cnt = typeof curVal === "number" ? curVal : (Array.isArray(curVal) ? curVal.length : 0);
+        const maxC = h.maxCount || 5;
+        return `
+          <div class="habit-card" style="border-left:4px solid ${col};">
+            <div class="habit-card-head">
+              <span class="habit-title">${h.title}</span>
+              <span class="badge ${cnt > 0 ? "badge-up" : "badge-neutral"} tabular">${cnt} / ${maxC}회</span>
+            </div>
+            <div class="page-subtitle" style="margin-bottom:8px;">${h.desc}</div>
+            <div class="btn-row">
+              ${Array.from({ length: maxC }, (_, i) => i + 1).map((n) => `
+                <button type="button" class="habit-day-btn ${cnt >= n ? "is-done" : ""}" style="flex:1;" data-habit-id="${h.id}" data-habit-cnt="${n}">${n}회</button>
+              `).join("")}
+            </div>
+          </div>`;
+      }
+      const isDone = curVal === true || (Array.isArray(curVal) && curVal.length > 0);
       return `
         <div class="habit-card" style="border-left:4px solid ${col};">
           <div class="habit-card-head">
             <span class="habit-title">${h.title}</span>
-            <span class="badge ${checkedDays.length ? "badge-up" : "badge-neutral"} tabular">${checkedDays.length}/7일</span>
+            <span class="badge ${isDone ? "badge-up" : "badge-neutral"}">${isDone ? "이번 주 완료" : "미완료"}</span>
           </div>
-          <div class="page-subtitle">${h.desc}</div>
-          <div class="habit-days-row">
-            ${dows.map((dw) => {
-              const on = checkedDays.includes(dw);
-              return `<button type="button" class="habit-day-btn ${on ? "is-done" : ""}" data-habit-id="${h.id}" data-habit-day="${dw}">${dw}</button>`;
-            }).join("")}
-          </div>
+          <div class="page-subtitle" style="margin-bottom:8px;">${h.desc}</div>
+          <button type="button" class="btn ${isDone ? "btn-primary" : ""} btn-sm" style="width:100%;" data-habit-id="${h.id}" data-habit-once="1">
+            ${isDone ? "✓ 이번 주 점검 완료 (취소하려면 클릭)" : "이번 주 완료 체크"}
+          </button>
         </div>`;
     }).join("");
 
     manGrid.querySelectorAll("[data-habit-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const hid = btn.dataset.habitId;
-        const dw = btn.dataset.habitDay;
-        const arr = plan.habitLogs[wKey][hid] || [];
-        const idx = arr.indexOf(dw);
-        if (idx >= 0) arr.splice(idx, 1);
-        else arr.push(dw);
-        plan.habitLogs[wKey][hid] = arr;
+        if (btn.dataset.habitCnt) {
+          const targetCnt = parseInt(btn.dataset.habitCnt, 10) || 0;
+          const prev = typeof plan.habitLogs[wKey][hid] === "number" ? plan.habitLogs[wKey][hid] : 0;
+          plan.habitLogs[wKey][hid] = prev === targetCnt ? targetCnt - 1 : targetCnt;
+        } else {
+          const prev = plan.habitLogs[wKey][hid] === true;
+          plan.habitLogs[wKey][hid] = !prev;
+        }
         hooks.onMutate();
         renderHabits(state);
       });

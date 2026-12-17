@@ -4,7 +4,7 @@
  * - Stale-While-Revalidate for static assets
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-v3";
+const CACHE_NAME = "hspc-shell-v4";
 const API_CACHE = "hspc-api-v1";
 
 const APP_SHELL_URLS = [
@@ -19,10 +19,13 @@ const APP_SHELL_URLS = [
   "./js/constPastDb2.js",
   "./js/meteorologyPastDb.js",
   "./js/studySubnoteRenderer.js",
+  "./js/subnotesConstW51.js",
+  "./js/subnotesConstW52.js",
   "./js/subnotesConst.js",
   "./js/subnotesMet.js",
   "./js/studyData.js",
   "./js/study.js",
+  "./js/cloudSync.js",
   "./js/models.js",
   "./js/valuationEngine.js",
   "./js/intraday.js",
@@ -58,6 +61,11 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+
+  // 외부 클라우드 API (GitHub Gist) 요청은 캐시하지 않고 네트워크 직통
+  if (url.hostname === "api.github.com" || url.hostname === "gist.githubusercontent.com") {
+    return;
+  }
 
   // /api/state: Network-First, fallback to cached JSON when offline
   if (url.pathname === "/api/state") {

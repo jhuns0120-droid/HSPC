@@ -346,7 +346,17 @@
           <div class="col-card">
             <div class="col-card-title">2. 헬스케어</div>
             <div class="field"><label>운동 여부</label><select id="in-hc-worked"><option value="true">O</option><option value="false">X</option></select></div>
-            <div class="field"><label>루틴명</label><input type="text" id="in-hc-routine" placeholder="Push / Pull / Legs" /></div>
+            <div class="field">
+              <label>루틴명</label>
+              <select id="in-hc-routine">
+                <option value="">미선택</option>
+                <option value="Pull">Pull</option>
+                <option value="Push">Push</option>
+                <option value="Legs">Legs</option>
+                <option value="Upper">Upper</option>
+                <option value="Lower">Lower</option>
+              </select>
+            </div>
             <div class="field"><label>총 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-volume" /></div>
             <div class="field"><label>상체 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="in-hc-upper" /></div>
             <div class="field"><label>체중 (kg)</label><input type="text" inputmode="decimal" class="decimal-input req-field" id="in-hc-weight" placeholder="68.8" /></div>
@@ -966,8 +976,8 @@
           <div class="card">
             <div class="card-header" style="margin-bottom:10px;">
               <div>
-                <h2 class="card-title">주간 상시 습관 체크 (월~일)</h2>
-                <div class="page-subtitle">만다라트 습관형 과제를 분기/월간/주간 트리에서 분리해 깔끔하게 트래킹합니다.</div>
+                <h2 class="card-title">주간 단위 습관 체크 (주 1회 / 주간 횟수)</h2>
+                <div class="page-subtitle">지정일 항목(22일 납입·FOMC·실적발표·디로딩)은 주간 계획에, 주도주 분석은 월간 계획에 배치했습니다.</div>
               </div>
               <span class="badge badge-neutral tabular" id="plan-habit-week-label">2026-12-W51</span>
             </div>
@@ -1117,6 +1127,31 @@
           </div>
 
           <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">클라우드 실시간 동기화 (PC·bat 없이 5G/LTE 사용)</h2>
+              <span class="badge badge-info" id="cloud-sync-badge">미연결</span>
+            </div>
+            <div class="page-subtitle" style="margin-bottom:10px;">
+              GitHub Private Gist로 PC와 스마트폰(<code>https://jhuns0120-droid.github.io/HSPC/</code>)을 24시간 실시간 동기화합니다. 토큰은 이 브라우저에만 저장됩니다.
+            </div>
+            <div class="field">
+              <label>GitHub Personal Access Token (<code>gist</code> 권한 1개만 체크)</label>
+              <input type="password" id="cloud-gh-token" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label>Private Gist ID (최초 1회 '자동 생성' 후 스마트폰에도 동일 입력)</label>
+              <input type="text" id="cloud-gist-id" placeholder="자동 생성 또는 기존 Gist ID 붙여넣기" />
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap;margin-bottom:8px;">
+              <button class="btn btn-primary btn-sm" id="btn-cloud-create">새 Private Gist 자동 생성</button>
+              <button class="btn btn-sm" id="btn-cloud-save">설정 저장</button>
+              <button class="btn btn-sm" id="btn-cloud-sync-now">지금 동기화</button>
+              <button class="btn btn-sm" id="btn-cloud-test">연결 테스트</button>
+            </div>
+            <div class="page-subtitle" id="cloud-sync-msg"></div>
+          </div>
+
+          <div class="card">
             <div class="card-header"><h2 class="card-title">과거 데이터 일괄 가져오기</h2></div>
             <div class="field">
               <label>과거 체중 (CSV/JSON: 예 2019-08-11, 55.4)</label>
@@ -1196,10 +1231,13 @@
   <script src="js/constPastDb2.js"></script>
   <script src="js/meteorologyPastDb.js"></script>
   <script src="js/studySubnoteRenderer.js"></script>
+  <script src="js/subnotesConstW51.js"></script>
+  <script src="js/subnotesConstW52.js"></script>
   <script src="js/subnotesConst.js"></script>
   <script src="js/subnotesMet.js"></script>
   <script src="js/studyData.js"></script>
   <script src="js/study.js"></script>
+  <script src="js/cloudSync.js"></script>
   <script src="js/models.js"></script>
   <script src="js/valuationEngine.js"></script>
   <script src="js/intraday.js"></script>

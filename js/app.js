@@ -210,7 +210,34 @@
   const PENDING_SYNC_KEY = "HSPC_PENDING_SYNC";
   let deferredPwaPrompt = null;
 
+  function updateCloudUiStatus(msg) {
+    const CS = window.HSPC.CloudSync;
+    const badge = $("cloud-sync-badge");
+    const msgEl = $("cloud-sync-msg");
+    if (badge && CS) {
+      const ok = CS.isConfigured();
+      badge.className = `badge ${ok ? "badge-up" : "badge-neutral"}`;
+      badge.textContent = ok ? "클라우드 연결됨" : "미연결";
+    }
+    if (msgEl && msg) msgEl.textContent = msg;
+  }
+
   function pushStateToServer() {
+    const CS = window.HSPC.CloudSync;
+    if (CS && CS.isConfigured()) {
+      return CS.pushState(appState)
+        .then(() => {
+          localStorage.removeItem(PENDING_SYNC_KEY);
+          if ($("sync-status-label")) $("sync-status-label").textContent = "클라우드 동기화됨";
+          updateCloudUiStatus(`마지막 동기화: ${new Date().toLocaleTimeString()}`);
+          return true;
+        })
+        .catch(() => {
+          localStorage.setItem(PENDING_SYNC_KEY, "1");
+          if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
+          return false;
+        });
+    }
     if (!IS_HTTP) return Promise.resolve(false);
     return fetch("/api/state", {
       method: "POST",
@@ -235,19 +262,51 @@
   function saveState() {
     appState.lastModifiedMs = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-    if (IS_HTTP) {
-      if ($("sync-status-label")) $("sync-status-label").innerHTML = `<span class="hspc-spinner"></span> 서버 동기화 중...`;
+    const CS = window.HSPC.CloudSync;
+    const hasRemote = (CS && CS.isConfigured()) || IS_HTTP;
+    if (hasRemote) {
+      if ($("sync-status-label")) $("sync-status-label").innerHTML = `<span class="hspc-spinner"></span> 동기화 중...`;
       clearTimeout(serverSyncTimer);
       serverSyncTimer = setTimeout(() => {
         pushStateToServer();
-      }, 200);
+      }, 300);
     }
   }
 
   async function tryLoadServerState() {
+    const CS = window.HSPC.CloudSync;
+    if (CS && CS.isConfigured()) {
+      try {
+        const data = await CS.pullState();
+        const serverTs = Number(data?.lastModifiedMs || 0);
+        const localTs = Number(appState?.lastModifiedMs || 0);
+        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+
+        if (hasPending && localTs > serverTs && Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
+          await pushStateToServer();
+        } else if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+          appState = normalizeState(data);
+          if (!appState.lastModifiedMs) appState.lastModifiedMs = serverTs || Date.now();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+          populateInputsFromState();
+          renderAll();
+          renderTimerView();
+          if (WorkoutController) WorkoutController.render(appState);
+        }
+        $("sync-status-label").textContent = "클라우드 동기화됨";
+        $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
+        updateCloudUiStatus(`클라우드 연결 정상 (${new Date().toLocaleTimeString()})`);
+        return;
+      } catch (err) {
+        $("sync-status-label").textContent = "오프라인 캐시 모드";
+        updateCloudUiStatus(`오프라인 또는 연결 지연: ${err.message}`);
+        return;
+      }
+    }
+
     if (!IS_HTTP) {
       $("sync-status-label").textContent = "오프라인 파일 모드";
-      $("settings-sync-info").textContent = "현재 파일(file://)로 열려 있습니다. 실행_로컬서버.bat 또는 실행_외부접속_HTTPS.bat로 실행하면 PC와 모바일이 data/hspc-state.json을 실시간 공유합니다.";
+      $("settings-sync-info").textContent = "우측 '클라우드 실시간 동기화'에 GitHub 토큰을 연결하면 PC·bat 없이 어디서나 동기화됩니다.";
       return;
     }
     try {
@@ -259,7 +318,6 @@
         const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
         if (hasPending && localTs > serverTs && Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
-          // 오프라인에서 입력 대기 중인 최신 변경분이 있을 때만 서버로 먼저 PUSH
           await pushStateToServer();
         } else if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
           appState = normalizeState(data);
@@ -271,11 +329,11 @@
           if (WorkoutController) WorkoutController.render(appState);
         }
         $("sync-status-label").textContent = "PC 서버 동기화됨";
-        $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 오프라인 입력도 캐시 후 온라인 복귀 시 자동 병합됩니다.`;
+        $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 클라우드 Gist를 연결하면 PC 없이도 5G/LTE에서 동기화됩니다.`;
       }
     } catch (e) {
       $("sync-status-label").textContent = "오프라인 캐시 모드";
-      $("settings-sync-info").textContent = "현재 오프라인 캐시로 동작 중입니다. 입력한 데이터는 로컬에 안전하게 보관되며 연결 복귀 시 자동 동기화됩니다.";
+      $("settings-sync-info").textContent = "현재 오프라인 캐시로 동작 중입니다. 클라우드 Gist를 연결하면 PC 없이도 실시간 동기화됩니다.";
     }
   }
 
@@ -307,6 +365,63 @@
         tryLoadServerState();
       }
     });
+
+    // 클라우드 Gist 동기화 설정 바인딩
+    const CS = window.HSPC.CloudSync;
+    if (CS && $("cloud-gh-token") && $("cloud-gist-id")) {
+      const cfg = CS.loadConfig();
+      $("cloud-gh-token").value = cfg.token;
+      $("cloud-gist-id").value = cfg.gistId;
+      updateCloudUiStatus(cfg.token && cfg.gistId ? "저장된 클라우드 설정 로드됨" : "토큰 입력 후 '새 Private Gist 자동 생성'을 누르세요.");
+
+      $("btn-cloud-create").addEventListener("click", async () => {
+        const tk = $("cloud-gh-token").value.trim();
+        if (!tk) return alert("GitHub Personal Access Token을 먼저 입력하세요.");
+        try {
+          updateCloudUiStatus("Private Gist 생성 및 현재 데이터 업로드 중...");
+          const gid = await CS.createPrivateGist(tk, appState);
+          $("cloud-gist-id").value = gid;
+          updateCloudUiStatus(`Private Gist 생성 완료! ID: ${gid} (스마트폰에도 동일하게 입력하세요)`);
+          $("sync-status-label").textContent = "클라우드 동기화됨";
+          alert(`Private Gist가 생성되었습니다!\n\nGist ID: ${gid}\n\n스마트폰 앱 설정에도 이 토큰과 Gist ID를 입력하면 PC 없이 5G/Wi-Fi에서 실시간 동기화됩니다.`);
+        } catch (err) {
+          updateCloudUiStatus(err.message);
+          alert(err.message);
+        }
+      });
+
+      $("btn-cloud-save").addEventListener("click", async () => {
+        const tk = $("cloud-gh-token").value.trim();
+        const gid = $("cloud-gist-id").value.trim();
+        if (!tk || !gid) {
+          CS.clearConfig();
+          updateCloudUiStatus("클라우드 설정이 해제되었습니다.");
+          return;
+        }
+        CS.saveConfig(tk, gid);
+        updateCloudUiStatus("설정 저장됨 — 클라우드와 동기화 중...");
+        await tryLoadServerState();
+      });
+
+      $("btn-cloud-sync-now").addEventListener("click", async () => {
+        if (!CS.isConfigured()) return alert("먼저 토큰과 Gist ID를 저장하세요.");
+        updateCloudUiStatus("양방향 동기화 실행 중...");
+        await pushStateToServer();
+        await tryLoadServerState();
+      });
+
+      $("btn-cloud-test").addEventListener("click", async () => {
+        const tk = $("cloud-gh-token").value.trim();
+        const gid = $("cloud-gist-id").value.trim();
+        if (tk && gid) CS.saveConfig(tk, gid);
+        try {
+          const r = await CS.testConnection();
+          updateCloudUiStatus(`연결 성공! (${r.isPublic ? "공개" : "비공개 Private"} Gist · 최근 갱신 ${r.updatedAt})`);
+        } catch (err) {
+          updateCloudUiStatus(err.message);
+        }
+      });
+    }
   }
 
   function getLatestRecord() {
@@ -1562,6 +1677,7 @@
     ].forEach((id) => $(id).addEventListener("input", syncDraftFromInputs));
 
     $("in-hc-worked").addEventListener("change", syncDraftFromInputs);
+    $("in-hc-routine").addEventListener("change", syncDraftFromInputs);
     $("in-media-worked").addEventListener("change", syncDraftFromInputs);
 
     document.querySelectorAll("#fin-scope-pills .tf-btn").forEach((btn) => {
