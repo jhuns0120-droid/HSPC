@@ -39,9 +39,22 @@ window.HSPC.WorkoutController = (function () {
     return `${m}:${String(r).padStart(2, "0")}`;
   }
 
-  function fmtElapsed(startedAtMs) {
-    if (!startedAtMs) return "00:00";
-    const diff = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+  function getElapsedMs(session) {
+    if (!session) return 0;
+    // 구버전 세션 호환 (status 미정 시 running 취급)
+    if (!session.status) {
+      return session.startedAtMs ? Math.max(0, Date.now() - session.startedAtMs) : 0;
+    }
+    const acc = Number(session.accumulatedMs || 0);
+    if (session.status === "running" && session.resumedAtMs) {
+      return acc + Math.max(0, Date.now() - session.resumedAtMs);
+    }
+    return acc;
+  }
+
+  function fmtElapsed(session) {
+    if (!session) return "00:00";
+    const diff = Math.max(0, Math.floor(getElapsedMs(session) / 1000));
     const h = Math.floor(diff / 3600);
     const m = Math.floor((diff % 3600) / 60);
     const s = diff % 60;
@@ -227,7 +240,10 @@ window.HSPC.WorkoutController = (function () {
       date: window.HSPC.getTodayLocalStr(),
       routineId: rt.id,
       routineName: rt.name,
-      startedAtMs: Date.now(),
+      status: "ready",
+      startedAtMs: null,
+      resumedAtMs: null,
+      accumulatedMs: 0,
       exercises
     };
 
@@ -241,7 +257,36 @@ window.HSPC.WorkoutController = (function () {
     if ($("wo-sum-vol")) $("wo-sum-vol").textContent = `${stats.totalVol.toLocaleString()} kg`;
     if ($("wo-sum-upper")) $("wo-sum-upper").textContent = `${stats.upperVol.toLocaleString()} kg`;
     if ($("wo-sum-sets")) $("wo-sum-sets").textContent = `${stats.doneSets} / ${stats.totalSets} 세트`;
-    if ($("wo-sum-elapsed")) $("wo-sum-elapsed").textContent = session ? fmtElapsed(session.startedAtMs) : "00:00";
+    if ($("wo-sum-elapsed")) $("wo-sum-elapsed").textContent = session ? fmtElapsed(session) : "00:00";
+    updateActionControls(session);
+  }
+
+  function updateActionControls(session) {
+    const badge = $("wo-status-badge");
+    const spBtn = $("btn-wo-start-pause");
+    const finBtn = $("btn-wo-finish-session");
+    if (!badge || !spBtn || !finBtn) return;
+    if (!session) return;
+    const st = session.status || "running";
+    if (st === "ready") {
+      badge.className = "badge badge-neutral";
+      badge.textContent = "시작 대기";
+      spBtn.className = "btn btn-primary";
+      spBtn.textContent = "운동 시작 ▶";
+      finBtn.style.display = "none";
+    } else if (st === "running") {
+      badge.className = "badge badge-up";
+      badge.textContent = "운동 중";
+      spBtn.className = "btn btn-energy";
+      spBtn.textContent = "일시정지 ⏸";
+      finBtn.style.display = "inline-flex";
+    } else {
+      badge.className = "badge badge-weekly";
+      badge.textContent = "일시정지";
+      spBtn.className = "btn btn-primary";
+      spBtn.textContent = "운동 재개 ▶";
+      finBtn.style.display = "inline-flex";
+    }
   }
 
   function renderRoutinePills(state) {
@@ -432,6 +477,12 @@ window.HSPC.WorkoutController = (function () {
           if (!s) return;
           s.done = !s.done;
           if (s.done) {
+            if (!session.status || session.status === "ready") {
+              session.status = "running";
+              session.startedAtMs = session.startedAtMs || Date.now();
+              session.resumedAtMs = Date.now();
+              session.accumulatedMs = session.accumulatedMs || 0;
+            }
             startRestTimer(ex.restSec || 60, ex.name);
           }
           hooks.onMutate();
@@ -549,6 +600,32 @@ window.HSPC.WorkoutController = (function () {
       });
     }
 
+    if ($("btn-wo-start-pause")) {
+      $("btn-wo-start-pause").addEventListener("click", () => {
+        const state = hooks.getState();
+        const wo = ensureWorkoutState(state);
+        const session = wo.activeSession;
+        if (!session) return;
+        const st = session.status || "running";
+        const now = Date.now();
+        if (st === "ready") {
+          session.status = "running";
+          session.startedAtMs = session.startedAtMs || now;
+          session.resumedAtMs = now;
+          session.accumulatedMs = session.accumulatedMs || 0;
+        } else if (st === "running") {
+          session.accumulatedMs = getElapsedMs(session);
+          session.resumedAtMs = null;
+          session.status = "paused";
+        } else {
+          session.resumedAtMs = now;
+          session.status = "running";
+        }
+        hooks.onMutate();
+        updateSummaryStrip(session);
+      });
+    }
+
     if ($("btn-wo-finish-session")) {
       $("btn-wo-finish-session").addEventListener("click", () => {
         const state = hooks.getState();
@@ -560,13 +637,16 @@ window.HSPC.WorkoutController = (function () {
           return alert("완료(✓) 체크된 세트가 없습니다. 최소 1세트 이상 완료해 주세요.");
         }
 
+        const totalMs = getElapsedMs(session);
+        const nowMs = Date.now();
         const finished = {
           id: session.id,
           date: session.date || window.HSPC.getTodayLocalStr(),
           routineId: session.routineId,
           routineName: session.routineName,
-          startedAtMs: session.startedAtMs,
-          finishedAtMs: Date.now(),
+          startedAtMs: session.startedAtMs || (nowMs - totalMs),
+          finishedAtMs: session.startedAtMs ? (session.startedAtMs + totalMs) : nowMs,
+          durationMin: Math.max(1, Math.round(totalMs / 60000)),
           totalVolumeKg: stats.totalVol,
           upperVolumeKg: stats.upperVol,
           doneSets: stats.doneSets,
@@ -615,7 +695,7 @@ window.HSPC.WorkoutController = (function () {
       if (!hooks) return;
       const s = hooks.getState()?.workout?.activeSession;
       if (s && $("wo-sum-elapsed")) {
-        $("wo-sum-elapsed").textContent = fmtElapsed(s.startedAtMs);
+        $("wo-sum-elapsed").textContent = fmtElapsed(s);
       }
     }, 1000);
   }

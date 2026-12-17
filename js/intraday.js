@@ -31,7 +31,7 @@ window.HSPC.IntradayEngine = (function () {
   }
 
   function getMarketWindowForDate(dateStr) {
-    const openDt = new Date(`${dateStr}T09:00:00`);
+    const openDt = new Date(`${dateStr}T08:00:00`);
     const closeDt = new Date(`${dateStr}T23:30:00`);
     return { openTs: openDt.getTime(), closeTs: closeDt.getTime() };
   }
@@ -74,11 +74,48 @@ window.HSPC.IntradayEngine = (function () {
     return Array.isArray(state.dailyRecords) && state.dailyRecords.some((r) => r.date === todayStr);
   }
 
+  function repairGapsInBars(intra) {
+    if (!intra || !Array.isArray(intra.bars) || intra.bars.length < 2) return;
+    let hasGap = false;
+    for (let i = 1; i < intra.bars.length; i++) {
+      if (intra.bars[i].ts - intra.bars[i - 1].ts > FIVE_MIN_MS) {
+        hasGap = true;
+        break;
+      }
+    }
+    if (!hasGap) return;
+    const filled = [intra.bars[0]];
+    for (let i = 1; i < intra.bars.length; i++) {
+      const prev = filled[filled.length - 1];
+      const next = intra.bars[i];
+      let t = prev.ts + FIVE_MIN_MS;
+      let guard = 0;
+      while (t < next.ts && guard < 120) {
+        guard += 1;
+        filled.push({
+          ts: t,
+          timeLabel: formatHHMM(t),
+          open: prev.close,
+          high: prev.close,
+          low: prev.close,
+          close: prev.close,
+          volume: 380,
+          eventTag: ""
+        });
+        t += FIVE_MIN_MS;
+      }
+      filled.push(next);
+    }
+    intra.bars = filled;
+    intra.lastBarTs = filled[filled.length - 1].ts;
+  }
+
   function ensureToday(state, prevClose) {
     const todayStr = window.HSPC.getTodayLocalStr();
     const baseClose = roundTick10(prevClose || C.IPO_PRICE || 10000);
     if (state.intraday && state.intraday.date === todayStr && Array.isArray(state.intraday.bars) && state.intraday.bars.length > 0) {
       state.intraday.prevClose = baseClose;
+      repairGapsInBars(state.intraday);
       return state.intraday;
     }
 
@@ -136,7 +173,7 @@ window.HSPC.IntradayEngine = (function () {
     if (curTs < openTs) curTs = openTs;
 
     let guard = 0;
-    while (curTs <= targetTs && guard < 200) {
+    while (curTs <= targetTs && guard < 220) {
       guard += 1;
       const lastBar = intra.bars[intra.bars.length - 1];
       const prevPrice = lastBar ? lastBar.close : intra.currentPrice;

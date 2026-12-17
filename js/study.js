@@ -194,7 +194,7 @@ window.HSPC.StudyController = (function () {
             return `<option value="${tp}" ${constFilterTopic === tp ? "selected" : ""}>${tp} (${cnt})</option>`;
           }).join("")}
         </select>
-        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="키워드·판례 검색 (예: 사면, 국무총리, 재판청구권)..." style="height:34px;" />
+        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="판례·조문·주제 검색 (예: 사면, 국무총리, 재판청구권)..." style="height:34px;" />
         <button class="btn btn-primary btn-sm" id="btn-const-start-25" style="height:34px;" ${filtered.length ? "" : "disabled"}>25문항 실전 (3단위) →</button>
         <button class="btn btn-sm" id="btn-const-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 드릴</button>
       </div>
@@ -299,7 +299,7 @@ window.HSPC.StudyController = (function () {
           <option value="중" ${pastFilterDiff === "중" ? "selected" : ""}>난이도 중</option>
           <option value="상" ${pastFilterDiff === "상" ? "selected" : ""}>난이도 상</option>
         </select>
-        <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="키워드·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." style="height:34px;" />
+        <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="주제·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." style="height:34px;" />
         <button class="btn btn-primary btn-sm" id="btn-past-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
         <button class="btn btn-sm" id="btn-past-start-20" style="height:34px;" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
       </div>

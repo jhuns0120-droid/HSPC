@@ -430,7 +430,7 @@ window.HSPC.SUBNOTES_MET = [
   // ── 일기분석 및 예보법 2장 수치예보 (3D-Var vs 4D-Var · MOS vs PPM) ────────
   {
     id: "sn-fcst-2",
-    track: "phys",
+    track: "fcst",
     subject: "일기분석및예보법",
     docHeader: "[5급 공개경쟁채용시험 과학기술직군 - 기상직] 서브노트",
     chapterTitle: "■ 2장 수치예보 자료동화 및 통계후처리",

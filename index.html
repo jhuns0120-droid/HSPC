@@ -254,11 +254,11 @@
             <div class="field field-grow">
               <label>민감도 설정</label>
               <select id="pm-rerating-trigger">
-                <option value="AUTO">자동 감지 (발표 직후 특례 자동 전환)</option>
-                <option value="NONE">일간 평시 고정</option>
-                <option value="WEEKLY_EARNINGS">주간 결산 직후 특례</option>
-                <option value="MONTHLY_EARNINGS">월간 어닝 리레이팅</option>
-                <option value="QUARTERLY_EARNINGS">분기 구조적 리레이팅</option>
+                <option value="AUTO">자동감지</option>
+                <option value="NONE">평시</option>
+                <option value="WEEKLY_EARNINGS">주간 실적발표 직후</option>
+                <option value="MONTHLY_EARNINGS">월간 실적발표 직후</option>
+                <option value="QUARTERLY_EARNINGS">분기 실적발표 직후</option>
               </select>
             </div>
             <div id="pm-shock-badge" style="padding-bottom:6px;"></div>
@@ -269,16 +269,6 @@
               <div class="tabular" style="font-size:14.5px;font-weight:900;" id="live-preview-price">예상 종가 17,470원</div>
               <div class="page-subtitle tabular" id="live-preview-ohlc"></div>
             </div>
-            <button class="btn btn-sm" id="btn-open-parser">텍스트 불러오기</button>
-          </div>
-        </div>
-
-        <div class="subcard" id="parser-drawer" style="display:none;margin-bottom:10px;">
-          <h3>일일 공시 텍스트 파서 <button class="btn btn-sm" id="btn-close-parser">닫기</button></h3>
-          <textarea id="parser-textarea" placeholder="기존 일간 실적발표 텍스트를 붙여넣으세요..."></textarea>
-          <div class="btn-row" style="margin-top:8px;">
-            <input type="file" id="parser-file" accept=".txt" style="width:auto;" />
-            <button class="btn btn-primary btn-sm" id="btn-run-parse">파싱 적용</button>
           </div>
         </div>
 
@@ -1095,7 +1085,11 @@
             <button class="btn btn-sm" id="btn-wo-add-exercise">+ 종목 추가</button>
             <button class="btn btn-sm" id="btn-wo-cancel-session">세션 취소</button>
           </div>
-          <button class="btn btn-primary" id="btn-wo-finish-session">운동 종료 및 실적·계획 자동 반영</button>
+          <div class="btn-row">
+            <span class="badge badge-neutral" id="wo-status-badge">대기 중</span>
+            <button class="btn btn-primary" id="btn-wo-start-pause">운동 시작 ▶</button>
+            <button class="btn btn-primary" id="btn-wo-finish-session" style="display:none;">운동 종료 및 실적·계획 자동 반영</button>
+          </div>
         </div>
 
         <div class="card" style="margin-top:16px;">

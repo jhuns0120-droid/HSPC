@@ -717,7 +717,7 @@ window.HSPC.PlanController = (function () {
     `;
   }
 
-  const DAY_ORDER = ["월", "화", "수", "목", "금", "토", "일"];
+  const DAY_ORDER = ["일", "월", "화", "수", "목", "금", "토"];
 
   function parseDayHint(hint) {
     if (!hint) return [];
@@ -747,7 +747,7 @@ window.HSPC.PlanController = (function () {
   }
 
   function distributeWeeklyTasksToDays(wList) {
-    const byDay = { 월: [], 화: [], 수: [], 목: [], 금: [], 토: [], 일: [] };
+    const byDay = { 일: [], 월: [], 화: [], 수: [], 목: [], 금: [], 토: [] };
     const fallbackDays = ["월", "화", "수", "목", "금", "토"]; // 일요일은 아르바이트 고정
     let fbIdx = 0;
     (wList || []).forEach((task) => {
@@ -843,7 +843,7 @@ window.HSPC.PlanController = (function () {
       </div>
     `;
 
-    // 월~일 7일 카드 (시간표 제거 · 드래그앤드랍 이동 지원) + 8번째 칸: 주간 KPI 달성률
+    // 일~토 7일 카드 (시간표 제거 · 드래그앤드랍 이동 지원) + 8번째 칸: 주간 KPI 달성률
     const totalWUnits = wList.reduce((s, t) => s + getNodeEstPages(t), 0);
     const doneWUnits = wList.filter((t) => t.done).reduce((s, t) => s + getNodeEstPages(t), 0);
     const doneWCnt = wList.filter((t) => t.done).length;

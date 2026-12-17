@@ -534,11 +534,11 @@ window.HSPC.create2027MasterCascade = function () {
 };
 
 window.HSPC.DAILY_SCHEDULE_TEMPLATE = [
+  { short: "일", label: "일요일", tag: "아르바이트 · 휴식" },
   { short: "월", label: "월요일", tag: "Pull" },
   { short: "화", label: "화요일", tag: "Push" },
   { short: "수", label: "수요일", tag: "Legs" },
   { short: "목", label: "목요일", tag: "운동 휴식 · 딥워크" },
   { short: "금", label: "금요일", tag: "Upper" },
-  { short: "토", label: "토요일", tag: "Lower · 실적발표" },
-  { short: "일", label: "일요일", tag: "아르바이트 · 휴식" }
+  { short: "토", label: "토요일", tag: "Lower · 실적발표" }
 ];

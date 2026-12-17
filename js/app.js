@@ -1799,29 +1799,6 @@
       switchView("view-dashboard");
     });
 
-    // 텍스트 파서
-    $("btn-open-parser").addEventListener("click", () => {
-      const el = $("parser-drawer");
-      el.style.display = el.style.display === "none" ? "block" : "none";
-    });
-    $("btn-close-parser").addEventListener("click", () => ($("parser-drawer").style.display = "none"));
-    $("parser-file").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => ($("parser-textarea").value = reader.result);
-      reader.readAsText(file, "utf-8");
-    });
-    $("btn-run-parse").addEventListener("click", () => {
-      const raw = $("parser-textarea").value;
-      if (!raw.trim()) return;
-      appState.activeDraft = Templates.parseDailyDisclosureText(raw, appState.activeDraft);
-      saveState();
-      populateInputsFromState();
-      renderAll();
-      alert("텍스트가 파싱되어 반영되었습니다.");
-    });
-
     // 실적 · 리포트
     $("btn-calc-diet-guidance").addEventListener("click", () => {
       const weights = appState.dailyRecords.slice(-7).map((r) => r.actuals?.healthcare?.weightKg).filter((w) => w > 0);

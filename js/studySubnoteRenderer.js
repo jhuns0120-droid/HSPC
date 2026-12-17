@@ -13,11 +13,11 @@ window.HSPC.SubnoteRenderer = (function () {
       .replace(/"/g, "&quot;");
   }
 
-  // {{핵심어}} 마크업을 Cloze 스팬으로 변환
+  // {{핵심어}} 마크업을 Cloze 스팬으로 변환 (암기 모드 OFF 시에는 강조 박스 없이 일반 텍스트로 깔끔하게 표시)
   function formatClozeText(raw, clozeOn) {
     const safe = escHtml(raw);
     return safe.replace(/\{\{([^}]+)\}\}/g, (_, inner) => {
-      if (!clozeOn) return `<strong class="sn-key">${inner}</strong>`;
+      if (!clozeOn) return inner;
       return `<span class="sn-cloze" tabindex="0" title="클릭하여 확인">${inner}</span>`;
     });
   }

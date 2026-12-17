@@ -8,12 +8,11 @@ window.HSPC = window.HSPC || {};
 
 window.HSPC.STUDY_TRACKS = [
   { id: "const_r1", name: "헌법 1회독 (2.5→3.5)", badge: "단권화→기출",   color: "#2563eb", desc: "2.5 청구권적 기본권(54단위) → 2.6~2.7 사회적 기본권·의무 → 3.1~3.5 통치구조 1회독 완결" },
-  { id: "const_r2", name: "헌법 2회독 (핵심판례)", badge: "전범위 압축",   color: "#1e40af", desc: "1회독 완료 후 1.1~3.5 처음부터 전범위 핵심판례 압축 · Cloze 암기 & OX 검증" },
-  { id: "constdb",  name: "5급 헌법 기출 (250)",   badge: "17~26 10개년", color: "#1d4ed8", desc: "2017~2026년 5급 공채 헌법 250문항 전수 수록 · 연도별/단원별 실전 풀이" },
-  { id: "psat",     name: "PSAT 약점 드릴",        badge: "자료·차등배점", color: "#f97316", desc: "자료해석 빠른 어림산·판단 공식 정리 → 논리퀴즈·차등배점(1.5/2.5/3.5) 드릴" },
   { id: "dyn",      name: "기상역학 (2차)",        badge: "서브노트→서술", color: "#0f766e", desc: "5급 기상직 서브노트(수식·변수 완결) → 답안 골자 작성 & 4항목 루브릭 채점" },
-  { id: "phys",     name: "물리·일기분석 (2차)",   badge: "서브노트→서술", color: "#7c3aed", desc: "구름물리(Bulk/Bin)·레이더/위성·자료동화(3D/4D-Var)·MOS/PPM 서브노트 → 서술형 인출" },
-  { id: "pastdb",   name: "기상학 기출 DB (1,560)", badge: "9·7·5급 전범위", color: "#0f172a", desc: "기출문제_DB.xlsx 전체 1,560문항(9급·7급·5급) 과목·난이도·키워드별 집중 드릴" }
+  { id: "phys",     name: "물리기상학 (2차)",      badge: "서브노트→서술", color: "#7c3aed", desc: "구름물리(Bulk/Bin) · 레이더/위성기상학 서브노트 → 서술형 인출 & 4항목 루브릭 채점" },
+  { id: "fcst",     name: "일기분석및예보법 (2차)", badge: "서브노트→서술", color: "#0284c7", desc: "수치예보 자료동화(3D/4D-Var) · MOS/PPM 통계후처리 서브노트 → 서술형 인출" },
+  { id: "constdb",  name: "5급 헌법 기출 (250)",   badge: "17~26 10개년", color: "#1d4ed8", desc: "2017~2026년 5급 공채 헌법 250문항 전수 수록 · 연도별/단원별 실전 풀이" },
+  { id: "pastdb",   name: "기상학 기출 DB (1,560)", badge: "9·7·5급 전범위", color: "#0f172a", desc: "기출문제_DB.xlsx 전체 1,560문항(9급·7급·5급) 과목·난이도별 집중 드릴" }
 ];
 
 window.HSPC.PSAT_UNITS = [
@@ -92,7 +91,6 @@ window.HSPC.PSAT_UNITS = [
 ];
 
 window.HSPC.STUDY_UNITS = [
-  ...(window.HSPC.SUBNOTES_CONST || []),
-  ...(window.HSPC.SUBNOTES_MET || []),
-  ...(window.HSPC.PSAT_UNITS || [])
+  ...(window.HSPC.SUBNOTES_CONST || []).filter((u) => u.track === "const_r1"),
+  ...(window.HSPC.SUBNOTES_MET || [])
 ];
