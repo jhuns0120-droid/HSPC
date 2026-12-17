@@ -337,10 +337,42 @@
     }
   }
 
+  function showSwUpdateToast() {
+    if (document.getElementById("sw-update-toast")) return;
+    const toast = document.createElement("div");
+    toast.id = "sw-update-toast";
+    toast.className = "sw-update-toast";
+    toast.innerHTML = `
+      <span>새 업데이트가 준비되었습니다.</span>
+      <button type="button" class="btn btn-energy btn-sm" id="btn-sw-reload">지금 새로고침</button>
+    `;
+    document.body.appendChild(toast);
+    const btn = document.getElementById("btn-sw-reload");
+    if (btn) {
+      btn.addEventListener("click", () => window.location.reload());
+    }
+  }
+
   function initPwaAndOfflineSync() {
     if (IS_HTTP && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch((err) => {
+      let hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.register("./sw.js").then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            reg.update().catch(() => {});
+          }
+        });
+      }).catch((err) => {
         console.warn("SW registration skipped:", err);
+      });
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        // 공부 타이머나 운동 세션이 진행 중일 때는 강제 새로고침을 피하고 토스트로 안내
+        showSwUpdateToast();
       });
     }
     window.addEventListener("beforeinstallprompt", (e) => {
@@ -843,7 +875,7 @@
     const dispPct = !todayClosed && liveInfo ? liveInfo.changePct : m.changePct;
     const dispMcap = dispPrice * appState.company.sharesOutstanding;
     const priceCls = dispChange > 0 ? "text-up" : dispChange < 0 ? "text-down" : "";
-    const arrow = dispChange > 0 ? "↑" : dispChange < 0 ? "↓" : "-";
+    const arrow = dispChange > 0 ? "▲" : dispChange < 0 ? "▼" : "-";
     $("kpi-price-date").innerHTML = !todayClosed && liveInfo
       ? `${todayStr.slice(5)} <span class="badge badge-up" style="font-size:10px;padding:1px 5px;margin-left:3px;">LIVE</span>`
       : latest.date.slice(5);

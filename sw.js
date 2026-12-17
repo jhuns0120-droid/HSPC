@@ -1,11 +1,12 @@
 /**
  * HSPC Corp. PWA Service Worker
  * - App Shell Precache for instant offline startup on mobile data / Wi-Fi
- * - Stale-While-Revalidate for static assets
+ * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-v4";
+const CACHE_NAME = "hspc-shell-20261217-195316";
 const API_CACHE = "hspc-api-v1";
+const NET_TIMEOUT_MS = 3000;
 
 const APP_SHELL_URLS = [
   "./",
@@ -24,6 +25,7 @@ const APP_SHELL_URLS = [
   "./js/subnotesConst.js",
   "./js/subnotesMet.js",
   "./js/studyData.js",
+  "./js/studyRemedial.js",
   "./js/study.js",
   "./js/cloudSync.js",
   "./js/models.js",
@@ -57,6 +59,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function fetchWithTimeout(req, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("SW_NET_TIMEOUT")), ms);
+    fetch(req, { cache: "no-cache" })
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -83,21 +100,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin static assets: Stale-While-Revalidate
+  // Same-origin static assets: Network-First (3s timeout) with instant Cache Fallback
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const netPromise = fetch(req)
-          .then((res) => {
-            if (res && res.ok && res.type === "basic") {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || netPromise;
-      })
+      fetchWithTimeout(req, NET_TIMEOUT_MS)
+        .then((res) => {
+          if (res && res.ok && res.type === "basic") {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || fetch(req)))
     );
   }
 });

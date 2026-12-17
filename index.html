@@ -251,7 +251,7 @@
               <label>대상 일자</label>
               <input type="date" id="pm-date" />
             </div>
-            <div class="field" style="min-width:240px;">
+            <div class="field field-grow">
               <label>민감도 설정</label>
               <select id="pm-rerating-trigger">
                 <option value="AUTO">자동 감지 (발표 직후 특례 자동 전환)</option>
@@ -455,7 +455,7 @@
 
         <!-- 헬스케어: 체중(좌 넓게) + 인바디 3종 세로(우) + 운동 볼륨 -->
         <div class="div-pane" id="div-hc">
-          <div class="grid-2" style="grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr);margin-bottom:14px;">
+          <div class="hc-split-grid">
             <div class="card">
               <div class="card-header">
                 <h2 class="card-title">체중 추이 (kg)</h2>
@@ -499,7 +499,7 @@
               <h2 class="card-title">예적금 현황</h2>
               <span class="page-subtitle" id="savings-asof-label">기준일 2026-12-16</span>
             </div>
-            <div class="grid-2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;" id="savings-cards"></div>
+            <div class="savings-3col" id="savings-cards"></div>
           </div>
 
           <div class="grid-2">
@@ -573,7 +573,7 @@
               <h2 class="card-title">손익계산서</h2>
               <span class="badge badge-neutral" id="fin-scope-badge">50W</span>
             </div>
-            <table class="data-table tabular" id="weekly-is-table"><tbody></tbody></table>
+            <div class="table-wrap"><table class="data-table tabular" id="weekly-is-table"><tbody></tbody></table></div>
           </div>
 
           <div class="card">
@@ -581,16 +581,18 @@
               <h2 class="card-title">재무상태 및 투자지표</h2>
               <span class="badge badge-neutral">실시간</span>
             </div>
-            <table class="data-table tabular" id="weekly-metrics-table"><tbody></tbody></table>
+            <div class="table-wrap"><table class="data-table tabular" id="weekly-metrics-table"><tbody></tbody></table></div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header"><h2 class="card-title">확정 주차별 실적 요약 (45W~49W 확정분)</h2></div>
-          <table class="data-table tabular" id="weekly-history-table">
-            <thead><tr><th>주차</th><th>매출액</th><th>영업이익</th><th>당기순이익</th><th>기말 현금 잔고</th></tr></thead>
-            <tbody></tbody>
-          </table>
+          <div class="table-wrap">
+            <table class="data-table tabular" id="weekly-history-table">
+              <thead><tr><th>주차</th><th>매출액</th><th>영업이익</th><th>당기순이익</th><th>기말 현금 잔고</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -744,7 +746,7 @@
             <h3>새 일정 추가 <button class="btn btn-sm" id="btn-close-add-event">닫기</button></h3>
             <div class="top-control-fields">
               <div class="field"><label>일자</label><input type="date" id="cal-new-date" /></div>
-              <div class="field" style="min-width:220px;"><label>제목</label><input type="text" id="cal-new-title" /></div>
+              <div class="field field-grow"><label>제목</label><input type="text" id="cal-new-title" /></div>
               <div class="field">
                 <label>구분</label>
                 <select id="cal-new-type"><option value="custom">기타</option><option value="ir">IR</option><option value="macro">거시경제</option></select>
@@ -817,7 +819,7 @@
               <button class="btn btn-sm" id="btn-close-plan-editor">닫기</button>
             </div>
             <div class="rep-guidance-grid cols-4" style="margin-bottom:10px;">
-              <div class="field" style="grid-column:span 2;"><label>목표 / 항목명</label><input type="text" id="pe-text" /></div>
+              <div class="field field-span-2"><label>목표 / 항목명</label><input type="text" id="pe-text" /></div>
               <div class="field">
                 <label>유형 구분</label>
                 <select id="pe-type">
@@ -1002,6 +1004,7 @@
           <div class="plan-tree-toolbar" style="margin-bottom:10px;">
             <div class="div-tabs" id="study-track-tabs" style="margin-bottom:0;"></div>
             <div class="btn-row">
+              <button class="btn btn-sm" id="btn-study-import-remedial">AI 보강 Step 가져오기</button>
               <button class="btn btn-sm" id="btn-study-wrong-review">오답 집중 복습</button>
             </div>
           </div>
@@ -1009,29 +1012,38 @@
           <div class="study-unit-grid" id="study-unit-grid"></div>
         </div>
 
-        <!-- 나만의 판례·기출·오답 문항 추가 -->
-        <div class="card">
-          <div class="card-header" style="margin-bottom:8px;">
-            <div>
-              <h2 class="card-title">문항 직접 추가 (최신판례 · 오답 아카이브)</h2>
-              <div class="page-subtitle">1월 최신판례 특강이나 오답노트 내용을 추가하면 앱에서 계속 반복 복습할 수 있습니다.</div>
+        <!-- AI 연결 부족분 보강 Step 생성 · 가져오기 모달 -->
+        <div class="study-modal-backdrop" id="study-remedial-modal" aria-hidden="true">
+          <div class="study-modal">
+            <div class="card-header" style="margin-bottom:12px;">
+              <div>
+                <h2 class="card-title" id="rem-modal-title">AI 연결 · 부족분 보강 Step 생성</h2>
+                <div class="page-subtitle" id="rem-modal-sub">목표 궤도 미달 항목만 핀셋 보강합니다 (단원당 최대 2회 상한).</div>
+              </div>
+              <button class="btn btn-sm" id="btn-rem-modal-close">닫기</button>
             </div>
-          </div>
-          <div class="rep-guidance-grid cols-4" style="margin-bottom:8px;">
-            <div class="field"><label>유닛</label><select id="study-add-unit"></select></div>
-            <div class="field">
-              <label>유형</label>
-              <select id="study-add-type">
-                <option value="ox">OX 퀴즈</option>
-                <option value="recall">서술형 키워드 인출</option>
-              </select>
+
+            <div class="study-modal-section" id="rem-diag-section">
+              <h4>1) 자동 진단 패키지 (Antigravity 전달용)</h4>
+              <div class="page-subtitle" id="rem-diag-meta" style="margin-bottom:8px;"></div>
+              <textarea class="study-prompt-preview" id="rem-prompt-text" readonly></textarea>
+              <div class="btn-row" style="margin-top:8px;">
+                <button class="btn btn-primary btn-sm" id="btn-rem-copy-prompt">진단 프롬프트 복사 (Antigravity에 붙여넣기)</button>
+                <button class="btn btn-energy btn-sm" id="btn-rem-auto-local">오프라인 즉시 보강 Step 자동 생성</button>
+              </div>
             </div>
-            <div class="field" style="grid-column:span 2;"><label>정답 (OX는 O/X, 서술형은 핵심 키워드)</label><input type="text" id="study-add-ans" placeholder="O 또는 핵심 키워드..." /></div>
-          </div>
-          <div class="field"><label>문제 / 지문</label><input type="text" id="study-add-q" placeholder="판례 지문이나 기상학 개념 질문을 입력하세요..." /></div>
-          <div class="field"><label>해설 (선택)</label><input type="text" id="study-add-exp" placeholder="간단한 해설 또는 판례 번호..." /></div>
-          <div style="display:flex;justify-content:flex-end;">
-            <button class="btn btn-primary btn-sm" id="btn-study-add-q">+ 학습 덱에 추가</button>
+
+            <div class="study-modal-section">
+              <h4>2) Antigravity가 생성한 보강 Step JSON 붙여넣기 → 즉시 등록</h4>
+              <div class="page-subtitle" style="margin-bottom:6px;">
+                Antigravity가 반환한 보강 Step JSON을 아래에 붙여넣고 등록하면 해당 단원 바로 옆에 새 보강 Step이 생성됩니다.
+              </div>
+              <textarea class="study-prompt-preview" id="rem-json-input" placeholder='{"parentUnitId":"sn-c25-1","title":"2.5.1 보강 1차: 핵심 취약 판례","topics":[...],"questions":[...]}'></textarea>
+              <div class="btn-row" style="margin-top:8px;justify-content:space-between;">
+                <span class="page-subtitle" id="rem-import-msg"></span>
+                <button class="btn btn-primary btn-sm" id="btn-rem-import-json">보강 Step 등록</button>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1134,11 +1146,11 @@
             <div class="page-subtitle" style="margin-bottom:10px;">
               GitHub Private Gist로 PC와 스마트폰(<code>https://jhuns0120-droid.github.io/HSPC/</code>)을 24시간 실시간 동기화합니다. 토큰은 이 브라우저에만 저장됩니다.
             </div>
-            <div class="field">
+            <div class="field is-wrap-label">
               <label>GitHub Personal Access Token (<code>gist</code> 권한 1개만 체크)</label>
               <input type="password" id="cloud-gh-token" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
             </div>
-            <div class="field">
+            <div class="field is-wrap-label">
               <label>Private Gist ID (최초 1회 '자동 생성' 후 스마트폰에도 동일 입력)</label>
               <input type="text" id="cloud-gist-id" placeholder="자동 생성 또는 기존 Gist ID 붙여넣기" />
             </div>
@@ -1215,7 +1227,7 @@
 
       <div class="subcard" style="margin-bottom:10px;">
         <h3>오늘 과목별 누적 순공시간</h3>
-        <table class="data-table tabular" id="timer-subject-summary"><tbody></tbody></table>
+        <div class="table-wrap"><table class="data-table tabular" id="timer-subject-summary"><tbody></tbody></table></div>
       </div>
       <div class="subcard">
         <h3>오늘 학습 세션 기록</h3>
@@ -1236,6 +1248,7 @@
   <script src="js/subnotesConst.js"></script>
   <script src="js/subnotesMet.js"></script>
   <script src="js/studyData.js"></script>
+  <script src="js/studyRemedial.js"></script>
   <script src="js/study.js"></script>
   <script src="js/cloudSync.js"></script>
   <script src="js/models.js"></script>

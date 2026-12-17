@@ -16,6 +16,7 @@ window.HSPC.StudyController = (function () {
   let pastFilterDiff = "ALL";
   let pastSearch = "";
   let session = null;
+  let modalCtx = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -47,11 +48,16 @@ window.HSPC.StudyController = (function () {
       wrongBank: [],
       solvedConstIds: [],
       solvedPastIds: [],
-      customQuestions: []
+      customQuestions: [],
+      remedialSteps: [],
+      priorityReviewUnits: {},
+      pendingAiBridge: null
     };
     state.study.solvedConstIds = state.study.solvedConstIds || [];
     state.study.solvedPastIds = state.study.solvedPastIds || [];
     state.study.completedUnits = state.study.completedUnits || {};
+    state.study.remedialSteps = Array.isArray(state.study.remedialSteps) ? state.study.remedialSteps : [];
+    state.study.priorityReviewUnits = state.study.priorityReviewUnits || {};
     const today = window.HSPC.getTodayLocalStr();
     if (state.study.lastStudyDate && state.study.lastStudyDate !== today) {
       state.study.todayXp = 0;
@@ -188,7 +194,7 @@ window.HSPC.StudyController = (function () {
             return `<option value="${tp}" ${constFilterTopic === tp ? "selected" : ""}>${tp} (${cnt})</option>`;
           }).join("")}
         </select>
-        <input type="text" id="const-search-in" value="${constSearch}" placeholder="키워드·판례 검색 (예: 사면, 국무총리, 재판청구권)..." style="flex:1;min-width:180px;height:34px;" />
+        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="키워드·판례 검색 (예: 사면, 국무총리, 재판청구권)..." style="height:34px;" />
         <button class="btn btn-primary btn-sm" id="btn-const-start-25" style="height:34px;" ${filtered.length ? "" : "disabled"}>25문항 실전 (3단위) →</button>
         <button class="btn btn-sm" id="btn-const-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 드릴</button>
       </div>
@@ -293,7 +299,7 @@ window.HSPC.StudyController = (function () {
           <option value="중" ${pastFilterDiff === "중" ? "selected" : ""}>난이도 중</option>
           <option value="상" ${pastFilterDiff === "상" ? "selected" : ""}>난이도 상</option>
         </select>
-        <input type="text" id="past-search-in" value="${pastSearch}" placeholder="키워드·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." style="flex:1;min-width:180px;height:34px;" />
+        <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="키워드·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." style="height:34px;" />
         <button class="btn btn-primary btn-sm" id="btn-past-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
         <button class="btn btn-sm" id="btn-past-start-20" style="height:34px;" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
       </div>
@@ -395,23 +401,29 @@ window.HSPC.StudyController = (function () {
     grid.className = "study-unit-grid";
     const units = (window.HSPC.STUDY_UNITS || []).filter((u) => u.track === activeTrack);
     const trackInfo = (window.HSPC.STUDY_TRACKS || []).find((t) => t.id === activeTrack) || { color: "#2563eb" };
+    const Remedial = window.HSPC.StudyRemedial;
 
-    grid.innerHTML = units.map((u, idx) => {
+    const cardsHtml = [];
+    units.forEach((u, idx) => {
       const qs = getUnitQuestions(u, state);
       const linked = getLinkedPastItems(u);
       const rec = st.completedUnits[u.id] || {};
       const best = rec.bestAcc || 0;
       const rounds = rec.rounds || (rec.attempts ? 1 : 0);
       const isDue = !!(rec.nextReviewDate && rec.nextReviewDate <= today);
+      const isOrbitLocked = Boolean(rec.orbitLocked);
+      const isPriority = Boolean(st.priorityReviewUnits && st.priorityReviewUnits[u.id]);
       const caseCnt = (u.topics || []).reduce((s, t) => s + (t.items || []).reduce((ss, it) => ss + (it.cases || []).length, 0), 0);
       const eqCnt = (u.topics || []).reduce((s, t) => s + (t.items || []).reduce((ss, it) => ss + (it.equations || []).length, 0), 0);
       const metaBadge = caseCnt > 0 ? `판례 ${caseCnt}선` : eqCnt > 0 ? `수식 ${eqCnt}개` : `핵심정리`;
 
-      return `
+      cardsHtml.push(`
         <div class="study-unit-card ${rounds > 0 ? "is-mastered" : ""}" style="border-top:3px solid ${trackInfo.color};">
           <div class="study-unit-top">
-            <div style="display:flex;gap:5px;align-items:center;">
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span class="badge ${rounds > 0 ? "badge-up" : "badge-neutral"}">${rounds > 0 ? `${rounds}회독` : `STEP ${idx + 1}`}</span>
+              ${isOrbitLocked ? `<span class="badge badge-good">궤도 안착</span>` : ""}
+              ${isPriority ? `<span class="badge badge-weekly">2회독 집중</span>` : ""}
               ${isDue ? `<span class="badge badge-warn">SRS 복습</span>` : ""}
             </div>
             <span class="tabular" style="font-size:12px;color:var(--text-muted);">${metaBadge} · ${qs.length}문항 · +${u.unitWeight}단위</span>
@@ -428,14 +440,55 @@ window.HSPC.StudyController = (function () {
             <button class="btn btn-sm" data-quiz-only="${u.id}">확인만</button>
             ${linked.items.length ? `<button class="btn btn-sm" data-linked-past="${u.id}">기출(${Math.min(10, linked.items.length)})</button>` : ""}
           </div>
-        </div>`;
-    }).join("");
+        </div>`);
+
+      // 이 단원에 생성된 AI/오프라인 보강 Step 카드(최대 2개)를 바로 옆에 표시
+      const rems = Remedial ? Remedial.getRemedialStepsForRoot(st, u.id) : [];
+      rems.forEach((rem) => {
+        const rRec = st.completedUnits[rem.id] || {};
+        const rDone = (rRec.rounds || rRec.attempts || 0) > 0;
+        const rBest = rRec.bestAcc || 0;
+        cardsHtml.push(`
+          <div class="study-unit-card study-remedial-card ${rDone ? "is-mastered" : ""}">
+            <div class="study-unit-top">
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                <span class="badge badge-weekly">STEP ${idx + 1}-R${rem.remedialRound}/2</span>
+                ${rDone ? `<span class="badge badge-good">보강 완료</span>` : `<span class="badge badge-monthly">보강 필요</span>`}
+              </div>
+              <span class="tabular" style="font-size:12px;color:var(--text-muted);">${(rem.questions || []).length}문항 · +${rem.unitWeight}단위</span>
+            </div>
+            <h3 class="study-unit-title">${rem.title}</h3>
+            <div class="page-subtitle" style="margin-bottom:8px;">${rem.subtitle || "부족분 핀셋 보강 Step"}</div>
+            <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
+              <span>보강 라운드 ${rem.remedialRound}/${Remedial.MAX_REMEDIAL_PER_UNIT}</span>
+              <strong>최고 ${rBest}%</strong>
+            </div>
+            <div class="pt-kpi-bar" style="margin-bottom:12px;"><div class="pt-kpi-fill" style="width:${rBest}%;background:#f59e0b;"></div></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-energy btn-sm" style="flex:1;" data-start-unit="${rem.id}">보강 정독 → 검증</button>
+              <button class="btn btn-sm" data-del-remedial="${rem.id}" title="보강 Step 삭제">삭제</button>
+            </div>
+          </div>`);
+      });
+    });
+
+    grid.innerHTML = cardsHtml.join("");
 
     grid.querySelectorAll("[data-start-unit]").forEach((btn) => {
       btn.addEventListener("click", () => startUnitSession(btn.dataset.startUnit, hooks.getState(), "study"));
     });
     grid.querySelectorAll("[data-quiz-only]").forEach((btn) => {
       btn.addEventListener("click", () => startUnitSession(btn.dataset.quizOnly, hooks.getState(), "quiz"));
+    });
+    grid.querySelectorAll("[data-del-remedial]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!confirm("이 보강 Step을 삭제할까요?")) return;
+        const s = hooks.getState();
+        const curSt = ensureStudyState(s);
+        curSt.remedialSteps = curSt.remedialSteps.filter((r) => r.id !== btn.dataset.delRemedial);
+        hooks.onMutate();
+        render(s);
+      });
     });
     grid.querySelectorAll("[data-linked-past]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -449,16 +502,17 @@ window.HSPC.StudyController = (function () {
         }
       });
     });
+  }
 
-    const uSel = $("study-add-unit");
-    if (uSel) {
-      const allU = window.HSPC.STUDY_UNITS || [];
-      uSel.innerHTML = allU.map((u) => `<option value="${u.id}">${u.title}</option>`).join("");
-    }
+  function findAnyUnit(unitId, state) {
+    const base = (window.HSPC.STUDY_UNITS || []).find((u) => u.id === unitId);
+    if (base) return base;
+    const st = ensureStudyState(state);
+    return (st.remedialSteps || []).find((r) => r.id === unitId) || null;
   }
 
   function startUnitSession(unitId, state, startPhase = "study") {
-    const unit = (window.HSPC.STUDY_UNITS || []).find((u) => u.id === unitId);
+    const unit = findAnyUnit(unitId, state);
     if (!unit) return;
     const qs = getUnitQuestions(unit, state);
     if (!qs.length) return alert("학습할 문항이 없습니다.");
@@ -473,6 +527,7 @@ window.HSPC.StudyController = (function () {
       queue: qs.map((q) => Object.assign({}, q)),
       idx: 0,
       wrongQueue: [],
+      inWrongPass: false,
       correctCnt: 0,
       totalFirstPass: qs.length,
       combo: 0,
@@ -481,7 +536,12 @@ window.HSPC.StudyController = (function () {
       revealRecall: false,
       essayDraft: "",
       showNoteRef: false,
-      showNotesDrawer: false
+      showNotesDrawer: false,
+      diagnostics: {
+        missedDetails: [],
+        rubricScores: [],
+        essayReviews: []
+      }
     };
     renderPlayer(state);
   }
@@ -592,11 +652,12 @@ window.HSPC.StudyController = (function () {
       return;
     }
 
-    // ── 세션 완료 화면 (회독 + SRS + 3중 자동 연동) ─────────────────────────
+    // ── 세션 완료 화면 (회독 + SRS + 목표 궤도 판정 + AI 보강 Step 연결) ────
     if (session.idx >= session.queue.length) {
       if (session.wrongQueue.length > 0) {
         session.queue = session.wrongQueue.slice();
         session.wrongQueue = [];
+        session.inWrongPass = true;
         session.idx = 0;
         session.answered = false;
         session.revealRecall = false;
@@ -610,6 +671,8 @@ window.HSPC.StudyController = (function () {
       const earnedXp = session.correctCnt * 15 + (acc >= 80 ? 25 : 10);
       const st = ensureStudyState(state);
       const today = window.HSPC.getTodayLocalStr();
+      const Remedial = window.HSPC.StudyRemedial;
+      const orbitEval = Remedial ? Remedial.evaluateOrbit(session, st) : null;
       let nextRev = "";
       let curRounds = 1;
 
@@ -625,13 +688,25 @@ window.HSPC.StudyController = (function () {
           const prev = st.completedUnits[session.unitId] || { attempts: 0, rounds: 0, bestAcc: 0 };
           curRounds = (prev.rounds || prev.attempts || 0) + 1;
           nextRev = addDaysStr(today, nextSrsDays(curRounds));
-          st.completedUnits[session.unitId] = {
+          st.completedUnits[session.unitId] = Object.assign({}, prev, {
             attempts: (prev.attempts || 0) + 1,
             rounds: curRounds,
             bestAcc: Math.max(prev.bestAcc || 0, acc),
             lastDate: today,
             nextReviewDate: nextRev
-          };
+          });
+
+          // 궤도 안착 잠금 또는 상한 도달 시 2회독 집중 이관
+          if (orbitEval && orbitEval.rootUnitId) {
+            const rootRec = st.completedUnits[orbitEval.rootUnitId] || { attempts: 0, rounds: 0, bestAcc: 0 };
+            if (orbitEval.status === "ON_ORBIT") {
+              rootRec.orbitLocked = true;
+              delete st.priorityReviewUnits[orbitEval.rootUnitId];
+              st.completedUnits[orbitEval.rootUnitId] = rootRec;
+            } else if (orbitEval.status === "CAP_REACHED" && Remedial) {
+              Remedial.graduateToPriorityReview(st, orbitEval.rootUnitId, orbitEval);
+            }
+          }
         }
         if (hooks.onLessonComplete && !session.synced) {
           session.synced = true;
@@ -655,12 +730,47 @@ window.HSPC.StudyController = (function () {
         ? `<span class="badge badge-up">✓ 계획 [${sr.matchedTaskText}] ${sr.matchedTaskDone ? "자동 완료" : `진행 ${sr.doneUnits}/${sr.estPages}단위`}</span>`
         : `<span class="badge badge-neutral">계획: 일치하는 이번 주 과제 없음</span>`;
 
+      let orbitHtml = "";
+      if (orbitEval && orbitEval.rootUnitId) {
+        const cls = orbitEval.status === "ON_ORBIT"
+          ? "is-on-orbit"
+          : orbitEval.status === "CAP_REACHED"
+            ? "is-cap-reached"
+            : "is-below-orbit";
+        const statusBadge = orbitEval.status === "ON_ORBIT"
+          ? `<span class="badge badge-good">목표 궤도 안착 완료 (잠금)</span>`
+          : orbitEval.status === "CAP_REACHED"
+            ? `<span class="badge badge-info">보강 상한 (${orbitEval.existingCount}/${orbitEval.maxCap}) · 2회독 이관</span>`
+            : orbitEval.status === "DUPLICATE_WEAK"
+              ? `<span class="badge badge-weekly">동일 취약 지문 · 중복 차단</span>`
+              : `<span class="badge badge-monthly">목표 궤도 미달 · 보강 R${orbitEval.nextRound}/${orbitEval.maxCap} 가능</span>`;
+
+        const weakTags = (orbitEval.weakNoteRefs || []).length
+          ? `<div class="study-orbit-weak-list">${orbitEval.weakNoteRefs.map((ref) => `<span class="badge badge-neutral">취약: ${ref}</span>`).join("")}</div>`
+          : "";
+
+        const actionBtn = orbitEval.canCreateRemedial
+          ? `<button class="btn btn-energy btn-sm" id="btn-study-open-remedial">AI 연결 · 부족분 보강 Step 생성 (R${orbitEval.nextRound}/${orbitEval.maxCap})</button>`
+          : "";
+
+        orbitHtml = `
+          <div class="study-orbit-box ${cls}">
+            <div class="study-orbit-head">
+              <strong>목표 궤도 진단</strong>
+              ${statusBadge}
+            </div>
+            <div class="page-subtitle" style="margin:0;">${orbitEval.reason}</div>
+            ${weakTags}
+            ${actionBtn ? `<div class="btn-row" style="margin-top:8px;">${actionBtn}</div>` : ""}
+          </div>`;
+      }
+
       body.innerHTML = `
         <div class="study-complete-box">
           <div class="badge badge-up" style="font-size:13px;padding:4px 12px;margin-bottom:8px;">${curRounds}회독 완료!</div>
           <h3 style="font-size:22px;margin-bottom:6px;">${session.title}</h3>
           <div class="study-complete-metrics tabular">
-            <div><span>정답률</span><strong>${acc}%</strong></div>
+            <div><span>1차 정답률</span><strong>${acc}%</strong></div>
             <div><span>다음 SRS 복습</span><strong style="color:var(--primary);">${nextRev ? nextRev.slice(5) : "완료"}</strong></div>
             <div><span>R&D 자동반영</span><strong style="color:var(--trust-emerald);">+${session.unitWeight} 단위</strong></div>
           </div>
@@ -668,12 +778,18 @@ window.HSPC.StudyController = (function () {
             <span class="badge badge-info">✓ 데이터 입력 +${session.unitWeight}단위 자동 반영됨</span>
             ${planBadge}
           </div>
+          ${orbitHtml}
           <div class="btn-row" style="justify-content:center;margin-top:14px;">
             <button class="btn btn-primary" id="btn-study-finish-close">확인 · 목록으로</button>
             ${!session.undone ? `<button class="btn btn-sm" id="btn-study-undo-sync">반영 취소</button>` : ""}
           </div>
         </div>
       `;
+      if ($("btn-study-open-remedial") && orbitEval) {
+        $("btn-study-open-remedial").addEventListener("click", () => {
+          openRemedialModal(state, orbitEval, session);
+        });
+      }
       if ($("btn-study-undo-sync")) {
         $("btn-study-undo-sync").addEventListener("click", () => {
           if (hooks.undoLessonSync && session.syncResult) {
@@ -827,9 +943,40 @@ window.HSPC.StudyController = (function () {
         session.lastCorrect = isOk;
         if (!isOk && cur.noteRef) session.showNoteRef = true;
 
+        // 1차 통과 기준 취약 진단(diagnostics) 정밀 수집
+        session.diagnostics = session.diagnostics || { missedDetails: [], rubricScores: [], essayReviews: [] };
+        if (!session.inWrongPass) {
+          let missedRubrics = [];
+          if (isEssay) {
+            const chks = Array.from(body.querySelectorAll(".study-rubric-chk"));
+            const checkedCnt = chks.filter((c) => c.checked).length;
+            session.diagnostics.rubricScores.push(checkedCnt);
+            chks.forEach((c) => {
+              if (!c.checked && c.parentElement) {
+                missedRubrics.push(c.parentElement.textContent.trim());
+              }
+            });
+          }
+          if (!isOk) {
+            session.diagnostics.missedDetails.push({
+              id: cur.id,
+              type: cur.type,
+              noteRef: cur.noteRef || "",
+              q: cur.q,
+              choices: cur.choices || undefined,
+              correctAnswer: cur.answer,
+              userAnswer: cur.type === "mcq" ? (cur.choices?.[parseInt(val, 10)] || val) : val,
+              exp: cur.exp || "",
+              rubric: cur.rubric || undefined,
+              missedRubrics,
+              essayDraft: isEssay ? (session.essayDraft || "") : ""
+            });
+          }
+        }
+
         const st = ensureStudyState(state);
         if (isOk) {
-          session.correctCnt++;
+          if (!session.inWrongPass) session.correctCnt++;
           session.combo++;
           st.wrongBank = (st.wrongBank || []).filter((id) => id !== cur.id);
           if (cur.isConstDb && !st.solvedConstIds.includes(cur.id)) st.solvedConstIds.push(cur.id);
@@ -865,6 +1012,50 @@ window.HSPC.StudyController = (function () {
     renderPlayer(state);
   }
 
+  function openRemedialModal(state, evalRes, curSession) {
+    const backdrop = $("study-remedial-modal");
+    const Remedial = window.HSPC.StudyRemedial;
+    if (!backdrop || !Remedial) return;
+    const rootUnit = evalRes && evalRes.rootUnitId ? Remedial.findRootUnit(evalRes.rootUnitId) : null;
+    modalCtx = { evalRes: evalRes || null, rootUnit, curSession: curSession || null };
+
+    const diagSec = $("rem-diag-section");
+    if (evalRes && evalRes.canCreateRemedial && rootUnit) {
+      if (diagSec) diagSec.style.display = "block";
+      const promptTxt = Remedial.buildAntigravityPrompt(rootUnit, evalRes, curSession || {});
+      if ($("rem-modal-title")) $("rem-modal-title").textContent = `AI 연결 · 보강 Step 생성 (${rootUnit.title} · R${evalRes.nextRound}/${evalRes.maxCap})`;
+      if ($("rem-diag-meta")) $("rem-diag-meta").textContent = `1차 정답률 ${evalRes.firstPassAcc}% · 취약 ${evalRes.missedDetails.length}문항 · 상한 R${evalRes.nextRound}/${evalRes.maxCap}`;
+      if ($("rem-prompt-text")) $("rem-prompt-text").value = promptTxt;
+
+      // 클라우드(Gist) 브리지에도 자동 저장
+      const st = ensureStudyState(state);
+      st.pendingAiBridge = {
+        createdAt: new Date().toISOString(),
+        rootUnitId: evalRes.rootUnitId,
+        nextRound: evalRes.nextRound,
+        weakFingerprint: evalRes.weakFingerprint,
+        prompt: promptTxt
+      };
+      hooks.onMutate();
+    } else {
+      if (diagSec) diagSec.style.display = "none";
+      if ($("rem-modal-title")) $("rem-modal-title").textContent = "AI 보강 Step 가져오기 (JSON 등록)";
+    }
+
+    if ($("rem-json-input")) $("rem-json-input").value = "";
+    if ($("rem-import-msg")) $("rem-import-msg").textContent = "";
+    backdrop.classList.add("is-open");
+    backdrop.setAttribute("aria-hidden", "false");
+  }
+
+  function closeRemedialModal() {
+    const backdrop = $("study-remedial-modal");
+    if (!backdrop) return;
+    backdrop.classList.remove("is-open");
+    backdrop.setAttribute("aria-hidden", "true");
+    modalCtx = null;
+  }
+
   function init(callbacks) {
     hooks = callbacks;
 
@@ -879,31 +1070,73 @@ window.HSPC.StudyController = (function () {
         startWrongReviewSession(hooks.getState());
       });
     }
-    if ($("btn-study-add-q")) {
-      $("btn-study-add-q").addEventListener("click", () => {
-        const unitId = $("study-add-unit").value;
-        const type = $("study-add-type").value;
-        const q = $("study-add-q").value.trim();
-        const ansRaw = $("study-add-ans").value.trim();
-        const exp = $("study-add-exp").value.trim();
-        if (!q || !ansRaw) return alert("문제와 정답(또는 키워드)을 입력하세요.");
+    if ($("btn-study-import-remedial")) {
+      $("btn-study-import-remedial").addEventListener("click", () => {
+        openRemedialModal(hooks.getState(), null, null);
+      });
+    }
+    if ($("btn-rem-modal-close")) {
+      $("btn-rem-modal-close").addEventListener("click", closeRemedialModal);
+    }
+    if ($("study-remedial-modal")) {
+      $("study-remedial-modal").addEventListener("click", (e) => {
+        if (e.target === $("study-remedial-modal")) closeRemedialModal();
+      });
+    }
+    if ($("btn-rem-copy-prompt")) {
+      $("btn-rem-copy-prompt").addEventListener("click", async () => {
+        const txt = $("rem-prompt-text") ? $("rem-prompt-text").value : "";
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          if ($("rem-import-msg")) $("rem-import-msg").textContent = "진단 프롬프트가 복사되었습니다. Antigravity 채팅에 붙여넣으세요.";
+        } catch (_) {
+          $("rem-prompt-text").select();
+          document.execCommand("copy");
+          if ($("rem-import-msg")) $("rem-import-msg").textContent = "진단 프롬프트가 복사되었습니다.";
+        }
+      });
+    }
+    if ($("btn-rem-auto-local")) {
+      $("btn-rem-auto-local").addEventListener("click", () => {
+        const Remedial = window.HSPC.StudyRemedial;
+        if (!Remedial || !modalCtx || !modalCtx.rootUnit || !modalCtx.evalRes) return;
         const state = hooks.getState();
         const st = ensureStudyState(state);
-        st.customQuestions = st.customQuestions || [];
-        st.customQuestions.push({
-          id: "cq-" + Date.now(),
-          unitId,
-          type: type === "recall" ? "essay" : type,
-          q,
-          answer: type === "ox" ? (ansRaw.toUpperCase().startsWith("O") ? "O" : "X") : ansRaw,
-          exp: exp || "사용자 추가 문항"
-        });
-        $("study-add-q").value = "";
-        $("study-add-ans").value = "";
-        $("study-add-exp").value = "";
+        const stepObj = Remedial.buildOfflineRemedialStep(modalCtx.rootUnit, modalCtx.evalRes, st);
+        if (!stepObj) {
+          if ($("rem-import-msg")) $("rem-import-msg").textContent = "생성할 보강 문항이 없거나 보강 상한에 도달했습니다.";
+          return;
+        }
+        Remedial.registerRemedialStep(st, stepObj);
         hooks.onMutate();
+        closeRemedialModal();
+        session = null;
         render(state);
-        alert("나만의 학습 문항이 추가되었습니다!");
+        alert(`[${stepObj.title}] 보강 Step이 생성되었습니다! 바로 옆 카드에서 학습할 수 있습니다.`);
+      });
+    }
+    if ($("btn-rem-import-json")) {
+      $("btn-rem-import-json").addEventListener("click", () => {
+        const Remedial = window.HSPC.StudyRemedial;
+        if (!Remedial) return;
+        const raw = $("rem-json-input") ? $("rem-json-input").value : "";
+        const state = hooks.getState();
+        const st = ensureStudyState(state);
+        const fbRoot = modalCtx && modalCtx.evalRes ? modalCtx.evalRes.rootUnitId : "";
+        const fbFp = modalCtx && modalCtx.evalRes ? modalCtx.evalRes.weakFingerprint : "";
+        try {
+          const stepObj = Remedial.validateAndNormalizeStep(raw, st, fbRoot, fbFp);
+          Remedial.registerRemedialStep(st, stepObj);
+          st.pendingAiBridge = null;
+          hooks.onMutate();
+          closeRemedialModal();
+          session = null;
+          render(state);
+          alert(`AI 보강 Step [${stepObj.title}] 등록 완료! (R${stepObj.remedialRound}/${Remedial.MAX_REMEDIAL_PER_UNIT})`);
+        } catch (err) {
+          if ($("rem-import-msg")) $("rem-import-msg").textContent = err.message || "보강 Step 등록 실패";
+        }
       });
     }
   }
