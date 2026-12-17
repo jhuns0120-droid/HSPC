@@ -3894,3 +3894,219 @@ textarea {
     font-size: 13px;
   }
 }
+
+
+/* ── 기상역학 고밀도 서브노트 확장 (각주 증명 박스 · 검수 기출 배지 · 챕터 필터) ── */
+.study-chapter-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #f8fafd;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 4px;
+}
+
+.study-chapter-btn {
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease-out, color 0.16s ease-out, border-color 0.16s ease-out;
+}
+
+.study-chapter-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.study-chapter-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.sn-deriv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sn-deriv-box {
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0f766e;
+  border-radius: 10px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.sn-deriv-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  list-style: none;
+  user-select: none;
+}
+
+.sn-deriv-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sn-deriv-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.sn-deriv-title {
+  flex: 1;
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.sn-deriv-hint {
+  font-size: 11px;
+  color: #0f766e;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sn-deriv-body {
+  padding: 10px 14px 12px;
+  border-top: 1px dashed #cbd5e1;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sn-deriv-step {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  overflow-x: auto;
+  word-break: keep-all;
+}
+
+.sn-deriv-note {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #115e59;
+}
+
+.sn-deriv-toggle-all {
+  margin-left: auto;
+  background: #f0fdfa !important;
+  border-color: #5eead4 !important;
+  color: #0f766e !important;
+}
+
+.sn-exam-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 8px;
+}
+
+.sn-exam-strip-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.sn-exam-badge {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease-out, opacity 0.14s ease-out;
+}
+
+.sn-exam-badge:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+}
+
+.sn-exam-badge.is-g5 {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.sn-exam-badge.is-im {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+
+.sn-exam-badge.is-g7 {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.sn-exam-badge.is-g9 {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.sn-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.study-exam-grade-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (max-width: 768px) {
+  .study-chapter-bar {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+  }
+  .study-chapter-btn {
+    width: auto !important;
+    font-size: 11.5px;
+    padding: 4px 9px;
+  }
+  .sn-exam-badge {
+    width: auto !important;
+    white-space: normal;
+    text-align: left;
+  }
+}

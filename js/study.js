@@ -15,6 +15,7 @@ window.HSPC.StudyController = (function () {
   let pastFilterCat = "ALL";
   let pastFilterDiff = "ALL";
   let pastSearch = "";
+  let dynChapterFilter = "ALL";
   let session = null;
   let modalCtx = null;
 
@@ -71,9 +72,13 @@ window.HSPC.StudyController = (function () {
     return [...(unit.questions || []), ...extras];
   }
 
-  // 해당 서브노트 단원에 직결되는 실제 기출문항(CONST_PAST_DB / METEOROLOGY_PAST_DB) 자동 필터링
+  // 해당 서브노트 단원에 직결되는 실제 기출문항(DYN_VERIFIED_EXAMS / CONST_PAST_DB / METEOROLOGY_PAST_DB) 자동 필터링
   function getLinkedPastItems(unit) {
     if (!unit) return { kind: null, items: [] };
+    const dynMap = window.HSPC.DYN_VERIFIED_EXAMS || {};
+    if (Array.isArray(dynMap[unit.id]) && dynMap[unit.id].length) {
+      return { kind: "dyn_verified", items: dynMap[unit.id] };
+    }
     if (unit.constDbFilter) {
       const db = window.HSPC.CONST_PAST_DB || [];
       const f = unit.constDbFilter;
@@ -382,6 +387,72 @@ window.HSPC.StudyController = (function () {
     renderPlayer(state);
   }
 
+  function startVerifiedDynExamSession(items, title, state, linkedUnit) {
+    if (!Array.isArray(items) || !items.length) {
+      alert("해당 조건에 일치하는 검수 기출 문항이 없습니다.");
+      return;
+    }
+    const qs = items.map((it) => {
+      const gradeTag = `[${it.grade || "기출"}${it.year ? ` ${it.year}` : ""}]`;
+      const srcLine = it.sourceRef ? `\n(출처: ${it.sourceRef})` : "";
+      if (it.type === "mcq" || it.type === "ox") {
+        return {
+          id: it.id,
+          isPastDb: true,
+          type: it.type,
+          noteRef: it.noteRef || "",
+          q: `${gradeTag} ${it.q}${srcLine}`,
+          choices: it.choices || [],
+          answer: it.answer,
+          exp: it.exp || ""
+        };
+      }
+      return {
+        id: it.id,
+        isPastDb: true,
+        type: "essay",
+        noteRef: it.noteRef || "",
+        q: `${gradeTag} ${it.q}${srcLine}`,
+        answer: it.answer || "",
+        exp: it.exp || "",
+        rubric: it.rubric || [
+          "출제 주제의 핵심 지배 방정식 및 가정을 정확히 명시했는가?",
+          "핵심 수식 유도 과정을 중간 생략 없이 전개했는가?",
+          "물리적 메커니즘과 변수·부호·단위의 의미를 명확히 서술했는가?",
+          "종관·수치모델 적용 사례 또는 이론적 한계점까지 포함했는가?"
+        ]
+      };
+    });
+    session = {
+      phase: "quiz",
+      unit: linkedUnit || null,
+      clozeMode: false,
+      unitId: linkedUnit ? linkedUnit.id : "__dyn_verified__",
+      title,
+      unitWeight: Math.max(2, Math.round(items.length * 1.2)),
+      planMatchKeywords: linkedUnit ? (linkedUnit.planMatchKeywords || ["기상역학"]) : ["기상역학", "기출"],
+      queue: qs,
+      idx: 0,
+      wrongQueue: [],
+      inWrongPass: false,
+      correctCnt: 0,
+      totalFirstPass: qs.length,
+      combo: 0,
+      answered: false,
+      lastCorrect: false,
+      revealRecall: false,
+      essayDraft: "",
+      showNoteRef: false,
+      showNotesDrawer: false,
+      diagnostics: {
+        missedDetails: [],
+        rubricScores: [],
+        essayReviews: []
+      }
+    };
+    renderPlayer(state);
+  }
+
   function renderUnitGrid(state) {
     const grid = $("study-unit-grid");
     if (!grid) return;
@@ -399,11 +470,29 @@ window.HSPC.StudyController = (function () {
     if (activeTrack === "pastdb") { renderPastDbPanel(state, grid); return; }
 
     grid.className = "study-unit-grid";
-    const units = (window.HSPC.STUDY_UNITS || []).filter((u) => u.track === activeTrack);
+    const allTrackUnits = (window.HSPC.STUDY_UNITS || []).filter((u) => u.track === activeTrack);
+    const units = (activeTrack === "dyn" && dynChapterFilter !== "ALL")
+      ? allTrackUnits.filter((u) => String(u.chapterNo || "") === dynChapterFilter)
+      : allTrackUnits;
     const trackInfo = (window.HSPC.STUDY_TRACKS || []).find((t) => t.id === activeTrack) || { color: "#2563eb" };
     const Remedial = window.HSPC.StudyRemedial;
 
     const cardsHtml = [];
+    if (activeTrack === "dyn" && allTrackUnits.length > 4) {
+      const chDefs = [
+        { key: "ALL", label: `전체 (${allTrackUnits.length})` },
+        { key: "1", label: `1장 지배방정식 (${allTrackUnits.filter((u) => String(u.chapterNo) === "1").length})` },
+        { key: "2", label: `2장 소용돌이도 (${allTrackUnits.filter((u) => String(u.chapterNo) === "2").length})` },
+        { key: "3", label: `3장 파동·불안정 (${allTrackUnits.filter((u) => String(u.chapterNo) === "3").length})` },
+        { key: "4", label: `4장 QG·중규모 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` },
+        { key: "5", label: `5장 경계층·대순환 (${allTrackUnits.filter((u) => String(u.chapterNo) === "5").length})` }
+      ];
+      cardsHtml.push(`
+        <div class="study-chapter-bar">
+          ${chDefs.map((c) => `<button type="button" class="study-chapter-btn ${dynChapterFilter === c.key ? "active" : ""}" data-dyn-ch="${c.key}">${c.label}</button>`).join("")}
+        </div>
+      `);
+    }
     units.forEach((u, idx) => {
       const qs = getUnitQuestions(u, state);
       const linked = getLinkedPastItems(u);
@@ -474,6 +563,13 @@ window.HSPC.StudyController = (function () {
 
     grid.innerHTML = cardsHtml.join("");
 
+    grid.querySelectorAll("[data-dyn-ch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        dynChapterFilter = btn.dataset.dynCh;
+        renderUnitGrid(hooks.getState());
+      });
+    });
+
     grid.querySelectorAll("[data-start-unit]").forEach((btn) => {
       btn.addEventListener("click", () => startUnitSession(btn.dataset.startUnit, hooks.getState(), "study"));
     });
@@ -497,6 +593,8 @@ window.HSPC.StudyController = (function () {
         const linked = getLinkedPastItems(u);
         if (linked.kind === "const") {
           startConstDbSession(linked.items.slice(0, 10), `${u.title} · 5급 기출 연동`, hooks.getState(), u);
+        } else if (linked.kind === "dyn_verified") {
+          startVerifiedDynExamSession(linked.items, `${u.title} · 검수 기출 실전`, hooks.getState(), u);
         } else if (linked.kind === "met") {
           startPastDbSession(linked.items.slice(0, 10), `${u.title} · 기상직 기출 연동`, hooks.getState(), u);
         }
@@ -621,16 +719,33 @@ window.HSPC.StudyController = (function () {
         <div id="study-subnote-mount">
           ${Renderer.renderSubnoteHtml(session.unit, { clozeMode: session.clozeMode })}
         </div>
-        <div class="btn-row" style="justify-content:space-between;margin-top:16px;flex-wrap:wrap;">
-          ${linked.items.length
-            ? `<button class="btn btn-sm" id="btn-study-launch-linked" style="height:40px;">연동 실제 기출 바로 풀기 (${Math.min(10, linked.items.length)}문항)</button>`
-            : `<span></span>`}
+        <div class="btn-row" style="justify-content:space-between;margin-top:16px;flex-wrap:wrap;gap:8px;">
+          ${linked.kind === "dyn_verified"
+            ? `<div class="study-exam-grade-row">
+                 <button class="btn btn-sm" id="btn-study-launch-linked" style="height:38px;">검수 기출 전체 (${linked.items.length})</button>
+                 <button class="btn btn-sm" data-dyn-grade="97" style="height:38px;">9·7급 (${linked.items.filter((x) => x.grade === "9급" || x.grade === "7급").length})</button>
+                 <button class="btn btn-sm" data-dyn-grade="임용" style="height:38px;">임용 (${linked.items.filter((x) => x.grade === "임용").length})</button>
+                 <button class="btn btn-sm" data-dyn-grade="5급" style="height:38px;">5급 서술 (${linked.items.filter((x) => x.grade === "5급").length})</button>
+               </div>`
+            : linked.items.length
+              ? `<button class="btn btn-sm" id="btn-study-launch-linked" style="height:40px;">연동 실제 기출 바로 풀기 (${Math.min(10, linked.items.length)}문항)</button>`
+              : `<span></span>`}
           <button class="btn btn-primary" id="btn-study-start-quiz" style="height:40px;padding:0 20px;">
             정독 완료 → 1:1 정합 확인 드릴 (${session.queue.length}문항) →
           </button>
         </div>
       `;
-      Renderer.bindInteractions($("study-subnote-mount"));
+      Renderer.bindInteractions($("study-subnote-mount"), {
+        onExamBadgeClick: (examId) => {
+          const pool = linked.kind === "dyn_verified" ? linked.items : [];
+          const found = pool.find((x) => x.id === examId);
+          if (found) {
+            startVerifiedDynExamSession([found], `${session.unit.title} · [${found.grade} ${found.year || ""}]`, state, session.unit);
+          } else if (pool.length) {
+            startVerifiedDynExamSession(pool, `${session.unit.title} · 검수 기출 실전`, state, session.unit);
+          }
+        }
+      });
 
       $("btn-study-cloze").addEventListener("click", () => {
         session.clozeMode = !session.clozeMode;
@@ -644,11 +759,22 @@ window.HSPC.StudyController = (function () {
         $("btn-study-launch-linked").addEventListener("click", () => {
           if (linked.kind === "const") {
             startConstDbSession(linked.items.slice(0, 10), `${session.unit.title} · 5급 기출`, state, session.unit);
+          } else if (linked.kind === "dyn_verified") {
+            startVerifiedDynExamSession(linked.items, `${session.unit.title} · 검수 기출 전체`, state, session.unit);
           } else if (linked.kind === "met") {
             startPastDbSession(linked.items.slice(0, 10), `${session.unit.title} · 기상직 기출`, state, session.unit);
           }
         });
       }
+      body.querySelectorAll("[data-dyn-grade]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const g = btn.dataset.dynGrade;
+          const filtered = g === "97"
+            ? linked.items.filter((x) => x.grade === "9급" || x.grade === "7급")
+            : linked.items.filter((x) => x.grade === g);
+          startVerifiedDynExamSession(filtered, `${session.unit.title} · ${g === "97" ? "9·7급" : g} 기출`, state, session.unit);
+        });
+      });
       return;
     }
 
@@ -903,6 +1029,7 @@ window.HSPC.StudyController = (function () {
     if (Renderer) {
       if ($("study-drawer-subnote")) Renderer.bindInteractions($("study-drawer-subnote"));
       if ($("study-noteref-mount")) Renderer.bindInteractions($("study-noteref-mount"));
+      if (typeof Renderer.renderMathSafe === "function") Renderer.renderMathSafe(body);
     }
 
     if ($("study-essay-input")) {

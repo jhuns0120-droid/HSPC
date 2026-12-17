@@ -1,6 +1,6 @@
 /**
- * HSPC Corp. 5급 공채 고밀도 서브노트 렌더러 (KaTeX 수식 · 위계 · 비교표 · 헌법 판례 카드 · Cloze 암기 모드)
- * 규격: ■ 대단원 → 1) 소주제 → ① 세부개념 → (1) 개념/정의 · (2) 지배방정식($$...$$)+변수 · (3) 메커니즘 ▶ · (4) 비교표/한계점
+ * HSPC Corp. 5급 공채 고밀도 서브노트 렌더러 (KaTeX 수식 · 위계 · 복수 표 · 각주 증명/유도 박스 · 검수 기출 배지 · 헌법 판례 카드 · Cloze 암기 모드)
+ * 규격: ■ 대단원 → 1) 소주제 → ① 세부개념 → (1) 개념/정의 · (2) 지배방정식($$...$$)+변수 · (3) 메커니즘 ▶ · (4) 복수 표/비교 · 각주 증명 박스 · 한계점
  */
 window.HSPC = window.HSPC || {};
 
@@ -30,9 +30,82 @@ window.HSPC.SubnoteRenderer = (function () {
     return "sn-hold-neutral";
   }
 
+  function getExamBadgeClass(grade) {
+    const g = String(grade || "");
+    if (g.includes("5급")) return "is-g5";
+    if (g.includes("임용")) return "is-im";
+    if (g.includes("7급")) return "is-g7";
+    return "is-g9";
+  }
+
+  function renderExamBadgesHtml(pastExams) {
+    if (!Array.isArray(pastExams) || !pastExams.length) return "";
+    return `
+      <div class="sn-exam-strip">
+        <span class="sn-exam-strip-lbl">검증 기출</span>
+        ${pastExams.map((ex) => {
+          const cls = getExamBadgeClass(ex.grade);
+          const tag = `${escHtml(ex.grade)} ${escHtml(ex.year || "")}`.trim();
+          const titleAttr = ex.label ? ` title="${escHtml(ex.label)}"` : "";
+          const dataAttr = ex.examId ? ` data-sn-exam-id="${escHtml(ex.examId)}"` : "";
+          return `<button type="button" class="sn-exam-badge ${cls}"${dataAttr}${titleAttr}>${tag}${ex.label ? ` · ${escHtml(ex.label)}` : ""}</button>`;
+        }).join("")}
+      </div>`;
+  }
+
+  function renderSingleTableHtml(tbl, clozeOn, defaultLabel) {
+    if (!tbl || !Array.isArray(tbl.headers)) return "";
+    const titleTxt = tbl.title || tbl.caption || "";
+    const lbl = titleTxt ? `${defaultLabel} — ${escHtml(titleTxt)}` : defaultLabel;
+    return `
+      <div class="sn-block">
+        <div class="sn-block-lbl">${lbl}</div>
+        <div class="sn-table-wrap">
+          <table class="sn-table">
+            <thead>
+              <tr>${tbl.headers.map((h) => `<th>${escHtml(h)}</th>`).join("")}</tr>
+            </thead>
+            <tbody>
+              ${(tbl.rows || []).map((row) => `
+                <tr>${row.map((cell) => `<td>${formatClozeText(cell, clozeOn)}</td>`).join("")}</tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderDerivationsHtml(derivations, clozeOn) {
+    if (!Array.isArray(derivations) || !derivations.length) return "";
+    return `
+      <div class="sn-block">
+        <div class="sn-block-lbl">각주 유도 · 증명 (Step-by-Step)</div>
+        <div class="sn-deriv-list">
+          ${derivations.map((dv, idx) => `
+            <details class="sn-deriv-box">
+              <summary class="sn-deriv-summary">
+                <span class="sn-deriv-num">${escHtml(dv.num || `(${idx + 1})`)}</span>
+                <span class="sn-deriv-title">${escHtml(dv.title || "상세 수식 유도")}</span>
+                <span class="sn-deriv-hint">펼치기/접기</span>
+              </summary>
+              <div class="sn-deriv-body">
+                ${(dv.steps || []).map((st) => `
+                  <div class="sn-deriv-step">${formatClozeText(st, clozeOn)}</div>
+                `).join("")}
+                ${dv.note ? `<div class="sn-deriv-note"><strong>핵심 결론:</strong> ${formatClozeText(dv.note, clozeOn)}</div>` : ""}
+              </div>
+            </details>`).join("")}
+        </div>
+      </div>`;
+  }
+
   function renderItemHtml(item, clozeOn, highlightRef) {
     const isHl = highlightRef && item.id === highlightRef;
     const parts = [];
+
+    if (Array.isArray(item.pastExams) && item.pastExams.length) {
+      parts.push(renderExamBadgesHtml(item.pastExams));
+    }
 
     if (item.definition) {
       parts.push(`
@@ -78,24 +151,18 @@ window.HSPC.SubnoteRenderer = (function () {
         </div>`);
     }
 
+    if (Array.isArray(item.tables) && item.tables.length) {
+      item.tables.forEach((tbl) => {
+        parts.push(renderSingleTableHtml(tbl, clozeOn, "(4) 핵심 정리표"));
+      });
+    }
+
     if (item.comparisonTable && Array.isArray(item.comparisonTable.headers)) {
-      const tbl = item.comparisonTable;
-      parts.push(`
-        <div class="sn-block">
-          <div class="sn-block-lbl">(4) 비교 정리${tbl.caption ? ` — ${escHtml(tbl.caption)}` : ""}</div>
-          <div class="sn-table-wrap">
-            <table class="sn-table">
-              <thead>
-                <tr>${tbl.headers.map((h) => `<th>${escHtml(h)}</th>`).join("")}</tr>
-              </thead>
-              <tbody>
-                ${(tbl.rows || []).map((row) => `
-                  <tr>${row.map((cell) => `<td>${formatClozeText(cell, clozeOn)}</td>`).join("")}</tr>
-                `).join("")}
-              </tbody>
-            </table>
-          </div>
-        </div>`);
+      parts.push(renderSingleTableHtml(item.comparisonTable, clozeOn, "(4) 비교 정리"));
+    }
+
+    if (Array.isArray(item.derivations) && item.derivations.length) {
+      parts.push(renderDerivationsHtml(item.derivations, clozeOn));
     }
 
     if (Array.isArray(item.limitations) && item.limitations.length) {
@@ -145,17 +212,23 @@ window.HSPC.SubnoteRenderer = (function () {
     const clozeOn = !!options.clozeMode;
     const highlightRef = options.highlightRef || "";
     const topics = subnote.topics || [];
+    const derivCount = topics.reduce(
+      (sum, t) => sum + (t.items || []).reduce((s2, it) => s2 + (Array.isArray(it.derivations) ? it.derivations.length : 0), 0),
+      0
+    );
 
-    const tocHtml = topics.length > 1
+    const tocHtml = (topics.length > 1 || derivCount > 0)
       ? `<div class="sn-toc">
-           <span class="sn-toc-lbl">목차</span>
-           ${topics.map((t, ti) => `<button type="button" class="sn-toc-btn" data-sn-jump="sn-topic-${ti}">${escHtml(t.title)}</button>`).join("")}
+           ${topics.length > 1 ? `<span class="sn-toc-lbl">목차</span>` : ""}
+           ${topics.length > 1 ? topics.map((t, ti) => `<button type="button" class="sn-toc-btn" data-sn-jump="sn-topic-${ti}">${escHtml(t.title)}</button>`).join("") : ""}
+           ${derivCount > 0 ? `<button type="button" class="sn-toc-btn sn-deriv-toggle-all" data-sn-toggle-derivs="open">유도 전체 펼치기 (${derivCount})</button>` : ""}
          </div>`
       : "";
 
     const bodyHtml = topics.map((t, ti) => `
       <section class="sn-topic-sec" id="sn-topic-${ti}">
         <h3 class="sn-topic-title">${escHtml(t.title)}</h3>
+        ${Array.isArray(t.pastExams) && t.pastExams.length ? renderExamBadgesHtml(t.pastExams) : ""}
         <div class="sn-items-stack">
           ${(t.items || []).map((it) => renderItemHtml(it, clozeOn, highlightRef)).join("")}
         </div>
@@ -168,14 +241,31 @@ window.HSPC.SubnoteRenderer = (function () {
         <div class="sn-chapter-head">
           <h2 class="sn-chapter-title">${escHtml(subnote.chapterTitle || subnote.title || "")}</h2>
           ${subnote.subtitle ? `<div class="sn-chapter-sub">${escHtml(subnote.subtitle)}</div>` : ""}
+          ${Array.isArray(subnote.pastExams) && subnote.pastExams.length ? renderExamBadgesHtml(subnote.pastExams) : ""}
         </div>
         ${tocHtml}
         <div class="sn-topics-wrap">${bodyHtml}</div>
       </div>`;
   }
 
-  function bindInteractions(containerEl) {
+  function renderMathSafe(el) {
+    if (!el || typeof window.renderMathInElement !== "function") return;
+    try {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false }
+        ],
+        throwOnError: false
+      });
+    } catch (_) {
+      // KaTeX offline fallback: show raw LaTeX cleanly
+    }
+  }
+
+  function bindInteractions(containerEl, opts) {
     if (!containerEl) return;
+    const options = opts || {};
 
     // Cloze 클릭 시 개별 공개/다시 가리기
     containerEl.querySelectorAll(".sn-cloze").forEach((el) => {
@@ -193,20 +283,36 @@ window.HSPC.SubnoteRenderer = (function () {
       });
     });
 
-    // KaTeX 수식 자동 렌더링
-    if (typeof window.renderMathInElement === "function") {
-      try {
-        window.renderMathInElement(containerEl, {
-          delimiters: [
-            { left: "$$", right: "$$", display: true },
-            { left: "$", right: "$", display: false }
-          ],
-          throwOnError: false
+    // 유도 박스 전체 펼치기/접기 토글
+    containerEl.querySelectorAll("[data-sn-toggle-derivs]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const boxes = Array.from(containerEl.querySelectorAll(".sn-deriv-box"));
+        const wantOpen = btn.dataset.snToggleDerivs === "open";
+        boxes.forEach((b) => { b.open = wantOpen; });
+        btn.dataset.snToggleDerivs = wantOpen ? "close" : "open";
+        btn.textContent = wantOpen ? `유도 전체 접기 (${boxes.length})` : `유도 전체 펼치기 (${boxes.length})`;
+        if (wantOpen) renderMathSafe(containerEl);
+      });
+    });
+
+    // 개별 details 토글 시 KaTeX 안전 보정
+    containerEl.querySelectorAll(".sn-deriv-box").forEach((det) => {
+      det.addEventListener("toggle", () => {
+        if (det.open) renderMathSafe(det);
+      });
+    });
+
+    // 검수 기출 배지 클릭 → 해당 기출 드릴 바로 진입
+    if (typeof options.onExamBadgeClick === "function") {
+      containerEl.querySelectorAll("[data-sn-exam-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          options.onExamBadgeClick(btn.dataset.snExamId);
         });
-      } catch (_) {
-        // KaTeX offline fallback: show raw LaTeX cleanly
-      }
+      });
     }
+
+    // KaTeX 수식 자동 렌더링
+    renderMathSafe(containerEl);
   }
 
   function findNoteSnippetByRef(subnote, refId) {
@@ -229,6 +335,7 @@ window.HSPC.SubnoteRenderer = (function () {
     renderSubnoteHtml,
     renderItemHtml,
     bindInteractions,
-    findNoteSnippetByRef
+    findNoteSnippetByRef,
+    renderMathSafe
   };
 })();

@@ -121,8 +121,38 @@
       const targetVer = window.HSPC.PLAN_MASTER_VERSION || 2;
       p27.weeklyFeedback = p27.weeklyFeedback || {};
       if ((p27.planMasterVersion || 0) < targetVer) {
-        // 사용자 요청: 기존 분기/월간/주간을 간결하고 세분화된 v2 마스터 플랜(12/17 스타트)으로 1회 일괄 교체
-        p27.cascade = window.HSPC.create2027MasterCascade();
+        const nextCascade = window.HSPC.create2027MasterCascade();
+        const prevCascade = p27.cascade;
+        // 기존 사용자 완료(done) 상태 및 진행 단위(doneUnits) 보존 병합
+        if (prevCascade) {
+          const doneMap = new Map();
+          const collectDone = (dict) => {
+            Object.values(dict || {}).forEach((arr) => {
+              (arr || []).forEach((it) => {
+                if (it && it.id) doneMap.set(it.id, { done: !!it.done, doneUnits: it.doneUnits || 0, dayHint: it.dayHint });
+              });
+            });
+          };
+          collectDone(prevCascade.quarters);
+          collectDone(prevCascade.months);
+          collectDone(prevCascade.weeks);
+          const applyDone = (dict) => {
+            Object.values(dict || {}).forEach((arr) => {
+              (arr || []).forEach((it) => {
+                const prev = it && it.id ? doneMap.get(it.id) : null;
+                if (prev) {
+                  it.done = prev.done;
+                  if (prev.doneUnits) it.doneUnits = prev.doneUnits;
+                  if (prev.dayHint && !it.dayHint) it.dayHint = prev.dayHint;
+                }
+              });
+            });
+          };
+          applyDone(nextCascade.quarters);
+          applyDone(nextCascade.months);
+          applyDone(nextCascade.weeks);
+        }
+        p27.cascade = nextCascade;
         p27.planMasterVersion = targetVer;
       } else {
         p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };

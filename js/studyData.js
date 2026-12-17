@@ -8,7 +8,7 @@ window.HSPC = window.HSPC || {};
 
 window.HSPC.STUDY_TRACKS = [
   { id: "const_r1", name: "헌법 1회독 (2.5→3.5)", badge: "단권화→기출",   color: "#2563eb", desc: "2.5 청구권적 기본권(54단위) → 2.6~2.7 사회적 기본권·의무 → 3.1~3.5 통치구조 1회독 완결" },
-  { id: "dyn",      name: "기상역학 (2차)",        badge: "서브노트→서술", color: "#0f766e", desc: "5급 기상직 서브노트(수식·변수 완결) → 답안 골자 작성 & 4항목 루브릭 채점" },
+  { id: "dyn",      name: "기상역학 (2차)",        badge: "5장 15단원·기출직결", color: "#0f766e", desc: "통합본 목차 1.1~5.3 전 15단원 고밀도 서브노트(각주 유도 완결) → 9·7·임용·5급 검수 기출 실전" },
   { id: "phys",     name: "물리기상학 (2차)",      badge: "서브노트→서술", color: "#7c3aed", desc: "구름물리(Bulk/Bin) · 레이더/위성기상학 서브노트 → 서술형 인출 & 4항목 루브릭 채점" },
   { id: "fcst",     name: "일기분석및예보법 (2차)", badge: "서브노트→서술", color: "#0284c7", desc: "수치예보 자료동화(3D/4D-Var) · MOS/PPM 통계후처리 서브노트 → 서술형 인출" },
   { id: "constdb",  name: "5급 헌법 기출 (250)",   badge: "17~26 10개년", color: "#1d4ed8", desc: "2017~2026년 5급 공채 헌법 250문항 전수 수록 · 연도별/단원별 실전 풀이" },
@@ -92,5 +92,10 @@ window.HSPC.PSAT_UNITS = [
 
 window.HSPC.STUDY_UNITS = [
   ...(window.HSPC.SUBNOTES_CONST || []).filter((u) => u.track === "const_r1"),
-  ...(window.HSPC.SUBNOTES_MET || [])
+  ...(window.HSPC.SUBNOTES_DYN_CH1 || []),
+  ...(window.HSPC.SUBNOTES_DYN_CH2 || []),
+  ...(window.HSPC.SUBNOTES_DYN_CH3 || []),
+  ...(window.HSPC.SUBNOTES_DYN_CH4 || []),
+  ...(window.HSPC.SUBNOTES_DYN_CH5 || []),
+  ...(window.HSPC.SUBNOTES_MET || []).filter((u) => u.track !== "dyn")
 ];
