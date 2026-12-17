@@ -16,6 +16,7 @@ window.HSPC.StudyController = (function () {
   let pastFilterDiff = "ALL";
   let pastSearch = "";
   let dynChapterFilter = "ALL";
+  let showSubjectPastDb = false;
   let session = null;
   let modalCtx = null;
 
@@ -157,13 +158,21 @@ window.HSPC.StudyController = (function () {
     tabs.querySelectorAll(".div-tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeTrack = btn.dataset.track;
+        showSubjectPastDb = false;
         render(hooks.getState());
       });
     });
 
     const curTrack = tracks.find((t) => t.id === activeTrack) || tracks[0];
-    if ($("study-track-desc") && curTrack) {
-      $("study-track-desc").innerHTML = `<span class="badge badge-info" style="margin-right:6px;">${curTrack.badge}</span>${curTrack.desc}`;
+    const pastBtn = $("btn-study-subject-past");
+    if (pastBtn && curTrack) {
+      if (showSubjectPastDb) {
+        pastBtn.textContent = "← 단원 목록으로";
+        pastBtn.classList.add("btn-primary");
+      } else {
+        pastBtn.textContent = `${curTrack.name} 기출문제 풀기`;
+        pastBtn.classList.remove("btn-primary");
+      }
     }
   }
 
@@ -267,19 +276,32 @@ window.HSPC.StudyController = (function () {
     renderPlayer(state);
   }
 
-  function renderPastDbPanel(state, grid) {
+  function matchesSubjectTrack(item, trackId) {
+    if (!trackId || trackId === "const_r1") return true;
+    const maj = String(item.major || "");
+    if (trackId === "dyn") return (item.cat === "5D" || item.cat === "7D" || (item.cat === "9D" && maj.startsWith("기상역학")));
+    if (trackId === "fcst") return (item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || maj.startsWith("일기분석"));
+    if (trackId === "phys") return (item.cat === "5P" || item.cat === "7P" || maj.startsWith("물리기상학"));
+    return true;
+  }
+
+  function renderPastDbPanel(state, grid, trackId) {
     const db = window.HSPC.METEOROLOGY_PAST_DB || [];
     const st = ensureStudyState(state);
     const solvedSet = new Set(st.solvedPastIds || []);
     const CAT_LABELS = {
-      ALL: `전체 (${db.length})`,
+      ALL: `과목 전체`,
       "9D": "9급 기상역학", "9W": "9급 일기분석",
       "7D": "7급 기상역학", "7P": "7급 물리기상학", "7W": "7급 일기분석",
       "5D": "5급 기상역학", "5P": "5급 물리기상학", "5W": "5급 일기분석", "5C": "5급 공통·기타"
     };
 
     const filtered = db.filter((item) => {
-      if (pastFilterCat !== "ALL" && item.cat !== pastFilterCat) return false;
+      if (pastFilterCat === "ALL") {
+        if (!matchesSubjectTrack(item, trackId)) return false;
+      } else if (item.cat !== pastFilterCat) {
+        return false;
+      }
       if (pastFilterDiff !== "ALL" && item.diff !== pastFilterDiff) return false;
       if (pastSearch) {
         const hay = `${item.id} ${item.topic} ${item.major} ${item.mid} ${item.kw}`.toLowerCase();
@@ -466,8 +488,11 @@ window.HSPC.StudyController = (function () {
       wrongBtn.disabled = wCnt === 0;
     }
 
-    if (activeTrack === "constdb") { renderConstDbPanel(state, grid); return; }
-    if (activeTrack === "pastdb") { renderPastDbPanel(state, grid); return; }
+    if (showSubjectPastDb) {
+      if (activeTrack === "const_r1") { renderConstDbPanel(state, grid); return; }
+      renderPastDbPanel(state, grid, activeTrack);
+      return;
+    }
 
     grid.className = "study-unit-grid";
     const allTrackUnits = (window.HSPC.STUDY_UNITS || []).filter((u) => u.track === activeTrack);
@@ -502,33 +527,27 @@ window.HSPC.StudyController = (function () {
       const isDue = !!(rec.nextReviewDate && rec.nextReviewDate <= today);
       const isOrbitLocked = Boolean(rec.orbitLocked);
       const isPriority = Boolean(st.priorityReviewUnits && st.priorityReviewUnits[u.id]);
-      const caseCnt = (u.topics || []).reduce((s, t) => s + (t.items || []).reduce((ss, it) => ss + (it.cases || []).length, 0), 0);
-      const eqCnt = (u.topics || []).reduce((s, t) => s + (t.items || []).reduce((ss, it) => ss + (it.equations || []).length, 0), 0);
-      const metaBadge = caseCnt > 0 ? `판례 ${caseCnt}선` : eqCnt > 0 ? `수식 ${eqCnt}개` : `핵심정리`;
+      const pastCntText = linked.items.length ? `기출 ${linked.items.length}문항` : `확인 ${qs.length}문항`;
 
       cardsHtml.push(`
         <div class="study-unit-card ${rounds > 0 ? "is-mastered" : ""}" style="border-top:3px solid ${trackInfo.color};">
           <div class="study-unit-top">
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-              <span class="badge ${rounds > 0 ? "badge-up" : "badge-neutral"}">${rounds > 0 ? `${rounds}회독` : `STEP ${idx + 1}`}</span>
+              <span class="badge ${rounds > 0 ? "badge-up" : "badge-neutral"}">STEP ${idx + 1}</span>
+              ${rounds > 0 ? `<span class="badge badge-up">${rounds}회독</span>` : ""}
               ${isOrbitLocked ? `<span class="badge badge-good">궤도 안착</span>` : ""}
               ${isPriority ? `<span class="badge badge-weekly">2회독 집중</span>` : ""}
               ${isDue ? `<span class="badge badge-warn">SRS 복습</span>` : ""}
             </div>
-            <span class="tabular" style="font-size:12px;color:var(--text-muted);">${metaBadge} · ${qs.length}문항 · +${u.unitWeight}단위</span>
+            <span class="tabular" style="font-size:12px;color:var(--text-muted);">${pastCntText} · +${u.unitWeight}단위</span>
           </div>
-          <h3 class="study-unit-title">${u.title}</h3>
-          <div class="page-subtitle" style="margin-bottom:8px;">${u.subtitle}</div>
+          <h3 class="study-unit-title" style="margin-bottom:10px;">${u.title}</h3>
           <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
             <span>${rec.nextReviewDate ? `다음 복습 ${rec.nextReviewDate.slice(5)}` : "미학습"}</span>
-            <strong>최고 ${best}%${linked.items.length ? ` · 기출 ${linked.items.length}문항` : ""}</strong>
+            <strong>최고 ${best}%</strong>
           </div>
           <div class="pt-kpi-bar" style="margin-bottom:12px;"><div class="pt-kpi-fill" style="width:${best}%;background:${rounds > 0 ? "#10b981" : trackInfo.color};"></div></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" style="flex:1;" data-start-unit="${u.id}">서브노트 정독 → 확인</button>
-            <button class="btn btn-sm" data-quiz-only="${u.id}">확인만</button>
-            ${linked.items.length ? `<button class="btn btn-sm" data-linked-past="${u.id}">기출(${Math.min(10, linked.items.length)})</button>` : ""}
-          </div>
+          <button class="btn btn-primary btn-sm" style="width:100%;" data-start-unit="${u.id}">학습</button>
         </div>`);
 
       // 이 단원에 생성된 AI/오프라인 보강 Step 카드(최대 2개)를 바로 옆에 표시
@@ -546,15 +565,14 @@ window.HSPC.StudyController = (function () {
               </div>
               <span class="tabular" style="font-size:12px;color:var(--text-muted);">${(rem.questions || []).length}문항 · +${rem.unitWeight}단위</span>
             </div>
-            <h3 class="study-unit-title">${rem.title}</h3>
-            <div class="page-subtitle" style="margin-bottom:8px;">${rem.subtitle || "부족분 핀셋 보강 Step"}</div>
+            <h3 class="study-unit-title" style="margin-bottom:10px;">${rem.title}</h3>
             <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
               <span>보강 라운드 ${rem.remedialRound}/${Remedial.MAX_REMEDIAL_PER_UNIT}</span>
               <strong>최고 ${rBest}%</strong>
             </div>
             <div class="pt-kpi-bar" style="margin-bottom:12px;"><div class="pt-kpi-fill" style="width:${rBest}%;background:#f59e0b;"></div></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="btn btn-energy btn-sm" style="flex:1;" data-start-unit="${rem.id}">보강 정독 → 검증</button>
+              <button class="btn btn-energy btn-sm" style="flex:1;" data-start-unit="${rem.id}">학습</button>
               <button class="btn btn-sm" data-del-remedial="${rem.id}" title="보강 Step 삭제">삭제</button>
             </div>
           </div>`);
@@ -573,9 +591,6 @@ window.HSPC.StudyController = (function () {
     grid.querySelectorAll("[data-start-unit]").forEach((btn) => {
       btn.addEventListener("click", () => startUnitSession(btn.dataset.startUnit, hooks.getState(), "study"));
     });
-    grid.querySelectorAll("[data-quiz-only]").forEach((btn) => {
-      btn.addEventListener("click", () => startUnitSession(btn.dataset.quizOnly, hooks.getState(), "quiz"));
-    });
     grid.querySelectorAll("[data-del-remedial]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (!confirm("이 보강 Step을 삭제할까요?")) return;
@@ -584,20 +599,6 @@ window.HSPC.StudyController = (function () {
         curSt.remedialSteps = curSt.remedialSteps.filter((r) => r.id !== btn.dataset.delRemedial);
         hooks.onMutate();
         render(s);
-      });
-    });
-    grid.querySelectorAll("[data-linked-past]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const u = units.find((x) => x.id === btn.dataset.linkedPast);
-        if (!u) return;
-        const linked = getLinkedPastItems(u);
-        if (linked.kind === "const") {
-          startConstDbSession(linked.items.slice(0, 10), `${u.title} · 5급 기출 연동`, hooks.getState(), u);
-        } else if (linked.kind === "dyn_verified") {
-          startVerifiedDynExamSession(linked.items, `${u.title} · 검수 기출 실전`, hooks.getState(), u);
-        } else if (linked.kind === "met") {
-          startPastDbSession(linked.items.slice(0, 10), `${u.title} · 기상직 기출 연동`, hooks.getState(), u);
-        }
       });
     });
   }
@@ -1186,6 +1187,12 @@ window.HSPC.StudyController = (function () {
   function init(callbacks) {
     hooks = callbacks;
 
+    if ($("btn-study-subject-past")) {
+      $("btn-study-subject-past").addEventListener("click", () => {
+        showSubjectPastDb = !showSubjectPastDb;
+        render(hooks.getState());
+      });
+    }
     if ($("btn-study-close-player")) {
       $("btn-study-close-player").addEventListener("click", () => {
         session = null;
