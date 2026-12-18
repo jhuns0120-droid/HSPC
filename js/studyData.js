@@ -95,5 +95,10 @@ window.HSPC.STUDY_UNITS = [
   ...(window.HSPC.SUBNOTES_DYN_CH3 || []),
   ...(window.HSPC.SUBNOTES_DYN_CH4 || []),
   ...(window.HSPC.SUBNOTES_DYN_CH5 || []),
-  ...(window.HSPC.SUBNOTES_MET || []).filter((u) => u.track !== "dyn")
+  ...(window.HSPC.SUBNOTES_FCST_CH1 || []),
+  ...(window.HSPC.SUBNOTES_FCST_CH2 || []),
+  ...(window.HSPC.SUBNOTES_FCST_CH3 || []),
+  ...(window.HSPC.SUBNOTES_FCST_CH4 || []),
+  ...(window.HSPC.SUBNOTES_FCST_CH5 || []),
+  ...(window.HSPC.SUBNOTES_MET || []).filter((u) => u.track !== "dyn" && u.track !== "fcst")
 ];

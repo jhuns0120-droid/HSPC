@@ -358,20 +358,25 @@ window.HSPC.Chart = (function () {
 
   function rebuildBars() {
     if (state.timeframe === "5m") {
-      const baseClose = state.intradayPrevClose || (state.intradayBars[0] ? state.intradayBars[0].open : 10000);
-      const bars5m = (state.intradayBars || []).map((b) => ({
-        date: b.timeLabel || "09:00",
-        timeLabel: b.timeLabel || "09:00",
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        changePct: Number((((b.close - baseClose) / baseClose) * 100).toFixed(2)),
-        volume: b.volume || 0,
-        eventTag: b.eventTag || "",
-        isPreview: false,
-        isIntraday: true
-      }));
+      const fallbackBase = state.intradayPrevClose || (state.intradayBars[0] ? state.intradayBars[0].open : 10000);
+      const bars5m = (state.intradayBars || []).map((b, idx, arr) => {
+        const dayBase = b.dayPrevClose || fallbackBase;
+        const prevDate = idx > 0 ? arr[idx - 1].date : b.date;
+        return {
+          date: b.date || "",
+          timeLabel: b.timeLabel || "08:00",
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          changePct: Number((((b.close - dayBase) / dayBase) * 100).toFixed(2)),
+          volume: b.volume || 0,
+          eventTag: b.eventTag || "",
+          isPreview: false,
+          isIntraday: true,
+          isDayBoundary: idx > 0 && b.date && prevDate && b.date !== prevDate
+        };
+      });
       state.bars = bars5m;
       const closes = bars5m.map((b) => b.close);
       state.computed = {
@@ -435,8 +440,11 @@ window.HSPC.Chart = (function () {
     const sign = bar.changePct > 0 ? "+" : "";
     const colorClass = bar.changePct > 0 ? "text-up" : bar.changePct < 0 ? "text-down" : "";
 
+    const ttDateStr = bar.isIntraday
+      ? `${bar.date ? bar.date.slice(5) + " " : ""}${bar.timeLabel}`
+      : `${bar.date}${bar.endDate && bar.endDate !== bar.date ? " ~ " + bar.endDate.slice(5) : ""}`;
     state.tooltip.innerHTML = `
-      <div class="tt-head">${bar.isIntraday ? `오늘 ${bar.timeLabel}` : bar.date}${bar.endDate && bar.endDate !== bar.date ? " ~ " + bar.endDate.slice(5) : ""} ${bar.isPreview ? '<span class="tt-preview">예상</span>' : ""}${bar.eventTag ? ` <span class="tt-preview">${bar.eventTag}</span>` : ""}</div>
+      <div class="tt-head">${ttDateStr} ${bar.isPreview ? '<span class="tt-preview">예상</span>' : ""}${bar.eventTag ? ` <span class="tt-preview">${bar.eventTag}</span>` : ""}</div>
       <div class="tt-row"><span>시가</span><span>${bar.open.toLocaleString()}</span></div>
       <div class="tt-row"><span>고가</span><span class="text-up">${bar.high.toLocaleString()}</span></div>
       <div class="tt-row"><span>저가</span><span class="text-down">${bar.low.toLocaleString()}</span></div>
@@ -584,16 +592,30 @@ window.HSPC.Chart = (function () {
 
     const labelStride = Math.max(1, Math.ceil(visibleBars.length / 5));
     visibleBars.forEach((b, li) => {
-      if (li % labelStride === 0 || li === visibleBars.length - 1) {
-        const x = xAtLocal(li);
+      const x = xAtLocal(li);
+      // 전일 20:00 → 금일 08:00 날짜 전환 경계 점선
+      if (b.isIntraday && b.isDayBoundary) {
+        ctx.save();
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x - step / 2, mainTop);
+        ctx.lineTo(x - step / 2, rsiTop + rsiH);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (li % labelStride === 0 || li === visibleBars.length - 1 || (b.isIntraday && b.isDayBoundary)) {
         ctx.strokeStyle = COLOR_GRID;
         ctx.beginPath();
         ctx.moveTo(x, mainTop);
         ctx.lineTo(x, rsiTop + rsiH);
         ctx.stroke();
-        ctx.fillStyle = COLOR_TEXT;
+        ctx.fillStyle = b.isIntraday && b.isDayBoundary ? "#1e293b" : COLOR_TEXT;
         ctx.textAlign = "center";
-        const xLbl = b.isIntraday ? b.timeLabel : b.date.slice(2).replace(/-/g, ".").slice(3);
+        const xLbl = b.isIntraday
+          ? (b.isDayBoundary && b.date ? `${b.date.slice(5)} ${b.timeLabel}` : b.timeLabel)
+          : b.date.slice(2).replace(/-/g, ".").slice(3);
         ctx.fillText(xLbl, x, dateAxisY + 10);
       }
     });

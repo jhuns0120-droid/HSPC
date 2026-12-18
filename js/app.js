@@ -888,7 +888,7 @@
     $("hdr-week-label").textContent = appState.weeklyGuidance.weekLabel;
     $("hdr-shares").textContent = `${appState.company.sharesOutstanding.toLocaleString()}주`;
 
-    // 장중 실시간 주가(IntradayEngine) 동기화: 오늘 미마감 시 LIVE 주가 표시
+    // 장중 실시간 주가(IntradayEngine) 동기화: 정규장 08:00~20:00 LIVE + 다일 5분봉 연속 연결
     const Intraday = window.HSPC.IntradayEngine;
     const todayClosed = appState.dailyRecords.some((r) => r.date === todayStr);
     let liveInfo = null;
@@ -897,18 +897,23 @@
         ? prevClose
         : latest.market.close;
       liveInfo = Intraday.getSummary(appState, basePrevClose);
-      Chart.setIntradayData(appState.intraday?.bars || [], liveInfo.prevClose);
+      const combined5m = Intraday.getCombinedIntradayBars(appState);
+      Chart.setIntradayData(combined5m, liveInfo.prevClose);
     }
 
-    const dispPrice = !todayClosed && liveInfo ? liveInfo.close : m.close;
-    const dispChange = !todayClosed && liveInfo ? liveInfo.changeWon : m.change;
-    const dispPct = !todayClosed && liveInfo ? liveInfo.changePct : m.changePct;
+    const isMarketOpenNow = !todayClosed && liveInfo && liveInfo.sessionStatus === "OPEN";
+    const useLiveQuote = !todayClosed && liveInfo && liveInfo.barCount > 0;
+    const dispPrice = useLiveQuote ? liveInfo.close : m.close;
+    const dispChange = useLiveQuote ? liveInfo.changeWon : m.change;
+    const dispPct = useLiveQuote ? liveInfo.changePct : m.changePct;
     const dispMcap = dispPrice * appState.company.sharesOutstanding;
     const priceCls = dispChange > 0 ? "text-up" : dispChange < 0 ? "text-down" : "";
     const arrow = dispChange > 0 ? "▲" : dispChange < 0 ? "▼" : "-";
-    $("kpi-price-date").innerHTML = !todayClosed && liveInfo
+    $("kpi-price-date").innerHTML = isMarketOpenNow
       ? `${todayStr.slice(5)} <span class="badge badge-up" style="font-size:10px;padding:1px 5px;margin-left:3px;">LIVE</span>`
-      : latest.date.slice(5);
+      : !todayClosed && liveInfo
+        ? `${todayStr.slice(5)} <span class="badge badge-neutral" style="font-size:10px;padding:1px 5px;margin-left:3px;">장마감</span>`
+        : latest.date.slice(5);
     $("hdr-price").textContent = `${dispPrice.toLocaleString()}원`;
     $("hdr-change").className = `kpi-delta ${priceCls}`;
     $("hdr-change").textContent = `${arrow} ${Math.abs(dispPct)}% (${dispChange >= 0 ? "+" : ""}${dispChange.toLocaleString()})`;
@@ -955,7 +960,9 @@
 
     Chart.setData(appState.dailyRecords, previewBar);
     $("chart-preview-caption").textContent = !todayClosed && liveInfo
-      ? `장중 LIVE 5분봉 (${liveInfo.barCount}봉 · 활동 시 즉시 상승) · 드래그·휠 이동`
+      ? (liveInfo.sessionStatus === "OPEN"
+        ? `정규장 LIVE 5분봉 (08:00~20:00 · 금일 ${liveInfo.barCount}봉) · 드래그·휠 이동`
+        : `장 마감 (정규장 08:00~20:00 · ${liveInfo.afterHoursQueued > 0 ? `장외 활동 ${liveInfo.afterHoursQueued}건 08:00 시가 반영 대기` : "08:00 개장 예정"}) · 드래그·휠 이동`)
       : previewBar
         ? `입력 프리뷰(${appState.activeDraft.date}) 포함 · 드래그·휠 이동`
         : `${appState.dailyRecords[0].date} ~ ${latest.date} · 드래그·휠 이동`;

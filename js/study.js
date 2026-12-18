@@ -16,6 +16,7 @@ window.HSPC.StudyController = (function () {
   let pastFilterDiff = "ALL";
   let pastSearch = "";
   let dynChapterFilter = "ALL";
+  let fcstChapterFilter = "ALL";
   let showSubjectPastDb = false;
   let session = null;
   let modalCtx = null;
@@ -70,15 +71,28 @@ window.HSPC.StudyController = (function () {
   function getUnitQuestions(unit, state) {
     const st = ensureStudyState(state);
     const extras = (st.customQuestions || []).filter((q) => q.unitId === unit.id);
-    return [...(unit.questions || []), ...extras];
+    const baseQs = Array.isArray(unit.questions) && unit.questions.length
+      ? unit.questions
+      : (Array.isArray(unit.drills) ? unit.drills.map((d, idx) => ({
+          id: d.id || `${unit.id}-d${idx + 1}`,
+          type: d.type || "ox",
+          q: d.q,
+          answer: typeof d.a === "boolean" ? (d.a ? "O" : "X") : (d.answer || "O"),
+          exp: d.exp || ""
+        })) : []);
+    return [...baseQs, ...extras];
   }
 
-  // 해당 서브노트 단원에 직결되는 실제 기출문항(DYN_VERIFIED_EXAMS / CONST_PAST_DB / METEOROLOGY_PAST_DB) 자동 필터링
+  // 해당 서브노트 단원에 직결되는 실제 기출문항(DYN_VERIFIED_EXAMS / FCST_VERIFIED_EXAMS / CONST_PAST_DB / METEOROLOGY_PAST_DB) 자동 필터링
   function getLinkedPastItems(unit) {
     if (!unit) return { kind: null, items: [] };
     const dynMap = window.HSPC.DYN_VERIFIED_EXAMS || {};
     if (Array.isArray(dynMap[unit.id]) && dynMap[unit.id].length) {
       return { kind: "dyn_verified", items: dynMap[unit.id] };
+    }
+    const fcstMap = window.HSPC.FCST_VERIFIED_EXAMS || {};
+    if (Array.isArray(fcstMap[unit.id]) && fcstMap[unit.id].length) {
+      return { kind: "dyn_verified", items: fcstMap[unit.id] };
     }
     if (unit.constDbFilter) {
       const db = window.HSPC.CONST_PAST_DB || [];
@@ -498,7 +512,9 @@ window.HSPC.StudyController = (function () {
     const allTrackUnits = (window.HSPC.STUDY_UNITS || []).filter((u) => u.track === activeTrack);
     const units = (activeTrack === "dyn" && dynChapterFilter !== "ALL")
       ? allTrackUnits.filter((u) => String(u.chapterNo || "") === dynChapterFilter)
-      : allTrackUnits;
+      : (activeTrack === "fcst" && fcstChapterFilter !== "ALL")
+        ? allTrackUnits.filter((u) => String(u.chapterNo || "") === fcstChapterFilter)
+        : allTrackUnits;
     const trackInfo = (window.HSPC.STUDY_TRACKS || []).find((t) => t.id === activeTrack) || { color: "#2563eb" };
     const Remedial = window.HSPC.StudyRemedial;
 
@@ -515,6 +531,21 @@ window.HSPC.StudyController = (function () {
       cardsHtml.push(`
         <div class="study-chapter-bar">
           ${chDefs.map((c) => `<button type="button" class="study-chapter-btn ${dynChapterFilter === c.key ? "active" : ""}" data-dyn-ch="${c.key}">${c.label}</button>`).join("")}
+        </div>
+      `);
+    }
+    if (activeTrack === "fcst" && allTrackUnits.length > 4) {
+      const chDefs = [
+        { key: "ALL", label: `전체 (${allTrackUnits.length})` },
+        { key: "1", label: `1장 관측·일기도 (${allTrackUnits.filter((u) => String(u.chapterNo) === "1").length})` },
+        { key: "2", label: `2장 수치예보 (${allTrackUnits.filter((u) => String(u.chapterNo) === "2").length})` },
+        { key: "3", label: `3장 종관기상 (${allTrackUnits.filter((u) => String(u.chapterNo) === "3").length})` },
+        { key: "4", label: `4장 중규모·태풍 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` },
+        { key: "5", label: `5장 악기상·예보 (${allTrackUnits.filter((u) => String(u.chapterNo) === "5").length})` }
+      ];
+      cardsHtml.push(`
+        <div class="study-chapter-bar">
+          ${chDefs.map((c) => `<button type="button" class="study-chapter-btn ${fcstChapterFilter === c.key ? "active" : ""}" data-fcst-ch="${c.key}">${c.label}</button>`).join("")}
         </div>
       `);
     }
@@ -584,6 +615,12 @@ window.HSPC.StudyController = (function () {
     grid.querySelectorAll("[data-dyn-ch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         dynChapterFilter = btn.dataset.dynCh;
+        renderUnitGrid(hooks.getState());
+      });
+    });
+    grid.querySelectorAll("[data-fcst-ch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        fcstChapterFilter = btn.dataset.fcstCh;
         renderUnitGrid(hooks.getState());
       });
     });
@@ -725,7 +762,7 @@ window.HSPC.StudyController = (function () {
             ? `<div class="study-exam-grade-row">
                  <button class="btn btn-sm" id="btn-study-launch-linked" style="height:38px;">검수 기출 전체 (${linked.items.length})</button>
                  <button class="btn btn-sm" data-dyn-grade="97" style="height:38px;">9·7급 (${linked.items.filter((x) => x.grade === "9급" || x.grade === "7급").length})</button>
-                 <button class="btn btn-sm" data-dyn-grade="임용" style="height:38px;">임용 (${linked.items.filter((x) => x.grade === "임용").length})</button>
+                 ${linked.items.some((x) => x.grade === "임용") ? `<button class="btn btn-sm" data-dyn-grade="임용" style="height:38px;">임용 (${linked.items.filter((x) => x.grade === "임용").length})</button>` : ""}
                  <button class="btn btn-sm" data-dyn-grade="5급" style="height:38px;">5급 서술 (${linked.items.filter((x) => x.grade === "5급").length})</button>
                </div>`
             : linked.items.length

@@ -437,10 +437,22 @@ window.HSPC.WORKOUT_ROUTINES_SEED = [
   }
 ];
 
+window.HSPC.WORKOUT_BODY_PARTS = {
+  Back: { ko: "등", color: "#38bdf8", short: "등" },
+  Chest: { ko: "가슴", color: "#fb7185", short: "가슴" },
+  Legs: { ko: "하체", color: "#a78bfa", short: "하체" },
+  Shoulder: { ko: "어깨", color: "#fbbf24", short: "어깨" },
+  Biceps: { ko: "이두", color: "#34d399", short: "이두" },
+  Triceps: { ko: "삼두", color: "#f97316", short: "삼두" },
+  Abs: { ko: "복근", color: "#2dd4bf", short: "복근" },
+  Other: { ko: "전신", color: "#94a3b8", short: "전신" }
+};
+
 window.HSPC.createDefaultWorkoutState = function () {
   return {
     routines: JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_SEED)),
     history: [],
+    restDays: [],
     activeSession: null
   };
 };

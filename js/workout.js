@@ -1,16 +1,39 @@
 /**
- * HSPC Corp. Burnfit-style Built-in Workout Tracker Controller
+ * HSPC Corp. Burnfit-Style 6-Stage Built-in Workout Tracker Controller
+ * Stages:
+ *   1. home          - 일~토 주간 캘린더 스트립 + 오늘 CTA(운동 시작하기 / 하루 쉬어가기) + 최근 기록
+ *   2. routines      - 상단 탭(직접 추가 / 내 루틴 / 불러오기) + 루틴 카드 목록
+ *   3. routineDetail - 루틴 상세 바텀시트 (편집 모드 + 번호 매긴 종목 + 운동 시작하기)
+ *   4. overview      - 오늘의 운동 오버뷰 (실시간 총 볼륨 + 타깃 부위 태그 + 종목 카드 + 휴지통 삭제 + 운동 시작)
+ *   5. active        - 실시간 세트 기록 & 타이머 (경과 타이머 + 세그먼트 진행바 + 직전 대비 ±kg 배지 + 5열 세트표 + 휴식 오버레이)
+ *   6. summary       - 운동 요약 & 공유 카드 (날짜/요일 + 편집 + 시간/개수/볼륨/HSPC 10.5원 환산 + 공유 카드 복사)
  */
 window.HSPC = window.HSPC || {};
 
 window.HSPC.WorkoutController = (function () {
   const SET_TYPES = window.HSPC.WORKOUT_SET_TYPES || {};
+  const DAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
+  const HSPC_WON_PER_KG = 10.5;
+
   let hooks = null;
+  let ui = {
+    stage: "home", // home | routines | overview | active | summary
+    selectedDate: "",
+    weekOffset: 0,
+    routineTab: "mine", // direct | mine | import
+    detailRoutineId: null,
+    detailEditMode: false,
+    activeExIdx: 0,
+    summaryRecordId: null,
+    summaryEditMode: false,
+    directDraft: []
+  };
+
   let restTimer = {
     active: false,
     paused: false,
     exerciseName: "",
-    totalSec: 90,
+    totalSec: 60,
     remainingSec: 0,
     endAtMs: 0,
     intervalId: null
@@ -19,11 +42,46 @@ window.HSPC.WorkoutController = (function () {
 
   function $(id) { return document.getElementById(id); }
 
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function getTodayStr() {
+    return window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : new Date().toISOString().slice(0, 10);
+  }
+
+  function parseDateLocal(dateStr) {
+    const parts = String(dateStr || getTodayStr()).split("-").map(Number);
+    return new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1, 12, 0, 0);
+  }
+
+  function fmtDateStr(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function fmtKoreanDate(dateStr) {
+    const d = parseDateLocal(dateStr);
+    return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DAY_LABELS[d.getDay()]})`;
+  }
+
+  function getBodyPartInfo(bp) {
+    const map = window.HSPC.WORKOUT_BODY_PARTS || {};
+    return map[bp] || { ko: bp || "기타", color: "#60a5fa", short: (bp || "기타").slice(0, 2) };
+  }
+
   function ensureWorkoutState(state) {
     if (!state.workout || !Array.isArray(state.workout.routines) || !state.workout.routines.length) {
       state.workout = window.HSPC.createDefaultWorkoutState();
     }
     if (!Array.isArray(state.workout.history)) state.workout.history = [];
+    if (!Array.isArray(state.workout.restDays)) state.workout.restDays = [];
     return state.workout;
   }
 
@@ -32,16 +90,15 @@ window.HSPC.WorkoutController = (function () {
     return Math.round(kg / 2.5) * 2.5;
   }
 
-  function fmtSec(sec) {
+  function fmtClockMMSS(sec) {
     const s = Math.max(0, Math.floor(sec));
     const m = Math.floor(s / 60);
     const r = s % 60;
-    return `${m}:${String(r).padStart(2, "0")}`;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
   }
 
   function getElapsedMs(session) {
     if (!session) return 0;
-    // 구버전 세션 호환 (status 미정 시 running 취급)
     if (!session.status) {
       return session.startedAtMs ? Math.max(0, Date.now() - session.startedAtMs) : 0;
     }
@@ -62,20 +119,56 @@ window.HSPC.WorkoutController = (function () {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
-  // 종목명으로 가장 최근 운동 기록 역순 탐색
+  function fmtDurationText(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}시간 ${m}분`;
+    if (m > 0) return `${m}분 ${r}초`;
+    return `${r}초`;
+  }
+
+  function calcExerciseVolume(ex, onlyDone) {
+    return (ex.sets || []).reduce((sum, s) => {
+      if (onlyDone && !s.done) return sum;
+      return sum + (Number(s.weightKg) || 0) * (Number(s.reps) || 0);
+    }, 0);
+  }
+
   function getLastExerciseRecord(wo, exerciseName) {
     const key = String(exerciseName || "").trim().toLowerCase();
     for (let i = wo.history.length - 1; i >= 0; i--) {
       const h = wo.history[i];
       const ex = (h.exercises || []).find((e) => String(e.name || "").trim().toLowerCase() === key);
       if (ex && Array.isArray(ex.sets) && ex.sets.length) {
-        return { date: h.date, sets: ex.sets };
+        const vol = calcExerciseVolume(ex, false);
+        return { date: h.date, sets: ex.sets, totalVol: vol, memo: ex.memo || "" };
       }
     }
     return null;
   }
 
-  function computeSessionStats(session) {
+  function getRoutineUsageStats(wo, routineName) {
+    const list = (wo.history || []).filter((h) => h.routineName === routineName);
+    return {
+      count: list.length,
+      lastDate: list.length ? list[list.length - 1].date : null
+    };
+  }
+
+  function estimateRoutineVolume(wo, routine) {
+    let total = 0;
+    (routine.exercises || []).forEach((ex) => {
+      const prev = getLastExerciseRecord(wo, ex.name);
+      if (prev && prev.totalVol > 0) {
+        total += prev.totalVol;
+      }
+    });
+    return Math.round(total);
+  }
+
+  function computeSessionStats(session, includePlanned) {
     let totalVol = 0;
     let upperVol = 0;
     let doneSets = 0;
@@ -84,11 +177,11 @@ window.HSPC.WorkoutController = (function () {
     (session.exercises || []).forEach((ex) => {
       (ex.sets || []).forEach((s) => {
         totalSets += 1;
-        if (s.done) {
-          doneSets += 1;
+        if (s.done) doneSets += 1;
+        if (s.done || includePlanned) {
           const v = (Number(s.weightKg) || 0) * (Number(s.reps) || 0);
           totalVol += v;
-          if (ex.isUpper) upperVol += v;
+          if (ex.isUpper !== false && ex.bodyPart !== "Legs") upperVol += v;
         }
       });
     });
@@ -100,75 +193,208 @@ window.HSPC.WorkoutController = (function () {
     };
   }
 
-  function playRestDoneSound() {
-    try {
-      if (navigator.vibrate) navigator.vibrate([180, 80, 180, 80, 240]);
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      [0, 0.22].forEach((offset) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = offset === 0 ? 880 : 1174.66;
-        gain.gain.setValueAtTime(0.18, ctx.currentTime + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.18);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + offset);
-        osc.stop(ctx.currentTime + offset + 0.19);
+  function getUniqueBodyParts(exercises) {
+    const seen = new Set();
+    const out = [];
+    (exercises || []).forEach((ex) => {
+      const bp = ex.bodyPart || "Other";
+      if (!seen.has(bp)) {
+        seen.add(bp);
+        out.push(bp);
+      }
+    });
+    return out;
+  }
+
+  function buildSessionFromExercises(wo, routineId, routineName, exerciseDefs, targetDate) {
+    const exercises = (exerciseDefs || []).map((ex, idx) => {
+      const prev = getLastExerciseRecord(wo, ex.name);
+      const tmpl = Array.isArray(ex.setTemplate) && ex.setTemplate.length
+        ? ex.setTemplate
+        : [{ setType: "N", targetReps: "10-12" }, { setType: "N", targetReps: "10-12" }, { setType: "N", targetReps: "10-12" }];
+      const sets = tmpl.map((t, sIdx) => {
+        const prevSet = prev && prev.sets[sIdx] ? prev.sets[sIdx] : null;
+        return {
+          setType: t.setType || "N",
+          targetReps: t.targetReps || "",
+          weightKg: prevSet ? Number(prevSet.weightKg) || 0 : (Number(t.weightKg) || 0),
+          reps: prevSet ? Number(prevSet.reps) || 0 : (Number(t.reps) || 0),
+          done: false
+        };
       });
-    } catch (_) {
-      // ignore autoplay block
+      return {
+        id: `${ex.id || "ex"}-${Date.now()}-${idx}`,
+        name: ex.name,
+        bodyPart: ex.bodyPart || "Other",
+        isUpper: ex.isUpper !== undefined ? ex.isUpper : ex.bodyPart !== "Legs",
+        restSec: Number(ex.defaultRestSec) || 60,
+        isTopBackoff: Boolean(ex.isTopBackoff),
+        backoffRatio: ex.backoffRatio || 0.7,
+        prevDate: prev ? prev.date : null,
+        prevTotalVol: prev ? Math.round(prev.totalVol) : 0,
+        prevMemo: prev ? prev.memo : "",
+        memo: "",
+        sets
+      };
+    });
+
+    return {
+      id: `ws-${Date.now()}`,
+      date: targetDate || ui.selectedDate || getTodayStr(),
+      routineId: routineId || "custom",
+      routineName: routineName || "자유 운동",
+      status: "ready",
+      startedAtMs: null,
+      resumedAtMs: null,
+      accumulatedMs: 0,
+      memo: "",
+      exercises
+    };
+  }
+
+  function startSessionFromRoutine(state, routineId) {
+    const wo = ensureWorkoutState(state);
+    const routine = wo.routines.find((r) => r.id === routineId);
+    if (!routine) return;
+    stopRestTimer();
+    wo.activeSession = buildSessionFromExercises(wo, routine.id, routine.name, routine.exercises, ui.selectedDate || getTodayStr());
+    ui.detailRoutineId = null;
+    ui.detailEditMode = false;
+    ui.activeExIdx = 0;
+    ui.stage = "overview";
+    hooks.onMutate();
+    render(state);
+  }
+
+  function startSessionFromHistory(state, recordId) {
+    const wo = ensureWorkoutState(state);
+    const rec = wo.history.find((h) => h.id === recordId);
+    if (!rec) return;
+    stopRestTimer();
+    const defs = (rec.exercises || []).map((ex) => ({
+      name: ex.name,
+      bodyPart: ex.bodyPart || "Other",
+      isUpper: ex.isUpper !== false && ex.bodyPart !== "Legs",
+      defaultRestSec: ex.restSec || 60,
+      isTopBackoff: Boolean(ex.isTopBackoff),
+      backoffRatio: ex.backoffRatio || 0.7,
+      setTemplate: (ex.sets || []).map((s) => ({
+        setType: s.setType || "N",
+        targetReps: s.targetReps || "",
+        weightKg: Number(s.weightKg) || 0,
+        reps: Number(s.reps) || 0
+      }))
+    }));
+    wo.activeSession = buildSessionFromExercises(wo, rec.routineId || "import", rec.routineName, defs, ui.selectedDate || getTodayStr());
+    ui.activeExIdx = 0;
+    ui.stage = "overview";
+    hooks.onMutate();
+    render(state);
+  }
+
+  function ensureRunningSession(session) {
+    if (!session) return;
+    if (session.status !== "running") {
+      if (!session.startedAtMs) session.startedAtMs = Date.now();
+      session.resumedAtMs = Date.now();
+      session.status = "running";
+      startElapsedTicker();
     }
   }
 
-  function startRestTimer(seconds, exerciseName) {
-    const sec = Math.max(10, Number(seconds) || 60);
+  function toggleStartPauseSession(state) {
+    const wo = ensureWorkoutState(state);
+    const sess = wo.activeSession;
+    if (!sess) return;
+    if (sess.status === "running") {
+      sess.accumulatedMs = getElapsedMs(sess);
+      sess.resumedAtMs = null;
+      sess.status = "paused";
+      stopElapsedTicker();
+    } else {
+      ensureRunningSession(sess);
+    }
+    hooks.onMutate();
+    render(state);
+  }
+
+  function startElapsedTicker() {
+    if (elapsedIntervalId) clearInterval(elapsedIntervalId);
+    elapsedIntervalId = setInterval(() => {
+      const state = hooks ? hooks.getState() : null;
+      const sess = state && state.workout ? state.workout.activeSession : null;
+      if (!sess || sess.status !== "running") return;
+      const el = $("wo-active-elapsed");
+      if (el) el.textContent = `▶ ${fmtElapsed(sess)}`;
+    }, 1000);
+  }
+
+  function stopElapsedTicker() {
+    if (elapsedIntervalId) {
+      clearInterval(elapsedIntervalId);
+      elapsedIntervalId = null;
+    }
+  }
+
+  function playRestBeep() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      setTimeout(() => { osc.stop(); ctx.close(); }, 180);
+    } catch (_) {}
+  }
+
+  function startRestTimer(sec, exerciseName) {
+    const total = Math.max(10, Number(sec) || 60);
+    if (restTimer.intervalId) clearInterval(restTimer.intervalId);
     restTimer.active = true;
     restTimer.paused = false;
-    restTimer.exerciseName = exerciseName || "휴식";
-    restTimer.totalSec = sec;
-    restTimer.remainingSec = sec;
-    restTimer.endAtMs = Date.now() + sec * 1000;
-    if (restTimer.intervalId) clearInterval(restTimer.intervalId);
+    restTimer.exerciseName = exerciseName || "";
+    restTimer.totalSec = total;
+    restTimer.remainingSec = total;
+    restTimer.endAtMs = Date.now() + total * 1000;
     restTimer.intervalId = setInterval(() => {
       if (!restTimer.active || restTimer.paused) return;
-      const rem = Math.ceil((restTimer.endAtMs - Date.now()) / 1000);
-      restTimer.remainingSec = Math.max(0, rem);
-      renderRestBar();
-      if (restTimer.remainingSec <= 0) {
-        clearInterval(restTimer.intervalId);
-        restTimer.intervalId = null;
-        restTimer.active = false;
-        playRestDoneSound();
-        renderRestBar(true);
+      const left = Math.ceil((restTimer.endAtMs - Date.now()) / 1000);
+      if (left <= 0) {
+        stopRestTimer();
+        playRestBeep();
+        if (hooks) render(hooks.getState());
+        return;
+      }
+      restTimer.remainingSec = left;
+      const clock = $("wo-rest-countdown");
+      const fill = $("wo-rest-progress-fill");
+      if (clock) clock.textContent = fmtClockMMSS(left);
+      if (fill) {
+        const pct = Math.max(0, Math.min(100, (left / Math.max(1, restTimer.totalSec)) * 100));
+        fill.style.width = `${pct}%`;
       }
     }, 250);
-    renderRestBar();
   }
 
   function adjustRestTimer(deltaSec) {
     if (!restTimer.active) return;
-    const nextRem = Math.max(5, restTimer.remainingSec + deltaSec);
-    restTimer.remainingSec = nextRem;
-    restTimer.totalSec = Math.max(restTimer.totalSec, nextRem);
-    if (!restTimer.paused) {
-      restTimer.endAtMs = Date.now() + nextRem * 1000;
+    const next = Math.max(5, restTimer.remainingSec + deltaSec);
+    restTimer.remainingSec = next;
+    restTimer.totalSec = Math.max(restTimer.totalSec, next);
+    restTimer.endAtMs = Date.now() + next * 1000;
+    const clock = $("wo-rest-countdown");
+    const fill = $("wo-rest-progress-fill");
+    if (clock) clock.textContent = fmtClockMMSS(next);
+    if (fill) {
+      const pct = Math.max(0, Math.min(100, (next / Math.max(1, restTimer.totalSec)) * 100));
+      fill.style.width = `${pct}%`;
     }
-    renderRestBar();
-  }
-
-  function toggleRestPause() {
-    if (!restTimer.active) return;
-    if (restTimer.paused) {
-      restTimer.paused = false;
-      restTimer.endAtMs = Date.now() + restTimer.remainingSec * 1000;
-    } else {
-      restTimer.paused = true;
-      restTimer.remainingSec = Math.max(0, Math.ceil((restTimer.endAtMs - Date.now()) / 1000));
-    }
-    renderRestBar();
   }
 
   function stopRestTimer() {
@@ -177,527 +403,1054 @@ window.HSPC.WorkoutController = (function () {
     restTimer.active = false;
     restTimer.paused = false;
     restTimer.remainingSec = 0;
-    renderRestBar();
   }
 
-  function renderRestBar(justFinished) {
-    const bar = $("wo-rest-bar");
-    if (!bar) return;
-    if (!restTimer.active && !justFinished) {
-      bar.style.display = "none";
-      return;
-    }
-    bar.style.display = "flex";
-    const pct = restTimer.totalSec > 0 ? Math.min(100, Math.round((restTimer.remainingSec / restTimer.totalSec) * 100)) : 0;
-    $("wo-rest-label").textContent = justFinished
-      ? `휴식 종료! 다음 세트를 시작하세요 (${restTimer.exerciseName})`
-      : `휴식 중 · ${restTimer.exerciseName}`;
-    $("wo-rest-time").textContent = justFinished ? "0:00" : fmtSec(restTimer.remainingSec);
-    $("wo-rest-fill").style.width = `${justFinished ? 0 : pct}%`;
-    const pauseBtn = $("btn-wo-rest-pause");
-    if (pauseBtn) pauseBtn.textContent = restTimer.paused ? "재개" : "일시정지";
-    if (justFinished) {
-      setTimeout(() => {
-        if (!restTimer.active && $("wo-rest-bar")) $("wo-rest-bar").style.display = "none";
-      }, 4500);
-    }
-  }
-
-  function startRoutine(state, routineId) {
+  function finishActiveSession(state) {
     const wo = ensureWorkoutState(state);
-    const rt = wo.routines.find((r) => r.id === routineId);
-    if (!rt) return;
+    const sess = wo.activeSession;
+    if (!sess) return;
+    const stats = computeSessionStats(sess, false);
+    if (stats.doneSets === 0) {
+      if (!confirm("완료 체크된 세트가 없습니다. 그래도 운동을 종료하고 저장할까요?")) return;
+    }
+    stopRestTimer();
+    stopElapsedTicker();
 
-    const exercises = rt.exercises.map((ex) => {
-      const last = getLastExerciseRecord(wo, ex.name);
-      const sets = (ex.setTemplate || []).map((tpl, idx) => {
-        const prevSet = last && last.sets[idx] ? last.sets[idx] : null;
-        return {
-          setType: tpl.setType || "N",
-          targetReps: tpl.targetReps || "",
-          weightKg: prevSet && prevSet.weightKg ? prevSet.weightKg : "",
-          reps: prevSet && prevSet.reps ? prevSet.reps : "",
-          prevWeightKg: prevSet ? prevSet.weightKg : null,
-          prevReps: prevSet ? prevSet.reps : null,
-          done: false
-        };
-      });
-      return {
-        id: ex.id,
+    const durationSec = Math.max(60, Math.floor(getElapsedMs(sess) / 1000));
+    const finished = {
+      id: sess.id,
+      date: sess.date || getTodayStr(),
+      routineId: sess.routineId,
+      routineName: sess.routineName,
+      durationSec,
+      totalVolumeKg: stats.totalVol,
+      upperVolumeKg: stats.upperVol,
+      doneSets: stats.doneSets,
+      totalSets: stats.totalSets,
+      memo: sess.memo || "",
+      exercises: sess.exercises.map((ex) => ({
         name: ex.name,
-        bodyPart: ex.bodyPart || "Back",
-        isUpper: ex.isUpper !== false,
-        restSec: ex.defaultRestSec || 90,
-        isTopBackoff: !!ex.isTopBackoff,
-        backoffRatio: ex.backoffRatio || 0.7,
-        lastDate: last ? last.date : null,
-        sets
-      };
-    });
-
-    wo.activeSession = {
-      id: "wo-" + Date.now(),
-      date: window.HSPC.getTodayLocalStr(),
-      routineId: rt.id,
-      routineName: rt.name,
-      status: "ready",
-      startedAtMs: null,
-      resumedAtMs: null,
-      accumulatedMs: 0,
-      exercises
+        bodyPart: ex.bodyPart,
+        isUpper: ex.isUpper,
+        restSec: ex.restSec,
+        isTopBackoff: ex.isTopBackoff,
+        memo: ex.memo || "",
+        sets: ex.sets.filter((s) => s.done || (Number(s.weightKg) > 0 && Number(s.reps) > 0)).map((s) => ({
+          setType: s.setType,
+          targetReps: s.targetReps,
+          weightKg: Number(s.weightKg) || 0,
+          reps: Number(s.reps) || 0,
+          done: Boolean(s.done)
+        }))
+      }))
     };
 
-    hooks.onMutate();
+    wo.history.push(finished);
+    wo.activeSession = null;
+    ui.summaryRecordId = finished.id;
+    ui.summaryEditMode = false;
+    ui.stage = "summary";
+
+    if (hooks && hooks.onWorkoutComplete) {
+      hooks.onWorkoutComplete(finished);
+    } else if (hooks) {
+      hooks.onMutate();
+    }
     render(state);
   }
 
-  function updateSummaryStrip(session) {
-    const stats = computeSessionStats(session);
-    if ($("wo-sum-routine")) $("wo-sum-routine").textContent = session ? session.routineName : "루틴 선택 대기";
-    if ($("wo-sum-vol")) $("wo-sum-vol").textContent = `${stats.totalVol.toLocaleString()} kg`;
-    if ($("wo-sum-upper")) $("wo-sum-upper").textContent = `${stats.upperVol.toLocaleString()} kg`;
-    if ($("wo-sum-sets")) $("wo-sum-sets").textContent = `${stats.doneSets} / ${stats.totalSets} 세트`;
-    if ($("wo-sum-elapsed")) $("wo-sum-elapsed").textContent = session ? fmtElapsed(session) : "00:00";
-    updateActionControls(session);
-  }
-
-  function updateActionControls(session) {
-    const badge = $("wo-status-badge");
-    const spBtn = $("btn-wo-start-pause");
-    const finBtn = $("btn-wo-finish-session");
-    if (!badge || !spBtn || !finBtn) return;
-    if (!session) return;
-    const st = session.status || "running";
-    if (st === "ready") {
-      badge.className = "badge badge-neutral";
-      badge.textContent = "시작 대기";
-      spBtn.className = "btn btn-primary";
-      spBtn.textContent = "운동 시작 ▶";
-      finBtn.style.display = "none";
-    } else if (st === "running") {
-      badge.className = "badge badge-up";
-      badge.textContent = "운동 중";
-      spBtn.className = "btn btn-energy";
-      spBtn.textContent = "일시정지 ⏸";
-      finBtn.style.display = "inline-flex";
-    } else {
-      badge.className = "badge badge-weekly";
-      badge.textContent = "일시정지";
-      spBtn.className = "btn btn-primary";
-      spBtn.textContent = "운동 재개 ▶";
-      finBtn.style.display = "inline-flex";
-    }
-  }
-
-  function renderRoutinePills(state) {
-    const wrap = $("wo-routine-pills");
-    if (!wrap) return;
+  // ── STAGE 1: 운동 홈 / 주간 캘린더 ─────────────────────────────────────────
+  function renderHomeStage(state) {
     const wo = ensureWorkoutState(state);
-    const activeId = wo.activeSession ? wo.activeSession.routineId : null;
-    wrap.innerHTML = wo.routines.map((rt) => `
-      <button class="wo-routine-btn ${activeId === rt.id ? "active" : ""}" data-wo-routine="${rt.id}">
-        <span class="wo-routine-name">${rt.name}</span>
-        <span class="wo-routine-sub">${rt.exercises.length}종목</span>
-      </button>
-    `).join("") + `<button class="wo-routine-btn wo-routine-add" id="btn-wo-new-routine">+ 루틴 추가</button>`;
+    const todayStr = getTodayStr();
+    if (!ui.selectedDate) ui.selectedDate = todayStr;
 
-    wrap.querySelectorAll("[data-wo-routine]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const rid = btn.dataset.woRoutine;
-        if (wo.activeSession && wo.activeSession.routineId !== rid) {
-          const stats = computeSessionStats(wo.activeSession);
-          if (stats.doneSets > 0 && !confirm(`진행 중인 [${wo.activeSession.routineName}] 세션을 취소하고 새 루틴을 불러올까요?`)) {
-            return;
-          }
-        }
-        startRoutine(state, rid);
-      });
+    const baseDate = parseDateLocal(todayStr);
+    const sunday = new Date(baseDate);
+    sunday.setDate(baseDate.getDate() - baseDate.getDay() + ui.weekOffset * 7);
+
+    const historyByDate = {};
+    wo.history.forEach((h) => {
+      if (!historyByDate[h.date]) historyByDate[h.date] = [];
+      historyByDate[h.date].push(h);
     });
+    const restSet = new Set(wo.restDays || []);
 
-    const addBtn = $("btn-wo-new-routine");
-    if (addBtn) {
-      addBtn.addEventListener("click", () => {
-        const name = prompt("새 루틴 이름을 입력하세요 (예: Arms & Core):");
-        if (!name || !name.trim()) return;
-        const newRt = {
-          id: "rt-" + Date.now(),
-          name: name.trim(),
-          subtitle: "커스텀 루틴",
-          exercises: []
-        };
-        wo.routines.push(newRt);
-        hooks.onMutate();
-        startRoutine(state, newRt.id);
-      });
+    const daysHtml = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(sunday);
+      d.setDate(sunday.getDate() + i);
+      const ds = fmtDateStr(d);
+      const isToday = ds === todayStr;
+      const isSelected = ds === ui.selectedDate;
+      const hasWorkout = Boolean(historyByDate[ds] && historyByDate[ds].length);
+      const isRest = restSet.has(ds);
+      daysHtml.push(`
+        <button type="button" class="wo-cal-day ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}" data-wo-cal-date="${ds}">
+          <span class="wo-cal-dow">${DAY_LABELS[i]}</span>
+          <span class="wo-cal-num tabular">${d.getDate()}</span>
+          <span class="wo-cal-dot ${hasWorkout ? "is-done" : isRest ? "is-rest" : ""}"></span>
+        </button>
+      `);
     }
+
+    const selRecords = historyByDate[ui.selectedDate] || [];
+    const isSelRest = restSet.has(ui.selectedDate);
+    const activeSess = wo.activeSession;
+    const monthLabel = `${sunday.getFullYear()}.${String(sunday.getMonth() + 1).padStart(2, "0")}`;
+
+    let centerHtml = "";
+    if (activeSess) {
+      const st = computeSessionStats(activeSess, false);
+      centerHtml = `
+        <div class="wo-home-card wo-active-banner">
+          <div class="wo-badge-row">
+            <span class="wo-pill wo-pill-blue">진행 중인 운동</span>
+            <span class="wo-muted tabular">${fmtElapsed(activeSess)}</span>
+          </div>
+          <h3 class="wo-home-title">${escapeHtml(activeSess.routineName)}</h3>
+          <div class="wo-muted tabular" style="margin-bottom:14px;">${activeSess.exercises.length}종목 · ${st.doneSets}/${st.totalSets}세트 완료 · ${st.totalVol.toLocaleString()} kg</div>
+          <div class="wo-btn-row">
+            <button type="button" class="wo-btn wo-btn-primary" id="wo-btn-resume-active">이어서 기록하기</button>
+            <button type="button" class="wo-btn wo-btn-ghost" id="wo-btn-goto-overview">오버뷰 보기</button>
+          </div>
+        </div>
+      `;
+    } else if (selRecords.length) {
+      centerHtml = selRecords.map((rec) => `
+        <div class="wo-home-card wo-done-card" data-wo-open-summary="${rec.id}">
+          <div class="wo-badge-row">
+            <span class="wo-pill wo-pill-blue">운동 완료</span>
+            <span class="wo-muted tabular">${fmtDurationText(rec.durationSec)}</span>
+          </div>
+          <h3 class="wo-home-title">${escapeHtml(rec.routineName)}</h3>
+          <div class="wo-home-metrics tabular">
+            <div><span>총 볼륨</span><strong>${(rec.totalVolumeKg || 0).toLocaleString()} kg</strong></div>
+            <div><span>종목 수</span><strong>${(rec.exercises || []).length}개</strong></div>
+            <div><span>HSPC 가치</span><strong>${Math.round((rec.totalVolumeKg || 0) * HSPC_WON_PER_KG).toLocaleString()}원</strong></div>
+          </div>
+          <div class="wo-muted" style="font-size:12px;margin-top:8px;">탭하여 요약 및 공유 카드 보기 →</div>
+        </div>
+      `).join("") + `
+        <button type="button" class="wo-btn wo-btn-ghost" id="wo-btn-start-flow" style="width:100%;margin-top:10px;">+ 추가 운동 시작하기</button>
+      `;
+    } else {
+      centerHtml = `
+        <div class="wo-home-empty">
+          <div class="wo-empty-date">${fmtKoreanDate(ui.selectedDate)}</div>
+          <div class="wo-empty-title">${isSelRest ? "오늘은 회복·휴식일입니다" : "오늘의 운동을 시작해볼까요?"}</div>
+          <div class="wo-empty-sub">${isSelRest ? "충분한 수면과 영양으로 다음 세션을 준비하세요." : "루틴을 선택하면 직전 기록과 TOP→BO 70%가 자동 로드됩니다."}</div>
+          <button type="button" class="wo-btn wo-btn-primary wo-btn-lg" id="wo-btn-start-flow">운동 시작하기</button>
+          <button type="button" class="wo-btn wo-btn-text" id="wo-btn-toggle-rest">${isSelRest ? "휴식일 해제하기" : "하루 쉬어가기"}</button>
+        </div>
+      `;
+    }
+
+    const recentHtml = wo.history.slice(-6).reverse().map((h) => `
+      <button type="button" class="wo-history-row" data-wo-open-summary="${h.id}">
+        <div>
+          <div class="wo-history-name">${escapeHtml(h.routineName)}</div>
+          <div class="wo-muted tabular" style="font-size:12px;">${h.date} · ${(h.exercises || []).length}종목 · ${fmtDurationText(h.durationSec)}</div>
+        </div>
+        <div class="wo-history-vol tabular">${(h.totalVolumeKg || 0).toLocaleString()} kg</div>
+      </button>
+    `).join("");
+
+    return `
+      <div class="wo-stage">
+        <div class="wo-topbar">
+          <div class="wo-topbar-title">${monthLabel}</div>
+          <div class="wo-topbar-actions">
+            <button type="button" class="wo-icon-btn" id="wo-cal-prev" title="이전 주">‹</button>
+            <button type="button" class="wo-chip-btn" id="wo-cal-today">오늘</button>
+            <button type="button" class="wo-icon-btn" id="wo-cal-next" title="다음 주">›</button>
+          </div>
+        </div>
+        <div class="wo-cal-strip">${daysHtml.join("")}</div>
+        <div class="wo-home-body">${centerHtml}</div>
+        ${recentHtml ? `
+          <div class="wo-section-head">최근 완료 기록</div>
+          <div class="wo-history-stack">${recentHtml}</div>
+        ` : ""}
+      </div>
+    `;
   }
 
-  function renderSession(state) {
-    const body = $("wo-session-body");
-    const empty = $("wo-session-empty");
-    const actions = $("wo-session-actions");
-    if (!body || !empty || !actions) return;
-
+  // ── STAGE 2 & 3: 루틴 선택 + 루틴 상세 바텀시트 ──────────────────────────────
+  function renderRoutinesStage(state) {
     const wo = ensureWorkoutState(state);
-    const session = wo.activeSession;
-    updateSummaryStrip(session);
+    let bodyHtml = "";
 
-    if (!session) {
-      empty.style.display = "block";
-      body.innerHTML = "";
-      actions.style.display = "none";
-      return;
+    if (ui.routineTab === "mine") {
+      bodyHtml = `
+        <div class="wo-routine-list">
+          ${wo.routines.map((rt) => {
+            const parts = getUniqueBodyParts(rt.exercises).map((bp) => getBodyPartInfo(bp).ko);
+            const usage = getRoutineUsageStats(wo, rt.name);
+            const previewNames = rt.exercises.slice(0, 3).map((e) => e.name).join(" · ");
+            const extraCnt = Math.max(0, rt.exercises.length - 3);
+            return `
+              <button type="button" class="wo-routine-card" data-wo-open-detail="${rt.id}">
+                <div class="wo-routine-card-top">
+                  <strong>${escapeHtml(rt.name)}</strong>
+                  <span class="wo-pill">${rt.exercises.length}종목</span>
+                </div>
+                <div class="wo-routine-parts">${escapeHtml(parts.join(" · "))}</div>
+                <div class="wo-routine-preview">${escapeHtml(previewNames)}${extraCnt > 0 ? ` 외 ${extraCnt}개` : ""}</div>
+                <div class="wo-routine-meta tabular">
+                  <span>누적 ${usage.count}회</span>
+                  <span>${usage.lastDate ? `최근 ${usage.lastDate}` : "미수행"}</span>
+                </div>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+    } else if (ui.routineTab === "direct") {
+      const partOptions = Object.keys(window.HSPC.WORKOUT_BODY_PARTS || {}).map((k) => {
+        const info = getBodyPartInfo(k);
+        return `<option value="${k}">${info.ko} (${k})</option>`;
+      }).join("");
+      const draftHtml = ui.directDraft.length
+        ? ui.directDraft.map((d, idx) => `
+            <div class="wo-direct-row">
+              <div>
+                <strong>${escapeHtml(d.name)}</strong>
+                <div class="wo-muted" style="font-size:12px;">${getBodyPartInfo(d.bodyPart).ko} · ${d.setsCount}세트 · 휴식 ${d.defaultRestSec}초</div>
+              </div>
+              <button type="button" class="wo-trash-btn" data-wo-del-direct="${idx}" title="삭제">🗑</button>
+            </div>
+          `).join("")
+        : `<div class="wo-muted" style="text-align:center;padding:20px 0;">종목을 추가한 뒤 오늘의 운동을 시작하세요.</div>`;
+
+      bodyHtml = `
+        <div class="wo-home-card">
+          <div class="wo-field-grid">
+            <input type="text" id="wo-direct-name" class="wo-input" placeholder="종목명 (예: 덤벨 숄더 프레스)" />
+            <div class="wo-field-row-3">
+              <select id="wo-direct-part" class="wo-input">${partOptions}</select>
+              <input type="number" id="wo-direct-sets" class="wo-input" min="1" max="10" value="3" placeholder="세트" />
+              <input type="number" id="wo-direct-rest" class="wo-input" min="30" max="300" step="15" value="60" placeholder="휴식(초)" />
+            </div>
+            <button type="button" class="wo-btn wo-btn-ghost" id="wo-btn-add-direct">+ 목록에 추가</button>
+          </div>
+          <div class="wo-direct-list">${draftHtml}</div>
+          ${ui.directDraft.length ? `
+            <div class="wo-btn-row" style="margin-top:12px;">
+              <button type="button" class="wo-btn wo-btn-primary" id="wo-btn-start-direct" style="flex:1;">이 종목으로 시작 (${ui.directDraft.length})</button>
+              <button type="button" class="wo-btn wo-btn-ghost" id="wo-btn-save-direct-routine">루틴 저장</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    } else {
+      const hist = wo.history.slice().reverse();
+      bodyHtml = hist.length
+        ? `<div class="wo-history-stack">${hist.map((h) => `
+            <button type="button" class="wo-history-row" data-wo-import-hist="${h.id}">
+              <div>
+                <div class="wo-history-name">${escapeHtml(h.routineName)}</div>
+                <div class="wo-muted tabular" style="font-size:12px;">${h.date} · ${(h.exercises || []).length}종목 · ${fmtDurationText(h.durationSec)}</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="wo-history-vol tabular">${(h.totalVolumeKg || 0).toLocaleString()} kg</div>
+                <span class="wo-pill wo-pill-blue" style="margin-top:4px;">불러오기</span>
+              </div>
+            </button>
+          `).join("")}</div>`
+        : `<div class="wo-home-empty"><div class="wo-empty-sub">아직 불러올 과거 운동 기록이 없습니다.</div></div>`;
     }
 
-    empty.style.display = "none";
-    actions.style.display = "flex";
-
-    body.innerHTML = session.exercises.map((ex, exIdx) => {
-      const doneCnt = ex.sets.filter((s) => s.done).length;
-      const exVol = ex.sets.reduce((sum, s) => sum + (s.done ? (Number(s.weightKg) || 0) * (Number(s.reps) || 0) : 0), 0);
-      const restPresets = [60, 90, 120, 150, 180];
-
-      return `
-        <div class="wo-ex-card" data-ex-idx="${exIdx}">
-          <div class="wo-ex-head">
-            <div class="wo-ex-title-wrap">
-              <div class="wo-ex-title-row">
-                <span class="wo-part-badge ${ex.isUpper ? "is-upper" : "is-lower"}">${ex.bodyPart}</span>
-                <strong class="wo-ex-name">${ex.name}</strong>
-                ${ex.isTopBackoff ? `<span class="wo-tb-pill">TOP → BO 70%</span>` : ""}
+    // Stage 3: 루틴 상세 바텀시트
+    let sheetHtml = "";
+    if (ui.detailRoutineId) {
+      const rt = wo.routines.find((r) => r.id === ui.detailRoutineId);
+      if (rt) {
+        const estTotal = estimateRoutineVolume(wo, rt);
+        sheetHtml = `
+          <div class="wo-sheet-backdrop" id="wo-sheet-backdrop">
+            <div class="wo-sheet">
+              <div class="wo-sheet-handle"></div>
+              <div class="wo-sheet-head">
+                <div>
+                  <h3 class="wo-sheet-title">${escapeHtml(rt.name)}</h3>
+                  <div class="wo-muted tabular" style="font-size:12px;">${rt.exercises.length}종목${estTotal > 0 ? ` · 예상 볼륨 ${estTotal.toLocaleString()} kg` : ""}</div>
+                </div>
+                <div class="wo-topbar-actions">
+                  <button type="button" class="wo-chip-btn ${ui.detailEditMode ? "is-active" : ""}" id="wo-sheet-toggle-edit">${ui.detailEditMode ? "완료" : "편집"}</button>
+                  <button type="button" class="wo-icon-btn" id="wo-sheet-close">✕</button>
+                </div>
               </div>
-              <div class="wo-ex-meta tabular">
-                완료 ${doneCnt}/${ex.sets.length}세트 · 볼륨 ${Math.round(exVol).toLocaleString()}kg
-                ${ex.lastDate ? ` · 직전 ${ex.lastDate.slice(5)}` : " · 첫 기록"}
+              <div class="wo-sheet-list">
+                ${rt.exercises.map((ex, idx) => {
+                  const bp = getBodyPartInfo(ex.bodyPart);
+                  const prev = getLastExerciseRecord(wo, ex.name);
+                  const setCnt = (ex.setTemplate || []).length;
+                  return `
+                    <div class="wo-sheet-item">
+                      <span class="wo-sheet-num tabular">${idx + 1}</span>
+                      <span class="wo-part-badge" style="--bp-color:${bp.color};">${bp.short}</span>
+                      <div class="wo-sheet-item-info">
+                        <div class="wo-sheet-item-name">${escapeHtml(ex.name)} ${ex.isTopBackoff ? `<span class="wo-mini-tag">TOP→BO</span>` : ""}</div>
+                        <div class="wo-muted tabular" style="font-size:12px;">${bp.ko} · ${setCnt}세트${prev && prev.totalVol > 0 ? ` · 목표 ${Math.round(prev.totalVol).toLocaleString()} kg` : ""}</div>
+                      </div>
+                      ${ui.detailEditMode ? `<button type="button" class="wo-trash-btn" data-wo-del-rt-ex="${idx}" title="종목 삭제">🗑</button>` : ""}
+                    </div>
+                  `;
+                }).join("")}
+                ${ui.detailEditMode ? `<button type="button" class="wo-btn wo-btn-ghost" id="wo-sheet-add-ex" style="width:100%;margin-top:8px;">+ 루틴에 종목 추가</button>` : ""}
               </div>
-            </div>
-            <div class="wo-ex-rest-ctrl">
-              <span class="wo-rest-lbl">휴식</span>
-              <button class="wo-mini-btn" data-ex-act="rest-dec" data-ex-idx="${exIdx}">-15s</button>
-              <span class="wo-rest-val tabular">${ex.restSec}s</span>
-              <button class="wo-mini-btn" data-ex-act="rest-inc" data-ex-idx="${exIdx}">+15s</button>
-              <select class="wo-rest-preset" data-ex-act="rest-preset" data-ex-idx="${exIdx}" title="휴식 프리셋">
-                ${restPresets.map((p) => `<option value="${p}" ${ex.restSec === p ? "selected" : ""}>${p}초</option>`).join("")}
-              </select>
-              <button class="wo-mini-btn wo-btn-del" data-ex-act="del-ex" data-ex-idx="${exIdx}" title="종목 제거">×</button>
+              <div class="wo-sheet-footer">
+                <button type="button" class="wo-btn wo-btn-primary wo-btn-lg" id="wo-sheet-start" style="width:100%;">운동 시작하기</button>
+              </div>
             </div>
           </div>
+        `;
+      }
+    }
 
-          <div class="wo-set-table">
-            <div class="wo-set-head">
-              <span>세트</span>
-              <span>유형</span>
-              <span>직전 기록</span>
-              <span>중량(kg)</span>
-              <span>횟수</span>
-              <span>완료</span>
-            </div>
-            ${ex.sets.map((s, sIdx) => {
-              const stMeta = SET_TYPES[s.setType] || SET_TYPES.N || { label: "본", cls: "wo-tag-n" };
-              const prevText = s.prevWeightKg && s.prevReps
-                ? `${s.prevWeightKg}×${s.prevReps}`
-                : (s.targetReps ? `목표 ${s.targetReps}` : "-");
-              return `
-                <div class="wo-set-row ${s.done ? "is-done" : ""}" data-ex-idx="${exIdx}" data-set-idx="${sIdx}">
-                  <span class="wo-set-num tabular">${sIdx + 1}</span>
-                  <span><span class="wo-set-tag ${stMeta.cls}" title="${stMeta.title || ""}">${stMeta.label}</span></span>
-                  <span class="wo-prev-val tabular">${prevText}</span>
-                  <input type="number" inputmode="decimal" step="0.5" min="0" class="wo-num-input tabular" data-field="weightKg" data-ex-idx="${exIdx}" data-set-idx="${sIdx}" value="${s.weightKg !== "" && s.weightKg !== null ? s.weightKg : ""}" placeholder="kg" />
-                  <input type="number" inputmode="numeric" step="1" min="0" class="wo-num-input tabular" data-field="reps" data-ex-idx="${exIdx}" data-set-idx="${sIdx}" value="${s.reps !== "" && s.reps !== null ? s.reps : ""}" placeholder="${s.targetReps || "회"}" />
-                  <button class="wo-check-btn ${s.done ? "is-done" : ""}" data-ex-act="toggle-set" data-ex-idx="${exIdx}" data-set-idx="${sIdx}" aria-label="세트 완료">✓</button>
-                </div>`;
+    return `
+      <div class="wo-stage">
+        <div class="wo-topbar">
+          <button type="button" class="wo-icon-btn" id="wo-back-home">‹</button>
+          <div class="wo-topbar-title">루틴 선택</div>
+          <span style="width:34px;"></span>
+        </div>
+        <div class="wo-seg-tabs">
+          <button type="button" class="wo-seg-tab ${ui.routineTab === "direct" ? "is-active" : ""}" data-wo-rtab="direct">직접 추가</button>
+          <button type="button" class="wo-seg-tab ${ui.routineTab === "mine" ? "is-active" : ""}" data-wo-rtab="mine">내 루틴</button>
+          <button type="button" class="wo-seg-tab ${ui.routineTab === "import" ? "is-active" : ""}" data-wo-rtab="import">불러오기</button>
+        </div>
+        ${bodyHtml}
+        ${sheetHtml}
+      </div>
+    `;
+  }
+
+  // ── STAGE 4: 오늘의 운동 오버뷰 ────────────────────────────────────────────
+  function renderOverviewStage(state) {
+    const wo = ensureWorkoutState(state);
+    const sess = wo.activeSession;
+    if (!sess) {
+      ui.stage = "home";
+      return renderHomeStage(state);
+    }
+    const plannedStats = computeSessionStats(sess, true);
+    const doneStats = computeSessionStats(sess, false);
+    const displayVol = doneStats.doneSets > 0 ? doneStats.totalVol : plannedStats.totalVol;
+    const parts = getUniqueBodyParts(sess.exercises);
+
+    return `
+      <div class="wo-stage wo-has-sticky-bar">
+        <div class="wo-topbar">
+          <button type="button" class="wo-icon-btn" id="wo-ov-back">‹</button>
+          <div class="wo-topbar-title">${escapeHtml(sess.routineName)} 오버뷰</div>
+          <button type="button" class="wo-chip-btn wo-chip-danger" id="wo-ov-cancel">취소</button>
+        </div>
+
+        <div class="wo-ov-hero">
+          <div class="wo-ov-vol-label">${doneStats.doneSets > 0 ? "현재 완료 볼륨" : "예상 총 볼륨"}</div>
+          <div class="wo-ov-vol-val tabular">${displayVol.toLocaleString()} <span>kg</span></div>
+          <div class="wo-muted tabular" style="font-size:12px;margin-top:4px;">HSPC 예상 환산 ${Math.round(displayVol * HSPC_WON_PER_KG).toLocaleString()}원 · ${doneStats.doneSets}/${doneStats.totalSets}세트 완료</div>
+          <div class="wo-part-tags">
+            ${parts.map((bp) => {
+              const info = getBodyPartInfo(bp);
+              return `<span class="wo-part-tag" style="--bp-color:${info.color};">${info.ko}</span>`;
             }).join("")}
           </div>
+        </div>
 
-          <div class="wo-ex-foot">
-            <button class="wo-mini-btn" data-ex-act="add-set" data-ex-idx="${exIdx}">+ 세트 추가</button>
-            ${ex.sets.length > 1 ? `<button class="wo-mini-btn" data-ex-act="rem-set" data-ex-idx="${exIdx}">- 마지막 세트</button>` : ""}
-          </div>
-        </div>`;
-    }).join("");
+        <div class="wo-section-head-row">
+          <span>종목 리스트 (${sess.exercises.length}개)</span>
+          <button type="button" class="wo-chip-btn" id="wo-ov-add-ex">+ 종목 추가</button>
+        </div>
 
-    // 입력 이벤트 바인딩 (Top Set 입력 시 Back-off 70% 자동 계산 포함)
-    body.querySelectorAll(".wo-num-input").forEach((inp) => {
-      inp.addEventListener("input", () => {
-        const exIdx = parseInt(inp.dataset.exIdx, 10);
-        const sIdx = parseInt(inp.dataset.setIdx, 10);
-        const field = inp.dataset.field;
-        const ex = session.exercises[exIdx];
-        if (!ex || !ex.sets[sIdx]) return;
-        const raw = inp.value.trim();
-        const num = raw === "" ? "" : parseFloat(raw);
-        ex.sets[sIdx][field] = Number.isNaN(num) ? "" : num;
+        <div class="wo-ov-list">
+          ${sess.exercises.map((ex, idx) => {
+            const bp = getBodyPartInfo(ex.bodyPart);
+            const firstSet = ex.sets[0] || { weightKg: 0, reps: 0 };
+            const doneCnt = ex.sets.filter((s) => s.done).length;
+            const summaryLine = firstSet.weightKg > 0 && firstSet.reps > 0
+              ? `${ex.sets.length}세트 × ${firstSet.weightKg}kg × ${firstSet.reps}회`
+              : `${ex.sets.length}세트 (${bp.ko})`;
+            return `
+              <div class="wo-ov-card ${doneCnt === ex.sets.length && ex.sets.length > 0 ? "is-all-done" : ""}">
+                <button type="button" class="wo-ov-card-main" data-wo-jump-ex="${idx}">
+                  <span class="wo-part-badge" style="--bp-color:${bp.color};">${bp.short}</span>
+                  <div class="wo-ov-card-info">
+                    <div class="wo-ov-card-name">${idx + 1}. ${escapeHtml(ex.name)}</div>
+                    <div class="wo-muted tabular" style="font-size:12px;">${summaryLine} · 완료 ${doneCnt}/${ex.sets.length}</div>
+                  </div>
+                </button>
+                <button type="button" class="wo-trash-btn" data-wo-ov-del="${idx}" title="종목 삭제">🗑</button>
+              </div>
+            `;
+          }).join("")}
+        </div>
 
-        // TOP 세트 중량 변경 시 미완료 BO(70%) 세트 중량 자동 계산 (2.5kg 단위 반올림)
-        if (field === "weightKg" && ex.isTopBackoff && ex.sets[sIdx].setType === "TOP" && typeof num === "number" && num > 0) {
-          const boKg = roundHalfPlate(num * (ex.backoffRatio || 0.7));
-          ex.sets.forEach((other, oi) => {
-            if (other.setType === "BO" && !other.done) {
-              other.weightKg = boKg;
-              const boInp = body.querySelector(`.wo-num-input[data-field="weightKg"][data-ex-idx="${exIdx}"][data-set-idx="${oi}"]`);
-              if (boInp) boInp.value = boKg;
-            }
-          });
-        }
-        updateSummaryStrip(session);
-        hooks.onMutate();
-      });
-    });
-
-    // 버튼/셀렉트 액션 바인딩
-    body.querySelectorAll("[data-ex-act]").forEach((el) => {
-      const act = el.dataset.exAct;
-      const exIdx = parseInt(el.dataset.exIdx, 10);
-      const evt = act === "rest-preset" ? "change" : "click";
-      el.addEventListener(evt, () => {
-        const ex = session.exercises[exIdx];
-        if (!ex) return;
-        const syncRoutineRest = (newSec) => {
-          ex.restSec = Math.max(15, Math.min(360, newSec));
-          const rt = wo.routines.find((r) => r.id === session.routineId);
-          const tplEx = rt && rt.exercises.find((e) => e.id === ex.id || e.name === ex.name);
-          if (tplEx) tplEx.defaultRestSec = ex.restSec;
-        };
-
-        if (act === "rest-dec") {
-          syncRoutineRest((ex.restSec || 60) - 15);
-          hooks.onMutate();
-          renderSession(state);
-        } else if (act === "rest-inc") {
-          syncRoutineRest((ex.restSec || 60) + 15);
-          hooks.onMutate();
-          renderSession(state);
-        } else if (act === "rest-preset") {
-          syncRoutineRest(parseInt(el.value, 10) || 60);
-          hooks.onMutate();
-          renderSession(state);
-        } else if (act === "toggle-set") {
-          const sIdx = parseInt(el.dataset.setIdx, 10);
-          const s = ex.sets[sIdx];
-          if (!s) return;
-          s.done = !s.done;
-          if (s.done) {
-            if (!session.status || session.status === "ready") {
-              session.status = "running";
-              session.startedAtMs = session.startedAtMs || Date.now();
-              session.resumedAtMs = Date.now();
-              session.accumulatedMs = session.accumulatedMs || 0;
-            }
-            startRestTimer(ex.restSec || 60, ex.name);
-          }
-          hooks.onMutate();
-          renderSession(state);
-        } else if (act === "add-set") {
-          const last = ex.sets[ex.sets.length - 1] || { weightKg: "", reps: "", setType: "N", targetReps: "" };
-          ex.sets.push({
-            setType: last.setType === "TOP" ? "BO" : "N",
-            targetReps: last.targetReps || "",
-            weightKg: last.weightKg,
-            reps: last.reps,
-            prevWeightKg: null,
-            prevReps: null,
-            done: false
-          });
-          hooks.onMutate();
-          renderSession(state);
-        } else if (act === "rem-set") {
-          if (ex.sets.length > 1) {
-            ex.sets.pop();
-            hooks.onMutate();
-            renderSession(state);
-          }
-        } else if (act === "del-ex") {
-          if (!confirm(`[${ex.name}] 종목을 이번 세션에서 제거할까요?`)) return;
-          session.exercises.splice(exIdx, 1);
-          hooks.onMutate();
-          renderSession(state);
-        }
-      });
-    });
+        <div class="wo-sticky-cta">
+          <button type="button" class="wo-btn wo-btn-primary wo-btn-lg" id="wo-ov-start" style="width:100%;">
+            ${sess.status === "running" || doneStats.doneSets > 0 ? "운동 이어하기 ▶" : "운동 시작"}
+          </button>
+        </div>
+      </div>
+    `;
   }
 
-  function renderHistory(state) {
-    const wrap = $("wo-history-list");
-    if (!wrap) return;
+  // ── STAGE 5: 실시간 세트 기록 & 타이머 화면 ──────────────────────────────────
+  function renderActiveStage(state) {
     const wo = ensureWorkoutState(state);
-    if (!wo.history.length) {
-      wrap.innerHTML = `<div class="page-subtitle">완료된 운동 기록이 아직 없습니다. 위에서 루틴을 선택해 첫 운동을 기록해 보세요!</div>`;
-      return;
+    const sess = wo.activeSession;
+    if (!sess || !sess.exercises.length) {
+      ui.stage = "overview";
+      return renderOverviewStage(state);
     }
-    const recent = wo.history.slice(-12).reverse();
-    wrap.innerHTML = recent.map((h) => {
-      const durMin = h.finishedAtMs && h.startedAtMs ? Math.max(1, Math.round((h.finishedAtMs - h.startedAtMs) / 60000)) : 0;
-      const doneSets = (h.exercises || []).reduce((s, e) => s + (e.sets || []).filter((x) => x.done).length, 0);
+    if (ui.activeExIdx >= sess.exercises.length) ui.activeExIdx = sess.exercises.length - 1;
+    if (ui.activeExIdx < 0) ui.activeExIdx = 0;
+
+    const ex = sess.exercises[ui.activeExIdx];
+    const bp = getBodyPartInfo(ex.bodyPart);
+    const curDoneVol = Math.round(calcExerciseVolume(ex, true));
+    const curInputVol = Math.round(calcExerciseVolume(ex, false));
+    const displayVol = curDoneVol > 0 ? curDoneVol : curInputVol;
+    const prevVol = Number(ex.prevTotalVol) || 0;
+    const delta = prevVol > 0 ? displayVol - prevVol : null;
+    const deltaHtml = delta === null
+      ? `<span class="wo-delta-badge is-neutral">첫 기록</span>`
+      : delta >= 0
+        ? `<span class="wo-delta-badge is-up tabular">+${delta.toLocaleString()}kg</span>`
+        : `<span class="wo-delta-badge is-down tabular">${delta.toLocaleString()}kg</span>`;
+
+    const nextUndoneIdx = ex.sets.findIndex((s) => !s.done);
+    const allDoneEx = nextUndoneIdx === -1;
+    const isLastEx = ui.activeExIdx === sess.exercises.length - 1;
+    const allSessionDone = sess.exercises.every((e) => e.sets.length > 0 && e.sets.every((s) => s.done));
+
+    const timerText = sess.status === "ready"
+      ? "운동 시작 전"
+      : sess.status === "paused"
+        ? `⏸ ${fmtElapsed(sess)}`
+        : `▶ ${fmtElapsed(sess)}`;
+
+    const segBarHtml = sess.exercises.map((item, idx) => {
+      const done = item.sets.length > 0 && item.sets.every((s) => s.done);
+      return `<button type="button" class="wo-seg-bar-item ${idx === ui.activeExIdx ? "is-current" : ""} ${done ? "is-done" : ""}" data-wo-sel-ex="${idx}" title="${idx + 1}. ${escapeHtml(item.name)}"></button>`;
+    }).join("");
+
+    const setsHtml = ex.sets.map((s, sIdx) => {
+      const stInfo = SET_TYPES[s.setType] || SET_TYPES.N || { label: "본" };
+      const isCurrentRow = sIdx === nextUndoneIdx;
+      const setLabel = s.setType && s.setType !== "N" ? `${sIdx + 1}·${stInfo.label}` : `${sIdx + 1}`;
       return `
-        <div class="wo-hist-item">
-          <div class="wo-hist-head">
-            <div>
-              <span class="badge badge-info" style="margin-right:6px;">${h.routineName}</span>
-              <strong class="tabular">${h.date}</strong>
-              ${durMin > 0 ? `<span class="page-subtitle" style="margin-left:6px;">${durMin}분</span>` : ""}
+        <div class="wo-set-row ${isCurrentRow ? "is-current-set" : ""} ${s.done ? "is-done-set" : ""}">
+          <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}</span>
+          <input type="number" step="0.5" min="0" class="wo-set-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="kg" />
+          <input type="number" step="1" min="0" class="wo-set-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="회" />
+          <button type="button" class="wo-check-btn ${s.done ? "is-checked" : ""}" data-wo-toggle-set="${sIdx}" title="세트 완료">✓</button>
+          <button type="button" class="wo-trash-btn" data-wo-del-set="${sIdx}" title="세트 삭제">🗑</button>
+        </div>
+      `;
+    }).join("");
+
+    const bottomBarHtml = restTimer.active
+      ? `
+        <div class="wo-rest-overlay">
+          <div class="wo-rest-progress-track"><div class="wo-rest-progress-fill" id="wo-rest-progress-fill" style="width:${Math.max(0, Math.min(100, (restTimer.remainingSec / Math.max(1, restTimer.totalSec)) * 100))}%;"></div></div>
+          <div class="wo-rest-controls">
+            <button type="button" class="wo-btn wo-btn-ghost wo-rest-adj" id="wo-rest-minus">-10초</button>
+            <div class="wo-rest-clock-box">
+              <span class="wo-muted" style="font-size:11px;">휴식 타이머</span>
+              <strong id="wo-rest-countdown" class="tabular">${fmtClockMMSS(restTimer.remainingSec)}</strong>
             </div>
-            <div class="tabular" style="font-size:13px;">
-              총 <strong>${(h.totalVolumeKg || 0).toLocaleString()} kg</strong>
-              <span class="page-subtitle"> (상체 ${(h.upperVolumeKg || 0).toLocaleString()} kg · ${doneSets}세트)</span>
+            <button type="button" class="wo-btn wo-btn-ghost wo-rest-adj" id="wo-rest-plus">+10초</button>
+            <button type="button" class="wo-btn wo-btn-primary" id="wo-rest-skip">건너뛰기</button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="wo-active-bottom-row">
+          <button type="button" class="wo-btn wo-btn-ghost wo-all-done-btn" id="wo-btn-complete-all-ex" title="현재 종목 전체 세트 완료">✓✓</button>
+          ${allDoneEx
+            ? `<button type="button" class="wo-btn wo-btn-primary wo-btn-lg" id="${allSessionDone || isLastEx ? "wo-btn-finish-now" : "wo-btn-next-ex"}" style="flex:1;">
+                 ${allSessionDone || isLastEx ? "운동 완료 및 저장" : `다음 종목 (${ui.activeExIdx + 2}/${sess.exercises.length}) →`}
+               </button>`
+            : `<button type="button" class="wo-btn wo-btn-primary wo-btn-lg" id="wo-btn-complete-next-set" style="flex:1;">
+                 ${nextUndoneIdx + 1}세트 완료
+               </button>`
+          }
+        </div>
+      `;
+
+    return `
+      <div class="wo-stage wo-has-sticky-bar">
+        <div class="wo-topbar">
+          <button type="button" class="wo-icon-btn" id="wo-act-back" title="오버뷰로">‹</button>
+          <button type="button" class="wo-timer-pill tabular ${sess.status === "running" ? "is-running" : ""}" id="wo-active-elapsed">${timerText}</button>
+          <button type="button" class="wo-chip-btn wo-chip-blue" id="wo-act-finish">종료</button>
+        </div>
+
+        <div class="wo-seg-bar">${segBarHtml}</div>
+
+        <div class="wo-ex-header">
+          <div class="wo-ex-title-row">
+            <span class="wo-part-badge" style="--bp-color:${bp.color};">${bp.short}</span>
+            <div style="flex:1;min-width:0;">
+              <div class="wo-ex-name">${ui.activeExIdx + 1}. ${escapeHtml(ex.name)}</div>
+              <div class="wo-ex-sub">
+                <span>${bp.ko}</span>
+                ${ex.isTopBackoff ? `<span class="wo-mini-tag">TOP → BO 70%</span>` : ""}
+                <span class="tabular">휴식 ${ex.restSec}초</span>
+              </div>
             </div>
           </div>
-        </div>`;
-    }).join("");
+          <div class="wo-ex-vol-strip">
+            <span class="tabular">종목 볼륨 <strong>${displayVol.toLocaleString()}kg</strong></span>
+            ${deltaHtml}
+          </div>
+        </div>
+
+        <div class="wo-util-bar">
+          <div class="wo-rest-presets">
+            ${[60, 90, 120, 150].map((sec) => `<button type="button" class="wo-preset-btn ${ex.restSec === sec ? "is-active" : ""}" data-wo-rest-preset="${sec}">${sec}s</button>`).join("")}
+          </div>
+          <div class="wo-ex-nav-btns">
+            <button type="button" class="wo-chip-btn" id="wo-prev-ex" ${ui.activeExIdx === 0 ? "disabled" : ""}>‹ 이전</button>
+            <button type="button" class="wo-chip-btn" id="wo-next-ex" ${isLastEx ? "disabled" : ""}>다음 ›</button>
+          </div>
+        </div>
+
+        <div class="wo-set-table">
+          <div class="wo-set-head">
+            <span>세트</span>
+            <span>kg</span>
+            <span>회</span>
+            <span>완료</span>
+            <span>삭제</span>
+          </div>
+          ${setsHtml}
+          <button type="button" class="wo-btn wo-btn-ghost wo-add-set-btn" id="wo-btn-add-set">+ 세트추가</button>
+        </div>
+
+        <div class="wo-memo-box">
+          ${ex.prevDate ? `<div class="wo-muted" style="font-size:11.5px;margin-bottom:6px;">직전 기록 (${ex.prevDate}) · ${prevVol.toLocaleString()}kg${ex.prevMemo ? ` · "${escapeHtml(ex.prevMemo)}"` : ""}</div>` : ""}
+          <input type="text" class="wo-input" id="wo-ex-memo" value="${escapeHtml(ex.memo || "")}" placeholder="종목 메모 (그립, 시트 높이, 컨디션 등)" />
+        </div>
+
+        <div class="wo-sticky-cta">${bottomBarHtml}</div>
+      </div>
+    `;
+  }
+
+  // ── STAGE 6: 운동 요약 & 공유 카드 ─────────────────────────────────────────
+  function renderSummaryStage(state) {
+    const wo = ensureWorkoutState(state);
+    const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
+    if (!rec) {
+      ui.stage = "home";
+      return renderHomeStage(state);
+    }
+    const hspcValue = Math.round((rec.totalVolumeKg || 0) * HSPC_WON_PER_KG);
+    const exList = rec.exercises || [];
+    const topEx = exList.slice(0, 6);
+    const extraCnt = Math.max(0, exList.length - topEx.length);
+
+    return `
+      <div class="wo-stage">
+        <div class="wo-topbar">
+          <button type="button" class="wo-icon-btn" id="wo-sum-home">‹</button>
+          <div class="wo-topbar-title">운동 요약</div>
+          <button type="button" class="wo-chip-btn ${ui.summaryEditMode ? "is-active" : ""}" id="wo-sum-toggle-edit">${ui.summaryEditMode ? "저장" : "편집"}</button>
+        </div>
+
+        <div class="wo-home-card">
+          <div class="wo-muted" style="font-size:12.5px;">${fmtKoreanDate(rec.date)}</div>
+          ${ui.summaryEditMode
+            ? `<input type="text" class="wo-input" id="wo-sum-edit-name" value="${escapeHtml(rec.routineName)}" style="margin:6px 0;" />`
+            : `<h2 class="wo-summary-title">${escapeHtml(rec.routineName)}</h2>`
+          }
+          <div class="wo-sum-kpi-grid tabular">
+            <div class="wo-sum-kpi"><span>운동 시간</span><strong>${fmtDurationText(rec.durationSec)}</strong></div>
+            <div class="wo-sum-kpi"><span>운동 개수</span><strong>${exList.length}종목</strong></div>
+            <div class="wo-sum-kpi"><span>전체 볼륨</span><strong>${(rec.totalVolumeKg || 0).toLocaleString()} kg</strong></div>
+            <div class="wo-sum-kpi"><span>HSPC 환산</span><strong style="color:#38bdf8;">${hspcValue.toLocaleString()}원</strong></div>
+          </div>
+          <textarea id="wo-sum-memo" class="wo-input" rows="2" placeholder="오늘 운동 총평 메모..." style="margin-top:10px;resize:vertical;">${escapeHtml(rec.memo || "")}</textarea>
+        </div>
+
+        <div class="wo-section-head">공유용 요약 카드</div>
+        <div class="wo-share-card">
+          <div class="wo-share-head">
+            <span class="wo-share-brand">HSPC WORKOUT</span>
+            <span class="wo-muted tabular">${rec.date}</span>
+          </div>
+          <div class="wo-share-title">${escapeHtml(rec.routineName)}</div>
+          <div class="wo-share-stats tabular">
+            <span>⏱ ${fmtDurationText(rec.durationSec)}</span>
+            <span>🏋 ${(rec.totalVolumeKg || 0).toLocaleString()} kg</span>
+            <span>📋 ${exList.length}종목</span>
+          </div>
+          <div class="wo-share-list">
+            ${topEx.map((ex) => {
+              const vol = Math.round(calcExerciseVolume(ex, false));
+              return `<div class="wo-share-row"><span>${escapeHtml(ex.name)}</span><span class="tabular wo-muted">${(ex.sets || []).length}세트 · ${vol.toLocaleString()}kg</span></div>`;
+            }).join("")}
+            ${extraCnt > 0 ? `<div class="wo-muted" style="font-size:12px;margin-top:4px;">외 ${extraCnt}개 종목</div>` : ""}
+          </div>
+        </div>
+
+        <div class="wo-btn-row" style="margin-top:12px;">
+          <button type="button" class="wo-btn wo-btn-ghost" id="wo-btn-copy-share" style="flex:1;">요약 텍스트 복사</button>
+          <button type="button" class="wo-btn wo-btn-primary" id="wo-btn-sum-done" style="flex:1;">홈으로</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindStageEvents(root, state) {
+    const wo = ensureWorkoutState(state);
+
+    // Stage 1: Home
+    root.querySelectorAll("[data-wo-cal-date]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.selectedDate = btn.dataset.woCalDate;
+        render(state);
+      });
+    });
+    const prevW = $("wo-cal-prev");
+    const nextW = $("wo-cal-next");
+    const todayW = $("wo-cal-today");
+    if (prevW) prevW.addEventListener("click", () => { ui.weekOffset -= 1; render(state); });
+    if (nextW) nextW.addEventListener("click", () => { ui.weekOffset += 1; render(state); });
+    if (todayW) todayW.addEventListener("click", () => { ui.weekOffset = 0; ui.selectedDate = getTodayStr(); render(state); });
+
+    const startFlow = $("wo-btn-start-flow");
+    if (startFlow) startFlow.addEventListener("click", () => { ui.stage = "routines"; ui.routineTab = "mine"; render(state); });
+
+    const toggleRest = $("wo-btn-toggle-rest");
+    if (toggleRest) {
+      toggleRest.addEventListener("click", () => {
+        const idx = wo.restDays.indexOf(ui.selectedDate);
+        if (idx >= 0) wo.restDays.splice(idx, 1);
+        else wo.restDays.push(ui.selectedDate);
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const resumeBtn = $("wo-btn-resume-active");
+    if (resumeBtn) resumeBtn.addEventListener("click", () => { ui.stage = "active"; render(state); });
+    const gotoOv = $("wo-btn-goto-overview");
+    if (gotoOv) gotoOv.addEventListener("click", () => { ui.stage = "overview"; render(state); });
+
+    root.querySelectorAll("[data-wo-open-summary]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.summaryRecordId = btn.dataset.woOpenSummary;
+        ui.summaryEditMode = false;
+        ui.stage = "summary";
+        render(state);
+      });
+    });
+
+    // Stage 2 & 3: Routines & Sheet
+    const backHome = $("wo-back-home");
+    if (backHome) backHome.addEventListener("click", () => { ui.detailRoutineId = null; ui.stage = "home"; render(state); });
+
+    root.querySelectorAll("[data-wo-rtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.routineTab = btn.dataset.woRtab;
+        render(state);
+      });
+    });
+    root.querySelectorAll("[data-wo-open-detail]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.detailRoutineId = btn.dataset.woOpenDetail;
+        ui.detailEditMode = false;
+        render(state);
+      });
+    });
+    const sheetClose = $("wo-sheet-close");
+    if (sheetClose) sheetClose.addEventListener("click", () => { ui.detailRoutineId = null; ui.detailEditMode = false; render(state); });
+    const sheetBg = $("wo-sheet-backdrop");
+    if (sheetBg) {
+      sheetBg.addEventListener("click", (e) => {
+        if (e.target === sheetBg) { ui.detailRoutineId = null; ui.detailEditMode = false; render(state); }
+      });
+    }
+    const sheetEdit = $("wo-sheet-toggle-edit");
+    if (sheetEdit) sheetEdit.addEventListener("click", () => { ui.detailEditMode = !ui.detailEditMode; render(state); });
+    const sheetStart = $("wo-sheet-start");
+    if (sheetStart && ui.detailRoutineId) {
+      sheetStart.addEventListener("click", () => startSessionFromRoutine(state, ui.detailRoutineId));
+    }
+    root.querySelectorAll("[data-wo-del-rt-ex]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rt = wo.routines.find((r) => r.id === ui.detailRoutineId);
+        if (!rt) return;
+        rt.exercises.splice(Number(btn.dataset.woDelRtEx), 1);
+        hooks.onMutate();
+        render(state);
+      });
+    });
+    const sheetAddEx = $("wo-sheet-add-ex");
+    if (sheetAddEx) {
+      sheetAddEx.addEventListener("click", () => {
+        const rt = wo.routines.find((r) => r.id === ui.detailRoutineId);
+        if (!rt) return;
+        const name = prompt("추가할 종목명을 입력하세요:");
+        if (!name || !name.trim()) return;
+        rt.exercises.push({
+          id: `ex-custom-${Date.now()}`,
+          name: name.trim(),
+          bodyPart: "Other",
+          isUpper: true,
+          defaultRestSec: 60,
+          isTopBackoff: false,
+          setTemplate: [{ setType: "N", targetReps: "10-12" }, { setType: "N", targetReps: "10-12" }, { setType: "N", targetReps: "10-12" }]
+        });
+        hooks.onMutate();
+        render(state);
+      });
+    }
+
+    // Direct add tab
+    const addDirectBtn = $("wo-btn-add-direct");
+    if (addDirectBtn) {
+      addDirectBtn.addEventListener("click", () => {
+        const nameEl = $("wo-direct-name");
+        const partEl = $("wo-direct-part");
+        const setsEl = $("wo-direct-sets");
+        const restEl = $("wo-direct-rest");
+        const name = nameEl ? nameEl.value.trim() : "";
+        if (!name) return;
+        ui.directDraft.push({
+          name,
+          bodyPart: partEl ? partEl.value : "Other",
+          setsCount: Math.max(1, Number(setsEl ? setsEl.value : 3) || 3),
+          defaultRestSec: Math.max(30, Number(restEl ? restEl.value : 60) || 60)
+        });
+        render(state);
+      });
+    }
+    root.querySelectorAll("[data-wo-del-direct]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.directDraft.splice(Number(btn.dataset.woDelDirect), 1);
+        render(state);
+      });
+    });
+    const startDirectBtn = $("wo-btn-start-direct");
+    if (startDirectBtn) {
+      startDirectBtn.addEventListener("click", () => {
+        const defs = ui.directDraft.map((d) => ({
+          name: d.name,
+          bodyPart: d.bodyPart,
+          isUpper: d.bodyPart !== "Legs",
+          defaultRestSec: d.defaultRestSec,
+          setTemplate: Array.from({ length: d.setsCount }, () => ({ setType: "N", targetReps: "10-12" }))
+        }));
+        wo.activeSession = buildSessionFromExercises(wo, "direct", "직접 구성 루틴", defs, ui.selectedDate || getTodayStr());
+        ui.directDraft = [];
+        ui.activeExIdx = 0;
+        ui.stage = "overview";
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const saveDirectRt = $("wo-btn-save-direct-routine");
+    if (saveDirectRt) {
+      saveDirectRt.addEventListener("click", () => {
+        const rtName = prompt("새 루틴 이름을 입력하세요:", "내 커스텀 루틴");
+        if (!rtName || !rtName.trim()) return;
+        wo.routines.push({
+          id: `rt-custom-${Date.now()}`,
+          name: rtName.trim(),
+          subtitle: `${ui.directDraft.length}종목`,
+          exercises: ui.directDraft.map((d, idx) => ({
+            id: `ex-c-${Date.now()}-${idx}`,
+            name: d.name,
+            bodyPart: d.bodyPart,
+            isUpper: d.bodyPart !== "Legs",
+            defaultRestSec: d.defaultRestSec,
+            isTopBackoff: false,
+            setTemplate: Array.from({ length: d.setsCount }, () => ({ setType: "N", targetReps: "10-12" }))
+          }))
+        });
+        ui.directDraft = [];
+        ui.routineTab = "mine";
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    root.querySelectorAll("[data-wo-import-hist]").forEach((btn) => {
+      btn.addEventListener("click", () => startSessionFromHistory(state, btn.dataset.woImportHist));
+    });
+
+    // Stage 4: Overview
+    const ovBack = $("wo-ov-back");
+    if (ovBack) ovBack.addEventListener("click", () => { ui.stage = "home"; render(state); });
+    const ovCancel = $("wo-ov-cancel");
+    if (ovCancel) {
+      ovCancel.addEventListener("click", () => {
+        if (!confirm("진행 중인 운동 세션을 취소할까요?")) return;
+        stopRestTimer();
+        stopElapsedTicker();
+        wo.activeSession = null;
+        ui.stage = "home";
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const ovStart = $("wo-ov-start");
+    if (ovStart && wo.activeSession) {
+      ovStart.addEventListener("click", () => {
+        ensureRunningSession(wo.activeSession);
+        ui.stage = "active";
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const ovAddEx = $("wo-ov-add-ex");
+    if (ovAddEx && wo.activeSession) {
+      ovAddEx.addEventListener("click", () => {
+        const name = prompt("추가할 종목명을 입력하세요:");
+        if (!name || !name.trim()) return;
+        const prev = getLastExerciseRecord(wo, name.trim());
+        wo.activeSession.exercises.push({
+          id: `ex-live-${Date.now()}`,
+          name: name.trim(),
+          bodyPart: "Other",
+          isUpper: true,
+          restSec: 60,
+          isTopBackoff: false,
+          prevDate: prev ? prev.date : null,
+          prevTotalVol: prev ? Math.round(prev.totalVol) : 0,
+          prevMemo: prev ? prev.memo : "",
+          memo: "",
+          sets: [
+            { setType: "N", targetReps: "10-12", weightKg: prev && prev.sets[0] ? prev.sets[0].weightKg : 0, reps: prev && prev.sets[0] ? prev.sets[0].reps : 0, done: false },
+            { setType: "N", targetReps: "10-12", weightKg: prev && prev.sets[1] ? prev.sets[1].weightKg : 0, reps: prev && prev.sets[1] ? prev.sets[1].reps : 0, done: false },
+            { setType: "N", targetReps: "10-12", weightKg: prev && prev.sets[2] ? prev.sets[2].weightKg : 0, reps: prev && prev.sets[2] ? prev.sets[2].reps : 0, done: false }
+          ]
+        });
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    root.querySelectorAll("[data-wo-jump-ex]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.activeExIdx = Number(btn.dataset.woJumpEx);
+        ui.stage = "active";
+        render(state);
+      });
+    });
+    root.querySelectorAll("[data-wo-ov-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!wo.activeSession) return;
+        wo.activeSession.exercises.splice(Number(btn.dataset.woOvDel), 1);
+        hooks.onMutate();
+        render(state);
+      });
+    });
+
+    // Stage 5: Active
+    const sess = wo.activeSession;
+    const actBack = $("wo-act-back");
+    if (actBack) actBack.addEventListener("click", () => { ui.stage = "overview"; render(state); });
+    const actTimer = $("wo-active-elapsed");
+    if (actTimer) actTimer.addEventListener("click", () => toggleStartPauseSession(state));
+    const actFinish = $("wo-act-finish");
+    if (actFinish) actFinish.addEventListener("click", () => finishActiveSession(state));
+    const finishNow = $("wo-btn-finish-now");
+    if (finishNow) finishNow.addEventListener("click", () => finishActiveSession(state));
+
+    root.querySelectorAll("[data-wo-sel-ex]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.activeExIdx = Number(btn.dataset.woSelEx);
+        render(state);
+      });
+    });
+    const prevEx = $("wo-prev-ex");
+    const nextEx = $("wo-next-ex");
+    const nextExBtn = $("wo-btn-next-ex");
+    if (prevEx) prevEx.addEventListener("click", () => { ui.activeExIdx = Math.max(0, ui.activeExIdx - 1); render(state); });
+    if (nextEx) nextEx.addEventListener("click", () => { ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
+    if (nextExBtn) nextExBtn.addEventListener("click", () => { ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
+
+    if (sess && sess.exercises[ui.activeExIdx]) {
+      const ex = sess.exercises[ui.activeExIdx];
+      root.querySelectorAll("[data-wo-rest-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ex.restSec = Number(btn.dataset.woRestPreset) || 60;
+          hooks.onMutate();
+          render(state);
+        });
+      });
+
+      root.querySelectorAll("[data-wo-kg]").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          const sIdx = Number(inp.dataset.woKg);
+          const val = Number(inp.value) || 0;
+          ex.sets[sIdx].weightKg = val;
+          // TOP 세트 입력 시 BO 70% 자동 계산
+          if (ex.isTopBackoff && ex.sets[sIdx].setType === "TOP" && val > 0) {
+            const boKg = roundHalfPlate(val * (ex.backoffRatio || 0.7));
+            ex.sets.forEach((s) => {
+              if (s.setType === "BO" && !s.done) s.weightKg = boKg;
+            });
+          }
+          hooks.onMutate();
+          render(state);
+        });
+      });
+      root.querySelectorAll("[data-wo-reps]").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          const sIdx = Number(inp.dataset.woReps);
+          ex.sets[sIdx].reps = Number(inp.value) || 0;
+          hooks.onMutate();
+          render(state);
+        });
+      });
+      root.querySelectorAll("[data-wo-toggle-set]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sIdx = Number(btn.dataset.woToggleSet);
+          ensureRunningSession(sess);
+          ex.sets[sIdx].done = !ex.sets[sIdx].done;
+          if (ex.sets[sIdx].done) {
+            startRestTimer(ex.restSec, ex.name);
+          }
+          hooks.onMutate();
+          render(state);
+        });
+      });
+      root.querySelectorAll("[data-wo-del-set]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (ex.sets.length <= 1) return;
+          ex.sets.splice(Number(btn.dataset.woDelSet), 1);
+          hooks.onMutate();
+          render(state);
+        });
+      });
+      const addSetBtn = $("wo-btn-add-set");
+      if (addSetBtn) {
+        addSetBtn.addEventListener("click", () => {
+          const last = ex.sets[ex.sets.length - 1] || { weightKg: 0, reps: 0 };
+          ex.sets.push({ setType: "N", targetReps: "", weightKg: last.weightKg, reps: last.reps, done: false });
+          hooks.onMutate();
+          render(state);
+        });
+      }
+      const completeNext = $("wo-btn-complete-next-set");
+      if (completeNext) {
+        completeNext.addEventListener("click", () => {
+          const idx = ex.sets.findIndex((s) => !s.done);
+          if (idx < 0) return;
+          ensureRunningSession(sess);
+          ex.sets[idx].done = true;
+          startRestTimer(ex.restSec, ex.name);
+          hooks.onMutate();
+          render(state);
+        });
+      }
+      const completeAll = $("wo-btn-complete-all-ex");
+      if (completeAll) {
+        completeAll.addEventListener("click", () => {
+          ensureRunningSession(sess);
+          ex.sets.forEach((s) => { s.done = true; });
+          startRestTimer(ex.restSec, ex.name);
+          hooks.onMutate();
+          render(state);
+        });
+      }
+      const memoEl = $("wo-ex-memo");
+      if (memoEl) {
+        memoEl.addEventListener("change", () => {
+          ex.memo = memoEl.value;
+          hooks.onMutate();
+        });
+      }
+    }
+
+    const rMinus = $("wo-rest-minus");
+    const rPlus = $("wo-rest-plus");
+    const rSkip = $("wo-rest-skip");
+    if (rMinus) rMinus.addEventListener("click", () => adjustRestTimer(-10));
+    if (rPlus) rPlus.addEventListener("click", () => adjustRestTimer(10));
+    if (rSkip) rSkip.addEventListener("click", () => { stopRestTimer(); render(state); });
+
+    // Stage 6: Summary
+    const sumHome = $("wo-sum-home");
+    const sumDone = $("wo-btn-sum-done");
+    if (sumHome) sumHome.addEventListener("click", () => { ui.stage = "home"; render(state); });
+    if (sumDone) sumDone.addEventListener("click", () => { ui.stage = "home"; render(state); });
+    const sumEdit = $("wo-sum-toggle-edit");
+    if (sumEdit) {
+      sumEdit.addEventListener("click", () => {
+        const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
+        if (ui.summaryEditMode && rec) {
+          const nameEl = $("wo-sum-edit-name");
+          if (nameEl && nameEl.value.trim()) rec.routineName = nameEl.value.trim();
+          hooks.onMutate();
+        }
+        ui.summaryEditMode = !ui.summaryEditMode;
+        render(state);
+      });
+    }
+    const sumMemo = $("wo-sum-memo");
+    if (sumMemo) {
+      sumMemo.addEventListener("change", () => {
+        const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
+        if (rec) {
+          rec.memo = sumMemo.value;
+          hooks.onMutate();
+        }
+      });
+    }
+    const copyShare = $("wo-btn-copy-share");
+    if (copyShare) {
+      copyShare.addEventListener("click", () => {
+        const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
+        if (!rec) return;
+        const lines = [
+          `[HSPC 운동 완료] ${rec.date} · ${rec.routineName}`,
+          `시간: ${fmtDurationText(rec.durationSec)} | 총 볼륨: ${(rec.totalVolumeKg || 0).toLocaleString()}kg | HSPC 환산: ${Math.round((rec.totalVolumeKg || 0) * HSPC_WON_PER_KG).toLocaleString()}원`,
+          ...(rec.exercises || []).slice(0, 6).map((e) => `- ${e.name}: ${(e.sets || []).length}세트 (${Math.round(calcExerciseVolume(e, false)).toLocaleString()}kg)`)
+        ];
+        if ((rec.exercises || []).length > 6) lines.push(`외 ${(rec.exercises || []).length - 6}개 종목`);
+        const txt = lines.join("\n");
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => alert("요약 텍스트가 복사되었습니다.")).catch(() => prompt("복사하세요:", txt));
+        } else {
+          prompt("복사하세요:", txt);
+        }
+      });
+    }
   }
 
   function render(state) {
-    renderRoutinePills(state);
-    renderSession(state);
-    renderHistory(state);
+    const root = $("wo-app-root");
+    if (!root) return;
+    const wo = ensureWorkoutState(state);
+    if (wo.activeSession && wo.activeSession.status === "running" && !elapsedIntervalId) {
+      startElapsedTicker();
+    }
+    let html = "";
+    if (ui.stage === "routines") html = renderRoutinesStage(state);
+    else if (ui.stage === "overview") html = renderOverviewStage(state);
+    else if (ui.stage === "active") html = renderActiveStage(state);
+    else if (ui.stage === "summary") html = renderSummaryStage(state);
+    else html = renderHomeStage(state);
+
+    root.innerHTML = html;
+    bindStageEvents(root, state);
   }
 
-  function init(configHooks) {
-    hooks = configHooks;
-
-    if ($("btn-wo-add-exercise")) {
-      $("btn-wo-add-exercise").addEventListener("click", () => {
-        const state = hooks.getState();
-        const wo = ensureWorkoutState(state);
-        if (!wo.activeSession) return alert("먼저 상단에서 루틴을 선택하세요.");
-        const name = prompt("추가할 종목명을 입력하세요 (예: Dumbbell Bench Press):");
-        if (!name || !name.trim()) return;
-        const isLower = confirm("하체(Legs) 종목인가요?\n[확인] = 하체(Legs) / [취소] = 상체(Upper)");
-        const last = getLastExerciseRecord(wo, name.trim());
-        wo.activeSession.exercises.push({
-          id: "ex-custom-" + Date.now(),
-          name: name.trim(),
-          bodyPart: isLower ? "Legs" : "Upper",
-          isUpper: !isLower,
-          restSec: isLower ? 120 : 90,
-          isTopBackoff: false,
-          backoffRatio: 0.7,
-          lastDate: last ? last.date : null,
-          sets: [0, 1, 2].map((i) => ({
-            setType: "N",
-            targetReps: "8-12",
-            weightKg: last && last.sets[i] ? last.sets[i].weightKg : "",
-            reps: last && last.sets[i] ? last.sets[i].reps : "",
-            prevWeightKg: last && last.sets[i] ? last.sets[i].weightKg : null,
-            prevReps: last && last.sets[i] ? last.sets[i].reps : null,
-            done: false
-          }))
-        });
-        hooks.onMutate();
-        renderSession(state);
-      });
+  function init(config) {
+    hooks = config;
+    ui.selectedDate = getTodayStr();
+    const state = hooks.getState();
+    const wo = ensureWorkoutState(state);
+    if (wo.activeSession && wo.activeSession.status === "running") {
+      startElapsedTicker();
     }
-
-    if ($("btn-wo-cancel-session")) {
-      $("btn-wo-cancel-session").addEventListener("click", () => {
-        const state = hooks.getState();
-        const wo = ensureWorkoutState(state);
-        if (!wo.activeSession) return;
-        if (!confirm("진행 중인 운동 세션을 취소할까요?")) return;
-        wo.activeSession = null;
-        stopRestTimer();
-        hooks.onMutate();
-        render(state);
-      });
-    }
-
-    if ($("btn-wo-start-pause")) {
-      $("btn-wo-start-pause").addEventListener("click", () => {
-        const state = hooks.getState();
-        const wo = ensureWorkoutState(state);
-        const session = wo.activeSession;
-        if (!session) return;
-        const st = session.status || "running";
-        const now = Date.now();
-        if (st === "ready") {
-          session.status = "running";
-          session.startedAtMs = session.startedAtMs || now;
-          session.resumedAtMs = now;
-          session.accumulatedMs = session.accumulatedMs || 0;
-        } else if (st === "running") {
-          session.accumulatedMs = getElapsedMs(session);
-          session.resumedAtMs = null;
-          session.status = "paused";
-        } else {
-          session.resumedAtMs = now;
-          session.status = "running";
-        }
-        hooks.onMutate();
-        updateSummaryStrip(session);
-      });
-    }
-
-    if ($("btn-wo-finish-session")) {
-      $("btn-wo-finish-session").addEventListener("click", () => {
-        const state = hooks.getState();
-        const wo = ensureWorkoutState(state);
-        const session = wo.activeSession;
-        if (!session) return;
-        const stats = computeSessionStats(session);
-        if (stats.doneSets === 0) {
-          return alert("완료(✓) 체크된 세트가 없습니다. 최소 1세트 이상 완료해 주세요.");
-        }
-
-        const totalMs = getElapsedMs(session);
-        const nowMs = Date.now();
-        const finished = {
-          id: session.id,
-          date: session.date || window.HSPC.getTodayLocalStr(),
-          routineId: session.routineId,
-          routineName: session.routineName,
-          startedAtMs: session.startedAtMs || (nowMs - totalMs),
-          finishedAtMs: session.startedAtMs ? (session.startedAtMs + totalMs) : nowMs,
-          durationMin: Math.max(1, Math.round(totalMs / 60000)),
-          totalVolumeKg: stats.totalVol,
-          upperVolumeKg: stats.upperVol,
-          doneSets: stats.doneSets,
-          exercises: session.exercises.map((ex) => ({
-            id: ex.id,
-            name: ex.name,
-            bodyPart: ex.bodyPart,
-            isUpper: ex.isUpper,
-            restSec: ex.restSec,
-            sets: ex.sets.map((s) => ({
-              setType: s.setType,
-              weightKg: Number(s.weightKg) || 0,
-              reps: Number(s.reps) || 0,
-              done: !!s.done
-            }))
-          }))
-        };
-
-        wo.history.push(finished);
-        wo.activeSession = null;
-        stopRestTimer();
-
-        if (hooks && typeof hooks.onWorkoutComplete === "function") {
-          hooks.onWorkoutComplete(finished);
-        } else {
-          hooks.onMutate();
-        }
-        render(state);
-        alert(
-          `[${finished.routineName}] 운동 완료!\n` +
-          `• 총 볼륨: ${finished.totalVolumeKg.toLocaleString()} kg (상체 ${finished.upperVolumeKg.toLocaleString()} kg)\n` +
-          `• 데이터 입력(헬스케어) 자동 반영 + 오늘 계획 자동 체크 + 주가 촉매 반영 완료!`
-        );
-      });
-    }
-
-    // 하단 휴식 타이머 바 컨트롤
-    if ($("btn-wo-rest-dec")) $("btn-wo-rest-dec").addEventListener("click", () => adjustRestTimer(-15));
-    if ($("btn-wo-rest-inc")) $("btn-wo-rest-inc").addEventListener("click", () => adjustRestTimer(15));
-    if ($("btn-wo-rest-pause")) $("btn-wo-rest-pause").addEventListener("click", toggleRestPause);
-    if ($("btn-wo-rest-skip")) $("btn-wo-rest-skip").addEventListener("click", stopRestTimer);
-
-    // 경과 시간 1초 갱신
-    if (elapsedIntervalId) clearInterval(elapsedIntervalId);
-    elapsedIntervalId = setInterval(() => {
-      if (!hooks) return;
-      const s = hooks.getState()?.workout?.activeSession;
-      if (s && $("wo-sum-elapsed")) {
-        $("wo-sum-elapsed").textContent = fmtElapsed(s);
-      }
-    }, 1000);
+    render(state);
   }
 
   return { init, render };
