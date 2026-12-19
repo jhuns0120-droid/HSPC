@@ -108,6 +108,9 @@
   let sleepDragging = false;
   let sleepDragTargetVal = true;
   let serverSyncTimer = null;
+  let nextPushDueMs = 0;
+  let syncInFlight = false;
+  let syncQueued = false;
   let timerUiInterval = null;
   let timerViewDate = window.HSPC.getTodayLocalStr();
   let editingTimerLogId = null;
@@ -161,6 +164,18 @@
     const todayStr = window.HSPC.getTodayLocalStr();
     parsed.partialRecords = parsed.partialRecords || {};
     parsed.dailyRecords = Array.isArray(parsed.dailyRecords) ? parsed.dailyRecords : seed.dailyRecords;
+    const baseTs = Number(parsed.lastModifiedMs || 0);
+    const defaultSecTs = {
+      dailyRecords: baseTs,
+      partialRecords: baseTs,
+      plans: baseTs,
+      study: baseTs,
+      workout: baseTs,
+      studyTimer: baseTs,
+      news: baseTs,
+      settings: baseTs
+    };
+    parsed.sectionUpdatedAt = Object.assign({}, defaultSecTs, parsed.sectionUpdatedAt || {});
 
     // 날짜가 지나간 미확정 작성분(activeDraft)이 있으면 유실되지 않도록 partialRecords에 자동 보존 후 오늘 날짜로 전환
     if (!parsed.activeDraft) {
@@ -354,6 +369,22 @@
           nextCascade.weeks["2026-12-W51"] = w51;
         }
 
+        // W52+ 사용자 커스텀 및 이월 과제(carry-*, pw-*, pt-*, carriedFrom) 유실 방지 병합 보존
+        Object.entries(prevCascade.weeks || {}).forEach(([wk, arr]) => {
+          if (wk === "2026-12-W51" || !Array.isArray(arr)) return;
+          nextCascade.weeks[wk] = nextCascade.weeks[wk] || [];
+          const existingIds = new Set(nextCascade.weeks[wk].map((it) => it && it.id).filter(Boolean));
+          arr.forEach((it) => {
+            if (!it || !it.id || existingIds.has(it.id)) return;
+            const idStr = String(it.id);
+            const isUserOrCarry = idStr.startsWith("carry-") || idStr.startsWith("pw-") || idStr.startsWith("pt-") || Boolean(it.carriedFrom);
+            if (isUserOrCarry) {
+              nextCascade.weeks[wk].push(it);
+              existingIds.add(it.id);
+            }
+          });
+        });
+
         p27.cascade = nextCascade;
         p27.planMasterVersion = targetVer;
         parsed.migrations.v20261219_planMasterV7 = true;
@@ -497,6 +528,109 @@
       parsed.migrations.v20261220_fixEarningsEffectiveDate = true;
     }
 
+    // [마이그레이션 7] 마스터 업그레이드 등으로 유실된 이월 과제(carriedTo) 복구 & 0% 잔류 중복 원본 제거
+    if (!parsed.migrations.v20261220_recoverCarriedTasks) {
+      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
+      const monthsObj = (parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.months) || {};
+      if (weeksObj) {
+        const calcDoneU = (task) => {
+          const est = Math.max(0, Math.round(Number(task.estPages) || 0));
+          if (task.dailyLogs && typeof task.dailyLogs === "object") {
+            const vals = Object.values(task.dailyLogs);
+            if (vals.some((v) => Number(v) > 0)) {
+              const s = vals.reduce((acc, v) => acc + Math.max(0, Math.round(Number(v) || 0)), 0);
+              return est > 0 ? Math.min(est, s) : s;
+            }
+          }
+          if (task.done) return est;
+          const du = Math.max(0, Math.round(Number(task.doneUnits) || 0));
+          return est > 0 ? Math.min(est, du) : du;
+        };
+        const weekKeys = Object.keys(weeksObj);
+        weekKeys.forEach((fromWKey) => {
+          const fromList = weeksObj[fromWKey];
+          if (!Array.isArray(fromList)) return;
+          const removeIds = new Set();
+          fromList.forEach((t) => {
+            if (!t || !t.carriedTo) return;
+            const toWKey = t.carriedTo;
+            weeksObj[toWKey] = Array.isArray(weeksObj[toWKey]) ? weeksObj[toWKey] : [];
+            const targetList = weeksObj[toWKey];
+            const hasCopy = targetList.some((it) => it && (it.sourceTaskId === t.id || String(it.id || "").startsWith(`carry-${t.id}-`)));
+            const est = Math.max(0, Math.round(Number(t.estPages) || 0));
+            const doneU = calcDoneU(t);
+            const baseTitle = String(t.text || "").replace(/\s*\(이월\)\s*$/, "");
+            const targetMonthKey = toWKey.slice(0, 7);
+            const fromMonthKey = fromWKey.slice(0, 7);
+            const targetMList = monthsObj[targetMonthKey] || [];
+            const targetParentId = targetMonthKey === fromMonthKey
+              ? t.parentId
+              : ((targetMList.find((mn) => mn && mn.pillarId === t.pillarId) || {}).id || null);
+
+            if (!hasCopy) {
+              if (doneU === 0) {
+                targetList.push({
+                  id: `carry-${t.id}-rec`,
+                  sourceTaskId: t.id,
+                  pillarId: t.pillarId,
+                  div: t.div,
+                  text: `${baseTitle} (이월)`,
+                  done: false,
+                  parentId: targetParentId,
+                  estPages: est,
+                  targetVolumeKg: t.targetVolumeKg,
+                  dayHint: t.dayHint || "월",
+                  carriedFrom: fromWKey
+                });
+                removeIds.add(t.id);
+              } else if (Number(t.carriedOutUnits) > 0 || est > doneU) {
+                const rem = Number(t.carriedOutUnits) > 0 ? Number(t.carriedOutUnits) : Math.max(0, est - doneU);
+                targetList.push({
+                  id: `carry-${t.id}-rec`,
+                  sourceTaskId: t.id,
+                  pillarId: t.pillarId,
+                  div: t.div,
+                  text: `${baseTitle} (이월)`,
+                  done: false,
+                  parentId: targetParentId,
+                  estPages: rem,
+                  dayHint: t.dayHint || "월",
+                  carriedFrom: fromWKey
+                });
+              }
+            } else if (doneU === 0) {
+              removeIds.add(t.id);
+            }
+          });
+          if (removeIds.size > 0) {
+            weeksObj[fromWKey] = fromList.filter((t) => !t || !removeIds.has(t.id));
+          }
+        });
+      }
+      parsed.migrations.v20261220_recoverCarriedTasks = true;
+    }
+
+    // [마이그레이션 8] 월간 목록에 없는 dangling 주간 parentId(알바 등) 자동 재연결/정리
+    if (!parsed.migrations.v20261220_fixDanglingWeekParents) {
+      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
+      const monthsObj = (parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.months) || {};
+      if (weeksObj) {
+        Object.entries(weeksObj).forEach(([wk, arr]) => {
+          if (!Array.isArray(arr)) return;
+          const mList = Array.isArray(monthsObj[wk.slice(0, 7)]) ? monthsObj[wk.slice(0, 7)] : [];
+          const mIdSet = new Set(mList.map((m) => m && m.id).filter(Boolean));
+          arr.forEach((w) => {
+            if (!w || !w.parentId) return;
+            if (!mIdSet.has(w.parentId)) {
+              const matchM = mList.length > 0 ? mList.find((m) => m && m.pillarId === w.pillarId) : null;
+              w.parentId = matchM ? matchM.id : null;
+            }
+          });
+        });
+      }
+      parsed.migrations.v20261220_fixDanglingWeekParents = true;
+    }
+
     parsed.company = parsed.company || seed.company;
     if (!Array.isArray(parsed.company.bondHistory)) {
       parsed.company.bondHistory = JSON.parse(JSON.stringify(seed.company.bondHistory || []));
@@ -614,7 +748,7 @@
         if (parsed && Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
           const normalized = normalizeState(parsed);
           if (migratedFrom) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
         }
@@ -640,9 +774,143 @@
     if (msgEl && msg) msgEl.textContent = msg;
   }
 
+  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "settings"];
+
+  function getSecTs(st, key) {
+    if (!st) return 0;
+    const sMap = st.sectionUpdatedAt;
+    if (sMap && typeof sMap[key] === "number" && sMap[key] > 0) return sMap[key];
+    return Number(st.lastModifiedMs || 0);
+  }
+
+  function mergeByKey(localArr, remoteArr, keyFn, preferRemote) {
+    const map = new Map();
+    const first = preferRemote ? (localArr || []) : (remoteArr || []);
+    const second = preferRemote ? (remoteArr || []) : (localArr || []);
+    first.forEach((it) => {
+      if (!it) return;
+      const k = keyFn(it);
+      if (k) map.set(k, it);
+    });
+    second.forEach((it) => {
+      if (!it) return;
+      const k = keyFn(it);
+      if (k) map.set(k, it);
+    });
+    return Array.from(map.values());
+  }
+
+  function mergeStates(localState, remoteState) {
+    if (!remoteState || !Array.isArray(remoteState.dailyRecords) || remoteState.dailyRecords.length === 0) {
+      return { merged: localState, needPush: true, changedLocal: false };
+    }
+    const localTs = Number(localState?.lastModifiedMs || 0);
+    const remoteTs = Number(remoteState?.lastModifiedMs || 0);
+    const remoteNewerGlobal = remoteTs >= localTs;
+    const merged = JSON.parse(JSON.stringify(remoteNewerGlobal ? remoteState : localState));
+    const secOut = {};
+    let needPush = false;
+    let changedLocal = false;
+
+    SECTION_KEYS.forEach((k) => {
+      const lT = getSecTs(localState, k);
+      const rT = getSecTs(remoteState, k);
+      secOut[k] = Math.max(lT, rT);
+      if (lT > rT) needPush = true;
+      if (rT > lT) changedLocal = true;
+    });
+
+    // 날짜 키 기반 합집합 병합 (유실 0%)
+    const dailyRemoteNewer = getSecTs(remoteState, "dailyRecords") >= getSecTs(localState, "dailyRecords");
+    merged.dailyRecords = mergeByKey(
+      localState.dailyRecords,
+      remoteState.dailyRecords,
+      (r) => r.date,
+      dailyRemoteNewer
+    ).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    if ((localState.dailyRecords || []).length !== merged.dailyRecords.length) changedLocal = true;
+    if ((remoteState.dailyRecords || []).length !== merged.dailyRecords.length) needPush = true;
+
+    const wkRemoteNewer = getSecTs(remoteState, "workout") >= getSecTs(localState, "workout");
+    merged.inbodySeries = mergeByKey(localState.inbodySeries, remoteState.inbodySeries, (i) => i.date, dailyRemoteNewer)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    merged.externalWeightHistory = mergeByKey(localState.externalWeightHistory, remoteState.externalWeightHistory, (w) => w.date, dailyRemoteNewer)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+    // ID / eventKey 기반 합집합 병합
+    const timerRemoteNewer = getSecTs(remoteState, "studyTimer") >= getSecTs(localState, "studyTimer");
+    const timerBase = timerRemoteNewer ? (remoteState.studyTimer || localState.studyTimer) : (localState.studyTimer || remoteState.studyTimer);
+    merged.studyTimer = Object.assign({}, timerBase || {});
+    merged.studyTimer.logs = mergeByKey(
+      localState.studyTimer?.logs,
+      remoteState.studyTimer?.logs,
+      (l) => l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`,
+      timerRemoteNewer
+    );
+
+    const newsRemoteNewer = getSecTs(remoteState, "news") >= getSecTs(localState, "news");
+    merged.news = mergeByKey(localState.news, remoteState.news, (n) => n.eventKey || n.id, newsRemoteNewer)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+      .slice(0, 80);
+
+    merged.publishedReports = mergeByKey(localState.publishedReports, remoteState.publishedReports, (r) => r.id || `${r.periodType}|${r.periodKey}|${r.date}`, remoteNewerGlobal);
+    merged.customEvents = mergeByKey(localState.customEvents, remoteState.customEvents, (e) => e.id || `${e.date}|${e.title}`, getSecTs(remoteState, "settings") >= getSecTs(localState, "settings"));
+    merged.marketEvents = mergeByKey(localState.marketEvents, remoteState.marketEvents, (e) => e.id || `${e.type}|${e.date}|${e.periodKey}`, remoteNewerGlobal);
+
+    // 섹션 단위 최신 타임스탬프 채택
+    const pickSec = (secKey, prop) => {
+      const rWin = getSecTs(remoteState, secKey) >= getSecTs(localState, secKey);
+      const chosen = rWin ? (remoteState[prop] ?? localState[prop]) : (localState[prop] ?? remoteState[prop]);
+      if (chosen !== undefined) merged[prop] = JSON.parse(JSON.stringify(chosen));
+    };
+    pickSec("plans", "plans");
+    pickSec("study", "study");
+    pickSec("workout", "workout");
+    if (wkRemoteNewer && remoteState.workout) merged.workout = JSON.parse(JSON.stringify(remoteState.workout));
+    pickSec("partialRecords", "partialRecords");
+    pickSec("settings", "weeklyGuidance");
+    pickSec("settings", "savingsAccounts");
+    pickSec("dailyRecords", "activeDraft");
+    pickSec("dailyRecords", "company");
+    pickSec("dailyRecords", "weeklyEarningsHistory");
+    pickSec("dailyRecords", "monthlyEarningsHistory");
+    pickSec("settings", "consensusHistory");
+
+    merged.sectionUpdatedAt = secOut;
+    merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
+    return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
+  }
+
+  function pruneStateJson(st) {
+    if (!st || typeof st !== "object") return JSON.stringify(st);
+    const copy = JSON.parse(JSON.stringify(st));
+    if (Array.isArray(copy.intradayHistory) && copy.intradayHistory.length > 2) {
+      copy.intradayHistory = copy.intradayHistory
+        .slice()
+        .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
+        .slice(-2);
+    } else if (copy.intradayHistory && typeof copy.intradayHistory === "object" && !Array.isArray(copy.intradayHistory)) {
+      const keys = Object.keys(copy.intradayHistory).sort();
+      while (keys.length > 2) delete copy.intradayHistory[keys.shift()];
+    }
+    if (Array.isArray(copy.news) && copy.news.length > 50) {
+      copy.news = copy.news.slice(0, 50);
+    }
+    return JSON.stringify(copy);
+  }
+
+  function safeSavePendingFlag() {
+    window.HSPC.safeStorageSet(PENDING_SYNC_KEY, "1");
+  }
+
   function pushStateToServer() {
+    if (syncInFlight) {
+      syncQueued = true;
+      return Promise.resolve(false);
+    }
     const CS = window.HSPC.CloudSync;
     if (CS && CS.isConfigured()) {
+      syncInFlight = true;
       return CS.pushState(appState)
         .then(() => {
           localStorage.removeItem(PENDING_SYNC_KEY);
@@ -651,12 +919,20 @@
           return true;
         })
         .catch(() => {
-          localStorage.setItem(PENDING_SYNC_KEY, "1");
+          safeSavePendingFlag();
           if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
           return false;
+        })
+        .finally(() => {
+          syncInFlight = false;
+          if (syncQueued) {
+            syncQueued = false;
+            pushStateToServer();
+          }
         });
     }
     if (!IS_HTTP) return Promise.resolve(false);
+    syncInFlight = true;
     return fetch("/api/state", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -671,45 +947,84 @@
         throw new Error("HTTP " + res.status);
       })
       .catch(() => {
-        localStorage.setItem(PENDING_SYNC_KEY, "1");
+        safeSavePendingFlag();
         if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
         return false;
+      })
+      .finally(() => {
+        syncInFlight = false;
+        if (syncQueued) {
+          syncQueued = false;
+          pushStateToServer();
+        }
       });
   }
 
-  function saveState() {
-    appState.lastModifiedMs = Date.now();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+  function saveState(changedSection, opts) {
+    const nowMs = Date.now();
+    appState.lastModifiedMs = nowMs;
+    appState.sectionUpdatedAt = appState.sectionUpdatedAt || {};
+    if (changedSection && SECTION_KEYS.includes(changedSection)) {
+      appState.sectionUpdatedAt[changedSection] = nowMs;
+    } else {
+      SECTION_KEYS.forEach((k) => { appState.sectionUpdatedAt[k] = nowMs; });
+    }
+    window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
     const CS = window.HSPC.CloudSync;
     const hasRemote = (CS && CS.isConfigured()) || IS_HTTP;
     if (hasRemote) {
-      if ($("sync-status-label")) $("sync-status-label").innerHTML = `<span class="hspc-spinner"></span> 동기화 중...`;
-      clearTimeout(serverSyncTimer);
-      serverSyncTimer = setTimeout(() => {
-        pushStateToServer();
-      }, 300);
+      const delayMs = opts && typeof opts.delayMs === "number" && Number.isFinite(opts.delayMs) ? Math.max(0, opts.delayMs) : 1500;
+      const dueMs = nowMs + delayMs;
+      if (!serverSyncTimer || dueMs <= nextPushDueMs) {
+        if ($("sync-status-label")) $("sync-status-label").innerHTML = `<span class="hspc-spinner"></span> 동기화 중...`;
+        clearTimeout(serverSyncTimer);
+        nextPushDueMs = dueMs;
+        serverSyncTimer = setTimeout(() => {
+          serverSyncTimer = null;
+          nextPushDueMs = 0;
+          pushStateToServer();
+        }, delayMs);
+      }
     }
   }
 
-  async function tryLoadServerState() {
+  function flushPendingSync() {
+    const CS = window.HSPC.CloudSync;
+    const hasRemote = (CS && CS.isConfigured()) || IS_HTTP;
+    if (!hasRemote) return;
+    const hasPending = Boolean(serverSyncTimer) || localStorage.getItem(PENDING_SYNC_KEY) === "1";
+    if (!hasPending) return;
+    if (serverSyncTimer) {
+      clearTimeout(serverSyncTimer);
+      serverSyncTimer = null;
+      nextPushDueMs = 0;
+    }
+    pushStateToServer();
+  }
+
+  async function tryLoadServerState(forceBidirectional = false) {
     const CS = window.HSPC.CloudSync;
     if (CS && CS.isConfigured()) {
       try {
         const data = await CS.pullState();
-        const serverTs = Number(data?.lastModifiedMs || 0);
-        const localTs = Number(appState?.lastModifiedMs || 0);
         const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
-        if (hasPending && localTs > serverTs && Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
-          await pushStateToServer();
-        } else if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
-          appState = normalizeState(data);
-          if (!appState.lastModifiedMs) appState.lastModifiedMs = serverTs || Date.now();
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-          populateInputsFromState();
-          renderAll();
-          renderTimerView();
-          if (WorkoutController) WorkoutController.render(appState);
+        if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+          const { merged, needPush, changedLocal } = mergeStates(appState, data);
+          if (changedLocal || forceBidirectional) {
+            appState = normalizeState(merged);
+            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
+            populateInputsFromState();
+            renderAll();
+            renderTimerView();
+            if (WorkoutController) WorkoutController.render(appState);
+          }
+          if (needPush || hasPending) {
+            await pushStateToServer();
+          }
+        } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
+          console.warn("Remote Gist state empty/invalid — preserving local state.");
+          if (hasPending || forceBidirectional) await pushStateToServer();
         }
         $("sync-status-label").textContent = "클라우드 동기화됨";
         $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
@@ -731,20 +1046,23 @@
       const res = await fetch("/api/state", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        const serverTs = Number(data?.lastModifiedMs || 0);
-        const localTs = Number(appState?.lastModifiedMs || 0);
         const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
-        if (hasPending && localTs > serverTs && Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
+        if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+          const { merged, needPush, changedLocal } = mergeStates(appState, data);
+          if (changedLocal || forceBidirectional) {
+            appState = normalizeState(merged);
+            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
+            populateInputsFromState();
+            renderAll();
+            renderTimerView();
+            if (WorkoutController) WorkoutController.render(appState);
+          }
+          if (needPush || hasPending) {
+            await pushStateToServer();
+          }
+        } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0 && hasPending) {
           await pushStateToServer();
-        } else if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
-          appState = normalizeState(data);
-          if (!appState.lastModifiedMs) appState.lastModifiedMs = serverTs || Date.now();
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-          populateInputsFromState();
-          renderAll();
-          renderTimerView();
-          if (WorkoutController) WorkoutController.render(appState);
         }
         $("sync-status-label").textContent = "PC 서버 동기화됨";
         $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 클라우드 Gist를 연결하면 PC 없이도 5G/LTE에서 동기화됩니다.`;
@@ -815,6 +1133,10 @@
         tryLoadServerState();
       }
     });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushPendingSync();
+    });
+    window.addEventListener("pagehide", flushPendingSync);
 
     // 클라우드 Gist 동기화 설정 바인딩
     const CS = window.HSPC.CloudSync;
@@ -855,9 +1177,8 @@
 
       $("btn-cloud-sync-now").addEventListener("click", async () => {
         if (!CS.isConfigured()) return alert("먼저 토큰과 Gist ID를 저장하세요.");
-        updateCloudUiStatus("양방향 동기화 실행 중...");
-        await pushStateToServer();
-        await tryLoadServerState();
+        updateCloudUiStatus("원격 데이터 불러오기 · 안전 병합 · 동기화 중...");
+        await tryLoadServerState(true);
       });
 
       $("btn-cloud-test").addEventListener("click", async () => {
@@ -1858,7 +2179,7 @@
     $("timer-subject-summary").querySelector("tbody").innerHTML = entries.length
       ? entries.map(([s, m]) => {
           const col = TIMER_SUBJECT_COLORS[s] || "#2563EB";
-          return `<tr><td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:6px;"></span>${s}</td><td><strong>${Templates.formatDuration(m)}</strong></td></tr>`;
+          return `<tr><td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:6px;"></span>${escapeHtmlSafe(s)}</td><td><strong>${Templates.formatDuration(m)}</strong></td></tr>`;
         }).join("")
       : `<tr><td colspan="2" class="page-subtitle">기록 없음</td></tr>`;
 
@@ -1930,13 +2251,13 @@
         const timeText = `${formatKoTime(item.sMin, false)}-${formatKoTime(item.eMin, item.wraps)}`;
         const showTimeSub = hPx >= 36;
         blocks.push(`
-          <button type="button" class="tl-block" data-tl-log-id="${l.id}" style="top:${topPx.toFixed(1)}px;height:${hPx.toFixed(1)}px;--tl-color:${col};background:${bg};" title="${l.subject} · ${timeText} (${formatDurationShortKo(l.minutes)})">
+          <button type="button" class="tl-block" data-tl-log-id="${escapeHtmlSafe(l.id)}" style="top:${topPx.toFixed(1)}px;height:${hPx.toFixed(1)}px;--tl-color:${col};background:${bg};" title="${escapeHtmlSafe(l.subject)} · ${escapeHtmlSafe(timeText)} (${formatDurationShortKo(l.minutes)})">
             <span class="tl-rail">${railSegsHtml}</span>
             <span class="tl-block-top">
-              <span class="tl-block-subj">${l.subject}</span>
+              <span class="tl-block-subj">${escapeHtmlSafe(l.subject)}</span>
               <span class="tl-block-dur tabular">${formatDurationShortKo(l.minutes)}</span>
             </span>
-            ${showTimeSub ? `<span class="tl-block-time tabular">${timeText}</span>` : ""}
+            ${showTimeSub ? `<span class="tl-block-time tabular">${escapeHtmlSafe(timeText)}</span>` : ""}
           </button>
         `);
 
@@ -1971,7 +2292,7 @@
     if (unschedEl) {
       unschedEl.innerHTML = untimed.map((l) => {
         const col = TIMER_SUBJECT_COLORS[l.subject] || "#2563EB";
-        return `<button type="button" class="tl-unscheduled-chip" data-tl-log-id="${l.id}"><span style="width:7px;height:7px;border-radius:50%;background:${col};display:inline-block;"></span>${l.subject} · ${formatDurationShortKo(l.minutes)}</button>`;
+        return `<button type="button" class="tl-unscheduled-chip" data-tl-log-id="${escapeHtmlSafe(l.id)}"><span style="width:7px;height:7px;border-radius:50%;background:${col};display:inline-block;"></span>${escapeHtmlSafe(l.subject)} · ${formatDurationShortKo(l.minutes)}</button>`;
       }).join("");
       unschedEl.querySelectorAll("[data-tl-log-id]").forEach((btn) => {
         btn.addEventListener("click", () => openTimerLogModal(btn.dataset.tlLogId));
@@ -2186,11 +2507,15 @@
   }
 
   function escapeHtmlSafe(str) {
+    if (window.HSPC && typeof window.HSPC.escapeHtml === "function") {
+      return window.HSPC.escapeHtml(str);
+    }
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function fmtEokStr(v) {
@@ -3075,10 +3400,10 @@
               const diff = Math.round((new Date(ev.date + "T09:00:00") - nowD) / 86400000);
               const dBadge = diff === 0 ? "D-DAY" : `D-${diff}`;
               return `
-              <div class="log-item" data-jump-cal="${ev.date}">
+              <div class="log-item" data-jump-cal="${escapeHtmlSafe(ev.date)}">
                 <div>
-                  <strong>${ev.title}</strong>
-                  <div class="page-subtitle tabular">${ev.date} (${Templates.getKoreanDayOfWeek(ev.date)})</div>
+                  <strong>${escapeHtmlSafe(ev.title)}</strong>
+                  <div class="page-subtitle tabular">${escapeHtmlSafe(ev.date)} (${Templates.getKoreanDayOfWeek(ev.date)})</div>
                 </div>
                 <span class="badge ${diff === 0 ? "badge-shock" : "badge-neutral"} tabular">${dBadge}</span>
               </div>`;
@@ -3180,7 +3505,7 @@
             label = `${e.title} · 순이익 ${(wk.incomeStatement.netIncome / 10000).toFixed(0)}만`;
           }
         }
-        return `<div class="cal-ev ${e.type}" title="${label}">${label}</div>`;
+        return `<div class="cal-ev ${escapeHtmlSafe(e.type)}" title="${escapeHtmlSafe(label)}">${escapeHtmlSafe(label)}</div>`;
       }).join("");
 
       cells.push(`
@@ -3227,11 +3552,11 @@
       blocks.push(`
         <div class="alert-box" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
           <div>
-            <span class="cal-ev ${e.type}" style="display:inline-block;margin-right:6px;">${e.auto ? "정기/거시" : "사용자"}</span>
-            <strong>${e.title}</strong>
-            ${e.desc ? `<div class="page-subtitle" style="margin-top:2px;">${e.desc}</div>` : ""}
+            <span class="cal-ev ${escapeHtmlSafe(e.type)}" style="display:inline-block;margin-right:6px;">${e.auto ? "정기/거시" : "사용자"}</span>
+            <strong>${escapeHtmlSafe(e.title)}</strong>
+            ${e.desc ? `<div class="page-subtitle" style="margin-top:2px;">${escapeHtmlSafe(e.desc)}</div>` : ""}
           </div>
-          ${!e.auto ? `<button class="btn btn-sm" data-del-ev="${e.id}">삭제</button>` : ""}
+          ${!e.auto ? `<button class="btn btn-sm" data-del-ev="${escapeHtmlSafe(e.id)}">삭제</button>` : ""}
         </div>`);
     });
 
@@ -4159,7 +4484,7 @@
       if (bucket > 0 && bucket !== lastTimerCatalystBucket) {
         lastTimerCatalystBucket = bucket;
         window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", 10, `타이머 ${elapsedMin}m`);
-        saveState();
+        saveState("studyTimer", { delayMs: 60000 });
       } else if (appState.intraday) {
         appState.intraday.lastActivityMs = Date.now();
       }
@@ -4167,7 +4492,7 @@
     const prevBarsLen = appState.intraday?.bars?.length || 0;
     window.HSPC.IntradayEngine.syncToNow(appState, prevRec ? prevRec.market.close : 10000);
     if ((appState.intraday?.bars?.length || 0) !== prevBarsLen) {
-      saveState();
+      saveState("dailyRecords", { delayMs: 60000 });
       renderAll();
     }
   }, 60000);

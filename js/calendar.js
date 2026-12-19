@@ -165,7 +165,7 @@ window.HSPC.Calendar = (function () {
       const end = new Date((ae.endDate || ae.startDate) + "T09:00:00");
       const cur = new Date(start);
       let guard = 0;
-      while (cur <= end && guard < 31) {
+      while (cur <= end && guard < 366) {
         const dStr = toDateStr(cur);
         if (dStr.startsWith(prefix)) {
           const isRange = ae.endDate && ae.endDate !== ae.startDate;

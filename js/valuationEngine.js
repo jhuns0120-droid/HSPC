@@ -222,6 +222,7 @@ window.HSPC.Engine = (function () {
     return {
       expectedOpen,
       gapPct: Number((((expectedOpen - prevClose) / prevClose) * 100).toFixed(2)),
+      reRatingGapPct,
       infraShock,
       modeKey,
       modeCfg,
@@ -597,19 +598,29 @@ window.HSPC.Engine = (function () {
       targetReturnPct = clamp(targetReturnPct + previewDelta, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     }
 
-    // 공식 확정된 실적발표 서프라이즈 이벤트 반영 (당일 또는 effectiveDate 익일 반영)
+    // 공식 확정된 실적발표 서프라이즈 이벤트 반영 — 시가 갭(pre.reRatingGapPct)과 단일 예산 50:50 분리
     const marketEvents = Array.isArray(opts.marketEvents) ? opts.marketEvents : [];
     const activeEarningsEv = findEffectiveEarningsEvent(marketEvents, draft.date)
       || marketEvents.find((ev) => ev && ev.date === draft.date && ev.type === "EARNINGS");
+    const sameEarnAsPre = Boolean(
+      activeEarningsEv && pre.earningsEvent &&
+      ((activeEarningsEv.id && activeEarningsEv.id === pre.earningsEvent.id) ||
+       (activeEarningsEv.date === pre.earningsEvent.date && activeEarningsEv.periodKey === pre.earningsEvent.periodKey))
+    );
     if (activeEarningsEv && Number.isFinite(Number(activeEarningsEv.surprisePct))) {
       const sMult = clamp(Number(activeEarningsEv.surprisePct) / 100, -0.6, 0.6);
-      targetReturnPct = clamp(targetReturnPct + sMult * modeCfg.maxMovePct * 0.85, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+      if (sameEarnAsPre) {
+        const gapBase = Number(pre.reRatingGapPct || 0);
+        targetReturnPct = clamp(targetReturnPct + gapBase + sMult * modeCfg.maxMovePct * 0.45, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+      } else {
+        targetReturnPct = clamp(targetReturnPct + sMult * modeCfg.maxMovePct * 0.85, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+      }
     }
 
     if (divEval.infraShock && pre.modeKey === "DAILY_FROZEN") {
       targetReturnPct = Math.min(targetReturnPct, -0.008) - 0.005;
     }
-    if (pre.modeKey !== "DAILY_FROZEN") {
+    if (pre.modeKey !== "DAILY_FROZEN" && !activeEarningsEv) {
       targetReturnPct = clamp(targetReturnPct + ((pre.expectedOpen - prevClose) / prevClose) * 0.45, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     }
 

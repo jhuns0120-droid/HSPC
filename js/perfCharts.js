@@ -399,34 +399,52 @@ window.HSPC.PerfCharts = (function () {
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  function fmtLocalDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
   function aggregateSeries(series, tf) {
     if (!series.length) return [];
-    const daily = series.map((pt, idx) => {
-      const open = idx === 0 ? pt.value : series[idx - 1].value;
-      const close = pt.value;
-      return { date: pt.date, open, high: Math.max(open, close), low: Math.min(open, close), close };
-    });
-    if (tf === "D") return daily;
+    const sorted = series.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    if (tf === "D") {
+      return sorted.map((pt, idx) => {
+        const open = idx === 0 ? pt.value : sorted[idx - 1].value;
+        const close = pt.value;
+        return { date: pt.date, endDate: pt.date, open, high: Math.max(open, close), low: Math.min(open, close), close };
+      });
+    }
 
+    // 주봉(W: 일~토) / 월봉(M: 1일~말일): 전봉 종가를 섞지 않고 해당 기간 원본 실측치로 비중첩 OHLC 직접 집계
     const groups = new Map();
-    daily.forEach((b) => {
-      let key = b.date.slice(0, 7);
+    sorted.forEach((pt) => {
+      let key = String(pt.date).slice(0, 7);
       if (tf === "W") {
-        const d = new Date(b.date + "T09:00:00");
+        const d = new Date(pt.date + "T09:00:00");
         const sunday = new Date(d);
         sunday.setDate(d.getDate() - d.getDay());
-        key = sunday.toISOString().slice(0, 10);
+        key = fmtLocalDate(sunday);
       }
       if (!groups.has(key)) {
-        groups.set(key, { date: b.date, open: b.open, high: b.high, low: b.low, close: b.close });
+        groups.set(key, [pt]);
       } else {
-        const g = groups.get(key);
-        g.high = Math.max(g.high, b.high);
-        g.low = Math.min(g.low, b.low);
-        g.close = b.close;
+        groups.get(key).push(pt);
       }
     });
-    return Array.from(groups.values());
+
+    return Array.from(groups.values()).map((pts) => {
+      const vals = pts.map((p) => Number(p.value));
+      return {
+        date: pts[0].date,
+        endDate: pts[pts.length - 1].date,
+        open: vals[0],
+        high: Math.max(...vals),
+        low: Math.min(...vals),
+        close: vals[vals.length - 1]
+      };
+    });
   }
 
   function calcSMA(vals, period) {
@@ -762,9 +780,10 @@ window.HSPC.PerfCharts = (function () {
         ? `<div class="tt-row"><span>수치</span><strong>${fmt(b.close)}${unit}</strong></div>`
         : `<div class="tt-row"><span>시 / 고</span><span>${fmt(b.open)} / ${fmt(b.high)}${unit}</span></div>
            <div class="tt-row"><span>저 / 종</span><strong>${fmt(b.low)} / ${fmt(b.close)}${unit}</strong></div>`;
+      const titleDate = tf !== "D" && b.endDate && b.endDate !== b.date ? `${b.date} ~ ${b.endDate}` : b.date;
       return {
         key: `ind-${b.date}`,
-        html: `<div class="tt-title">${b.date}</div>${rows}
+        html: `<div class="tt-title">${titleDate}</div>${rows}
           ${ma5v !== null ? `<div class="tt-row"><span>MA5</span><span>${fmt(ma5v)}${unit}</span></div>` : ""}
           ${ma21v !== null ? `<div class="tt-row"><span>MA21</span><span>${fmt(ma21v)}${unit}</span></div>` : ""}`
       };
@@ -796,7 +815,7 @@ window.HSPC.PerfCharts = (function () {
           const d = new Date(pt.date + "T09:00:00");
           const sun = new Date(d);
           sun.setDate(d.getDate() - d.getDay());
-          key = sun.toISOString().slice(0, 10);
+          key = fmtLocalDate(sun);
         }
         m.set(key, (m.get(key) || 0) + pt.value);
       });

@@ -13,13 +13,13 @@ window.HSPC = window.HSPC || {};
 window.HSPC.PLAN_MASTER_VERSION = 8;
 
 window.HSPC.HABIT_TRACKER_DEFS = [
-  // 자동 연동 습관 (7개 — dailyRecords에서 최근 7일 자동 집계)
-  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  desc: "일간 단백질 섭취 ≥ 체중 × 1.8g (최근 7일)" },
-  { id: "hb-carb",  pillarId: 4, div: "hc",    title: "탄수화물 잘 챙기기", mode: "auto", autoKey: "carbTarget", desc: "일간 탄수화물 가이던스 80%+ 충족 (최근 7일)" },
-  { id: "hb-fat",   pillarId: 4, div: "hc",    title: "지방 20-30%",        mode: "auto", autoKey: "fatRange",   desc: "총 섭취 칼로리 중 지방 비중 20~35% (최근 7일)" },
-  { id: "hb-sleep", pillarId: 5, div: "infra", title: "평균 7-9시간 수면",  mode: "auto", autoKey: "sleep79",    desc: "일간 수면 420~540분 충족 (최근 7일)" },
+  // 자동 연동 습관 (7개 — dailyRecords에서 이번 주 일~토 자동 집계)
+  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  desc: "일간 단백질 섭취 ≥ 체중 × 1.8g (이번 주 일~토)" },
+  { id: "hb-carb",  pillarId: 4, div: "hc",    title: "탄수화물 잘 챙기기", mode: "auto", autoKey: "carbTarget", desc: "일간 탄수화물 가이던스 80%+ 충족 (이번 주 일~토)" },
+  { id: "hb-fat",   pillarId: 4, div: "hc",    title: "지방 20-30%",        mode: "auto", autoKey: "fatRange",   desc: "총 섭취 칼로리 중 지방 비중 20~35% (이번 주 일~토)" },
+  { id: "hb-sleep", pillarId: 5, div: "infra", title: "평균 7-9시간 수면",  mode: "auto", autoKey: "sleep79",    desc: "일간 수면 420~540분 충족 (이번 주 일~토)" },
   { id: "hb-reg",   pillarId: 5, div: "infra", title: "수면 규칙성",        mode: "auto", autoKey: "sleepReg",   desc: "주간 수면 규칙성 점수 ≥ 50점 방어" },
-  { id: "hb-wake",  pillarId: 5, div: "infra", title: "기상시각 고정",      mode: "auto", autoKey: "wakeFixed",  desc: "타임블럭 기상 시각 일정 유지 (최근 7일)" },
+  { id: "hb-wake",  pillarId: 5, div: "infra", title: "기상시각 고정",      mode: "auto", autoKey: "wakeFixed",  desc: "타임블럭 기상 시각 일정 유지 (이번 주 일~토)" },
   { id: "hb-nz",    pillarId: 6, div: "fin",   title: "Net Zero 달성",      mode: "auto", autoKey: "netZero",    desc: "변동현금흐름(수입 - 변동지출) ≥ 0 방어" },
 
   // 주간 단위 체크 습관 (4개 — 매일 체크 폐기, 주 1회 또는 주간 횟수)

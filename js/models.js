@@ -71,6 +71,41 @@ window.HSPC.getTodayLocalStr = function getTodayLocalStr() {
   return `${y}-${m}-${d}`;
 };
 
+window.HSPC.escapeHtml = function escapeHtml(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+};
+
+window.HSPC.safeStorageSet = function safeStorageSet(key, valStr, onPrune) {
+  try {
+    localStorage.setItem(key, valStr);
+    return true;
+  } catch (err) {
+    const isQuota = Boolean(
+      err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22 || err.code === 1014)
+    );
+    if (isQuota && typeof onPrune === "function") {
+      try {
+        const prunedVal = onPrune();
+        if (typeof prunedVal === "string") {
+          localStorage.setItem(key, prunedVal);
+          return true;
+        }
+      } catch (_) {
+        // fallback toast below
+      }
+    }
+    const msg = "브라우저 저장 공간이 부족합니다. 설정 → JSON 백업을 권장합니다.";
+    if (window.HSPC.showToast) window.HSPC.showToast(msg);
+    else console.warn(msg, err);
+    return false;
+  }
+};
+
 /**
  * 공용 HSPC 주차 유틸리티 (일요일 시작 ~ 토요일 마감 · 과반수 4일 이상 = 정중앙 수요일 기준)
  * - 2026-11-01~11-07 = 45W, 2026-12-13~12-19 = 51W, 2026-12-20~12-26 = 52W
@@ -559,6 +594,16 @@ window.HSPC.createInitialState = function createInitialState() {
   return {
     version: "2.0.0",
     migrations: {},
+    sectionUpdatedAt: {
+      dailyRecords: 0,
+      partialRecords: 0,
+      plans: 0,
+      study: 0,
+      workout: 0,
+      studyTimer: 0,
+      news: 0,
+      settings: 0
+    },
     company: {
       ticker: "HSPC",
       name: "HSPC Corp.",

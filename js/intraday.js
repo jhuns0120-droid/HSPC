@@ -351,6 +351,9 @@ window.HSPC.IntradayEngine = (function () {
     if (state.intraday && state.intraday.date === todayStr) {
       const cleanedBars = sanitizeBarsForDate(state.intraday.bars, todayStr, baseClose);
       if (cleanedBars.length > 0) {
+        if (state.intraday.prevClose !== baseClose) {
+          cleanedBars.forEach((b) => { b.dayPrevClose = baseClose; });
+        }
         state.intraday.prevClose = baseClose;
         state.intraday.bars = cleanedBars;
         state.intraday.open = cleanedBars[0].open;

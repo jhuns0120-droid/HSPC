@@ -29,7 +29,9 @@ window.HSPC.CloudSync = (function () {
       token: String(token || "").trim(),
       gistId: String(gistId || "").trim()
     };
-    localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    const serialized = JSON.stringify(cfg);
+    if (window.HSPC && window.HSPC.safeStorageSet) window.HSPC.safeStorageSet(CFG_KEY, serialized);
+    else localStorage.setItem(CFG_KEY, serialized);
     return cfg;
   }
 

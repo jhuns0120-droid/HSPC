@@ -123,7 +123,24 @@ window.HSPC.NewsEngine = (function () {
 
   function pushArticle(state, article) {
     const list = ensureNews(state);
-    if (article.eventKey && list.some((n) => n && n.eventKey === article.eventKey)) return null;
+    if (article.eventKey) {
+      const existIdx = list.findIndex((n) => n && n.eventKey === article.eventKey);
+      if (existIdx >= 0) {
+        if (article.replaceIfExists) {
+          const prev = list[existIdx];
+          const updated = Object.assign({}, prev, article, {
+            id: prev.id,
+            read: prev.read
+          });
+          delete updated.replaceIfExists;
+          list[existIdx] = updated;
+          return updated;
+        }
+        return null;
+      }
+    }
+    const cleanArticle = Object.assign({}, article);
+    delete cleanArticle.replaceIfExists;
     const item = Object.assign({
       id: `nw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       date: window.HSPC.getTodayLocalStr(),
@@ -135,7 +152,7 @@ window.HSPC.NewsEngine = (function () {
       strengths: [],
       weaknesses: [],
       read: false
-    }, article);
+    }, cleanArticle);
     list.unshift(item);
     if (list.length > 80) state.news = list.slice(0, 80);
     return item;
@@ -190,7 +207,8 @@ window.HSPC.NewsEngine = (function () {
     if (!weaknesses.length) weaknesses.push("차기 가이던스 실행률 100% 방어 및 변동성 관리");
 
     return pushArticle(state, {
-      eventKey: `earn-${periodType}-${date}-${Math.round(is.revenue / 100000)}`,
+      eventKey: `earn-${periodType}-${date}`,
+      replaceIfExists: true,
       date,
       category: "earnings",
       outlet: "HSPC 공시",
@@ -236,8 +254,19 @@ window.HSPC.NewsEngine = (function () {
       const key = `cons-w-${meta.weekCode}`;
       if (!state.news.some((n) => n && n.eventKey === key)) {
         const lastClose = recs.length ? recs[recs.length - 1].market.close : 17500;
-        const fakeFin = { incomeStatement: { revenue: 0, operatingProfit: 0, netIncome: 0 }, metrics: { eps: 8500, per: 2.0, roe: 35 } };
-        const cons = window.HSPC.Templates.computeConsensusData(lastClose, fakeFin, state.weeklyGuidance, "주간", null, state.weeklyEarningsHistory || [], state.company);
+        const hist = Array.isArray(state.weeklyEarningsHistory) ? state.weeklyEarningsHistory : [];
+        const lastHist = hist.length ? hist[hist.length - 1] : null;
+        const shares = Math.max(1, Number(state.company?.sharesOutstanding || 813778));
+        const lastNet = lastHist && lastHist.incomeStatement ? Number(lastHist.incomeStatement.netIncome || 0) : 0;
+        const dynEps = lastNet ? Math.round(((lastNet / 7) * 365) / shares) : 8500;
+        const dynPer = dynEps > 0 ? Number((lastClose / dynEps).toFixed(2)) : 2.0;
+        const equity = Math.max(1, Number(state.company?.equityBookValue || 14572827094));
+        const dynRoe = lastNet ? Number(((((lastNet / 7) * 365) / equity) * 100).toFixed(1)) : 35;
+        const baseFin = {
+          incomeStatement: { revenue: 0, operatingProfit: 0, netIncome: 0 },
+          metrics: { eps: dynEps, per: dynPer, roe: dynRoe }
+        };
+        const cons = window.HSPC.Templates.computeConsensusData(lastClose, baseFin, state.weeklyGuidance, "주간", null, hist, state.company);
         pushArticle(state, {
           eventKey: key,
           date: todayStr,
