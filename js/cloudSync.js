@@ -98,18 +98,22 @@ window.HSPC.CloudSync = (function () {
     return JSON.parse(content);
   }
 
-  async function pushState(stateObj) {
+  async function pushState(stateObj, opts) {
     const { token, gistId } = loadConfig();
     if (!token || !gistId) return false;
-    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+    const bodyStr = JSON.stringify({
+      files: {
+        [GIST_FILENAME]: { content: JSON.stringify(stateObj) }
+      }
+    });
+    const byteLen = typeof Blob !== "undefined" ? new Blob([bodyStr]).size : bodyStr.length * 2;
+    const fetchOpts = {
       method: "PATCH",
       headers: authHeaders(token),
-      body: JSON.stringify({
-        files: {
-          [GIST_FILENAME]: { content: JSON.stringify(stateObj) }
-        }
-      })
-    });
+      body: bodyStr
+    };
+    if (opts && opts.keepalive && byteLen < 60000) fetchOpts.keepalive = true;
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, fetchOpts);
     if (!res.ok) throw new Error(`클라우드 저장 실패 (HTTP ${res.status})`);
     return true;
   }

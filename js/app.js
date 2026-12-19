@@ -110,7 +110,9 @@
   let serverSyncTimer = null;
   let nextPushDueMs = 0;
   let syncInFlight = false;
-  let syncQueued = false;
+  let syncQueuedPush = false;
+  let syncQueuedPull = false;
+  let syncQueuedPullForce = false;
   let timerUiInterval = null;
   let timerViewDate = window.HSPC.getTodayLocalStr();
   let editingTimerLogId = null;
@@ -223,6 +225,12 @@
       (ev) => !(ev && ev.date === "2026-12-16" && String(ev.title || "").includes("인바디"))
     );
     parsed.publishedReports = parsed.publishedReports || [];
+    const rawDel = parsed.deletedIds && typeof parsed.deletedIds === "object" ? parsed.deletedIds : {};
+    parsed.deletedIds = {
+      customEvents: Object.assign({}, rawDel.customEvents && typeof rawDel.customEvents === "object" ? rawDel.customEvents : {}),
+      timerLogs: Object.assign({}, rawDel.timerLogs && typeof rawDel.timerLogs === "object" ? rawDel.timerLogs : {}),
+      reports: Object.assign({}, rawDel.reports && typeof rawDel.reports === "object" ? rawDel.reports : {})
+    };
     parsed.monthlyEarningsHistory = Array.isArray(parsed.monthlyEarningsHistory)
       ? parsed.monthlyEarningsHistory
       : JSON.parse(JSON.stringify(seed.monthlyEarningsHistory || []));
@@ -775,6 +783,22 @@
   }
 
   const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "settings"];
+  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports"];
+  const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+  const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
+  const reportKeyFn = (r) => (r && (r.id || `${r.periodType}|${r.periodKey}|${r.date}`)) || "";
+  const customEventKeyFn = (e) => (e && (e.id || `${e.date}|${e.title}`)) || "";
+
+  function recordDeletedId(st, bucket, key) {
+    if (!st || !key || !TOMBSTONE_BUCKETS.includes(bucket)) return;
+    if (!st.deletedIds || typeof st.deletedIds !== "object") {
+      st.deletedIds = { customEvents: {}, timerLogs: {}, reports: {} };
+    }
+    if (!st.deletedIds[bucket] || typeof st.deletedIds[bucket] !== "object") {
+      st.deletedIds[bucket] = {};
+    }
+    st.deletedIds[bucket][String(key)] = Date.now();
+  }
 
   function getSecTs(st, key) {
     if (!st) return 0;
@@ -831,21 +855,62 @@
     if ((localState.dailyRecords || []).length !== merged.dailyRecords.length) changedLocal = true;
     if ((remoteState.dailyRecords || []).length !== merged.dailyRecords.length) needPush = true;
 
-    const wkRemoteNewer = getSecTs(remoteState, "workout") >= getSecTs(localState, "workout");
     merged.inbodySeries = mergeByKey(localState.inbodySeries, remoteState.inbodySeries, (i) => i.date, dailyRemoteNewer)
       .sort((a, b) => String(a.date).localeCompare(String(b.date)));
     merged.externalWeightHistory = mergeByKey(localState.externalWeightHistory, remoteState.externalWeightHistory, (w) => w.date, dailyRemoteNewer)
       .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-    // ID / eventKey 기반 합집합 병합
+    // 삭제 툼스톤 병합 + 90일 경과 항목 자동 GC
+    const nowGcMs = Date.now();
+    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {} };
+    TOMBSTONE_BUCKETS.forEach((bucket) => {
+      const lMap = (localState.deletedIds && typeof localState.deletedIds[bucket] === "object") ? localState.deletedIds[bucket] : {};
+      const rMap = (remoteState.deletedIds && typeof remoteState.deletedIds[bucket] === "object") ? remoteState.deletedIds[bucket] : {};
+      const allKeys = new Set([...Object.keys(lMap), ...Object.keys(rMap)]);
+      allKeys.forEach((k) => {
+        const lVal = Number(lMap[k] || 0);
+        const rVal = Number(rMap[k] || 0);
+        const best = Math.max(lVal, rVal);
+        if (best > 0 && nowGcMs - best <= TOMBSTONE_TTL_MS) {
+          mergedDeleted[bucket][k] = best;
+          if (lVal > rVal) needPush = true;
+          if (rVal > lVal) changedLocal = true;
+        } else {
+          if (rVal > 0) needPush = true;
+          if (lVal > 0) changedLocal = true;
+        }
+      });
+    });
+
+    const filterDeleted = (arr, bucket, keyFn, localArr, remoteArr) => {
+      const delMap = mergedDeleted[bucket];
+      const out = (arr || []).filter((it) => {
+        const k = keyFn(it);
+        return !(k && delMap[k]);
+      });
+      const localHadDeleted = (localArr || []).some((it) => {
+        const k = keyFn(it);
+        return Boolean(k && delMap[k]);
+      });
+      const remoteHadDeleted = (remoteArr || []).some((it) => {
+        const k = keyFn(it);
+        return Boolean(k && delMap[k]);
+      });
+      if (localHadDeleted) changedLocal = true;
+      if (remoteHadDeleted) needPush = true;
+      return out;
+    };
+
+    // ID / eventKey 기반 합집합 병합 + 삭제 툼스톤 제외
     const timerRemoteNewer = getSecTs(remoteState, "studyTimer") >= getSecTs(localState, "studyTimer");
     const timerBase = timerRemoteNewer ? (remoteState.studyTimer || localState.studyTimer) : (localState.studyTimer || remoteState.studyTimer);
     merged.studyTimer = Object.assign({}, timerBase || {});
-    merged.studyTimer.logs = mergeByKey(
+    merged.studyTimer.logs = filterDeleted(
+      mergeByKey(localState.studyTimer?.logs, remoteState.studyTimer?.logs, timerLogKeyFn, timerRemoteNewer),
+      "timerLogs",
+      timerLogKeyFn,
       localState.studyTimer?.logs,
-      remoteState.studyTimer?.logs,
-      (l) => l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`,
-      timerRemoteNewer
+      remoteState.studyTimer?.logs
     );
 
     const newsRemoteNewer = getSecTs(remoteState, "news") >= getSecTs(localState, "news");
@@ -853,8 +918,20 @@
       .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
       .slice(0, 80);
 
-    merged.publishedReports = mergeByKey(localState.publishedReports, remoteState.publishedReports, (r) => r.id || `${r.periodType}|${r.periodKey}|${r.date}`, remoteNewerGlobal);
-    merged.customEvents = mergeByKey(localState.customEvents, remoteState.customEvents, (e) => e.id || `${e.date}|${e.title}`, getSecTs(remoteState, "settings") >= getSecTs(localState, "settings"));
+    merged.publishedReports = filterDeleted(
+      mergeByKey(localState.publishedReports, remoteState.publishedReports, reportKeyFn, remoteNewerGlobal),
+      "reports",
+      reportKeyFn,
+      localState.publishedReports,
+      remoteState.publishedReports
+    );
+    merged.customEvents = filterDeleted(
+      mergeByKey(localState.customEvents, remoteState.customEvents, customEventKeyFn, getSecTs(remoteState, "settings") >= getSecTs(localState, "settings")),
+      "customEvents",
+      customEventKeyFn,
+      localState.customEvents,
+      remoteState.customEvents
+    );
     merged.marketEvents = mergeByKey(localState.marketEvents, remoteState.marketEvents, (e) => e.id || `${e.type}|${e.date}|${e.periodKey}`, remoteNewerGlobal);
 
     // 섹션 단위 최신 타임스탬프 채택
@@ -866,16 +943,16 @@
     pickSec("plans", "plans");
     pickSec("study", "study");
     pickSec("workout", "workout");
-    if (wkRemoteNewer && remoteState.workout) merged.workout = JSON.parse(JSON.stringify(remoteState.workout));
     pickSec("partialRecords", "partialRecords");
     pickSec("settings", "weeklyGuidance");
     pickSec("settings", "savingsAccounts");
-    pickSec("dailyRecords", "activeDraft");
+    pickSec("partialRecords", "activeDraft");
     pickSec("dailyRecords", "company");
     pickSec("dailyRecords", "weeklyEarningsHistory");
     pickSec("dailyRecords", "monthlyEarningsHistory");
     pickSec("settings", "consensusHistory");
 
+    merged.deletedIds = mergedDeleted;
     merged.sectionUpdatedAt = secOut;
     merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
     return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
@@ -903,70 +980,88 @@
     window.HSPC.safeStorageSet(PENDING_SYNC_KEY, "1");
   }
 
-  function pushStateToServer() {
-    if (syncInFlight) {
-      syncQueued = true;
-      return Promise.resolve(false);
-    }
+  async function _doPushNow(opts) {
     const CS = window.HSPC.CloudSync;
+    const useKeepalive = Boolean(opts && opts.keepalive);
     if (CS && CS.isConfigured()) {
-      syncInFlight = true;
-      return CS.pushState(appState)
-        .then(() => {
-          localStorage.removeItem(PENDING_SYNC_KEY);
-          if ($("sync-status-label")) $("sync-status-label").textContent = "클라우드 동기화됨";
-          updateCloudUiStatus(`마지막 동기화: ${new Date().toLocaleTimeString()}`);
-          return true;
-        })
-        .catch(() => {
-          safeSavePendingFlag();
-          if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
-          return false;
-        })
-        .finally(() => {
-          syncInFlight = false;
-          if (syncQueued) {
-            syncQueued = false;
-            pushStateToServer();
-          }
-        });
-    }
-    if (!IS_HTTP) return Promise.resolve(false);
-    syncInFlight = true;
-    return fetch("/api/state", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(appState)
-    })
-      .then((res) => {
-        if (res.ok) {
-          localStorage.removeItem(PENDING_SYNC_KEY);
-          if ($("sync-status-label")) $("sync-status-label").textContent = "PC 서버 동기화됨";
-          return true;
-        }
-        throw new Error("HTTP " + res.status);
-      })
-      .catch(() => {
+      try {
+        await CS.pushState(appState, { keepalive: useKeepalive });
+        localStorage.removeItem(PENDING_SYNC_KEY);
+        if ($("sync-status-label")) $("sync-status-label").textContent = "클라우드 동기화됨";
+        updateCloudUiStatus(`마지막 동기화: ${new Date().toLocaleTimeString()}`);
+        return true;
+      } catch (_) {
         safeSavePendingFlag();
         if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
         return false;
-      })
-      .finally(() => {
-        syncInFlight = false;
-        if (syncQueued) {
-          syncQueued = false;
-          pushStateToServer();
-        }
-      });
+      }
+    }
+    if (!IS_HTTP) return false;
+    try {
+      const bodyStr = JSON.stringify(appState);
+      const byteLen = typeof Blob !== "undefined" ? new Blob([bodyStr]).size : bodyStr.length * 2;
+      const fetchOpts = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bodyStr
+      };
+      if (useKeepalive && byteLen < 60000) fetchOpts.keepalive = true;
+      const res = await fetch("/api/state", fetchOpts);
+      if (res.ok) {
+        localStorage.removeItem(PENDING_SYNC_KEY);
+        if ($("sync-status-label")) $("sync-status-label").textContent = "PC 서버 동기화됨";
+        return true;
+      }
+      throw new Error("HTTP " + res.status);
+    } catch (_) {
+      safeSavePendingFlag();
+      if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
+      return false;
+    }
   }
 
-  function saveState(changedSection, opts) {
+  function drainSyncQueue() {
+    if (syncQueuedPull) {
+      const force = syncQueuedPullForce || syncQueuedPush;
+      syncQueuedPull = false;
+      syncQueuedPullForce = false;
+      syncQueuedPush = false;
+      tryLoadServerState(force);
+    } else if (syncQueuedPush) {
+      syncQueuedPush = false;
+      pushStateToServer();
+    }
+  }
+
+  async function pushStateToServer(opts) {
+    const CS = window.HSPC.CloudSync;
+    const hasRemote = (CS && CS.isConfigured()) || IS_HTTP;
+    if (!hasRemote) return false;
+    if (syncInFlight) {
+      syncQueuedPush = true;
+      return false;
+    }
+    syncInFlight = true;
+    try {
+      return await _doPushNow(opts);
+    } finally {
+      syncInFlight = false;
+      drainSyncQueue();
+    }
+  }
+
+  function saveState(changedSections, opts) {
     const nowMs = Date.now();
     appState.lastModifiedMs = nowMs;
     appState.sectionUpdatedAt = appState.sectionUpdatedAt || {};
-    if (changedSection && SECTION_KEYS.includes(changedSection)) {
-      appState.sectionUpdatedAt[changedSection] = nowMs;
+    const list = Array.isArray(changedSections)
+      ? changedSections
+      : (typeof changedSections === "string" && changedSections ? [changedSections] : []);
+    const valid = list.filter((k) => SECTION_KEYS.includes(k));
+    if (valid.length > 0) {
+      valid.forEach((k) => { appState.sectionUpdatedAt[k] = nowMs; });
     } else {
+      console.warn("[saveState] section omitted");
       SECTION_KEYS.forEach((k) => { appState.sectionUpdatedAt[k] = nowMs; });
     }
     window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
@@ -992,84 +1087,98 @@
     const CS = window.HSPC.CloudSync;
     const hasRemote = (CS && CS.isConfigured()) || IS_HTTP;
     if (!hasRemote) return;
-    const hasPending = Boolean(serverSyncTimer) || localStorage.getItem(PENDING_SYNC_KEY) === "1";
-    if (!hasPending) return;
-    if (serverSyncTimer) {
+    const hadTimer = Boolean(serverSyncTimer);
+    if (hadTimer) {
       clearTimeout(serverSyncTimer);
       serverSyncTimer = null;
       nextPushDueMs = 0;
+      safeSavePendingFlag();
     }
-    pushStateToServer();
+    const hasPending = hadTimer || localStorage.getItem(PENDING_SYNC_KEY) === "1";
+    if (!hasPending) return;
+    pushStateToServer({ keepalive: true });
   }
 
   async function tryLoadServerState(forceBidirectional = false) {
     const CS = window.HSPC.CloudSync;
-    if (CS && CS.isConfigured()) {
-      try {
-        const data = await CS.pullState();
-        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
-
-        if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
-          const { merged, needPush, changedLocal } = mergeStates(appState, data);
-          if (changedLocal || forceBidirectional) {
-            appState = normalizeState(merged);
-            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
-            populateInputsFromState();
-            renderAll();
-            renderTimerView();
-            if (WorkoutController) WorkoutController.render(appState);
-          }
-          if (needPush || hasPending) {
-            await pushStateToServer();
-          }
-        } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
-          console.warn("Remote Gist state empty/invalid — preserving local state.");
-          if (hasPending || forceBidirectional) await pushStateToServer();
-        }
-        $("sync-status-label").textContent = "클라우드 동기화됨";
-        $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
-        updateCloudUiStatus(`클라우드 연결 정상 (${new Date().toLocaleTimeString()})`);
-        return;
-      } catch (err) {
-        $("sync-status-label").textContent = "오프라인 캐시 모드";
-        updateCloudUiStatus(`오프라인 또는 연결 지연: ${err.message}`);
-        return;
-      }
-    }
-
-    if (!IS_HTTP) {
+    const hasCloud = Boolean(CS && CS.isConfigured());
+    if (!hasCloud && !IS_HTTP) {
       $("sync-status-label").textContent = "오프라인 파일 모드";
       $("settings-sync-info").textContent = "우측 '클라우드 실시간 동기화'에 GitHub 토큰을 연결하면 PC·bat 없이 어디서나 동기화됩니다.";
       return;
     }
+    if (syncInFlight) {
+      syncQueuedPull = true;
+      if (forceBidirectional) syncQueuedPullForce = true;
+      return;
+    }
+    syncInFlight = true;
     try {
-      const res = await fetch("/api/state", { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+      if (hasCloud) {
+        try {
+          const data = await CS.pullState();
+          const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
-        if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
-          const { merged, needPush, changedLocal } = mergeStates(appState, data);
-          if (changedLocal || forceBidirectional) {
-            appState = normalizeState(merged);
-            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
-            populateInputsFromState();
-            renderAll();
-            renderTimerView();
-            if (WorkoutController) WorkoutController.render(appState);
+          if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+            const { merged, needPush, changedLocal } = mergeStates(appState, data);
+            if (changedLocal || forceBidirectional) {
+              appState = normalizeState(merged);
+              window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
+              populateInputsFromState();
+              renderAll();
+              renderTimerView();
+              if (WorkoutController) WorkoutController.render(appState);
+            }
+            if (needPush || hasPending) {
+              await _doPushNow();
+            }
+          } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
+            console.warn("Remote Gist state empty/invalid — preserving local state.");
+            if (hasPending || forceBidirectional) await _doPushNow();
           }
-          if (needPush || hasPending) {
-            await pushStateToServer();
-          }
-        } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0 && hasPending) {
-          await pushStateToServer();
+          $("sync-status-label").textContent = "클라우드 동기화됨";
+          $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
+          updateCloudUiStatus(`클라우드 연결 정상 (${new Date().toLocaleTimeString()})`);
+          return;
+        } catch (err) {
+          $("sync-status-label").textContent = "오프라인 캐시 모드";
+          updateCloudUiStatus(`오프라인 또는 연결 지연: ${err.message}`);
+          return;
         }
-        $("sync-status-label").textContent = "PC 서버 동기화됨";
-        $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 클라우드 Gist를 연결하면 PC 없이도 5G/LTE에서 동기화됩니다.`;
       }
-    } catch (e) {
-      $("sync-status-label").textContent = "오프라인 캐시 모드";
-      $("settings-sync-info").textContent = "현재 오프라인 캐시로 동작 중입니다. 클라우드 Gist를 연결하면 PC 없이도 실시간 동기화됩니다.";
+
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+
+          if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+            const { merged, needPush, changedLocal } = mergeStates(appState, data);
+            if (changedLocal || forceBidirectional) {
+              appState = normalizeState(merged);
+              window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
+              populateInputsFromState();
+              renderAll();
+              renderTimerView();
+              if (WorkoutController) WorkoutController.render(appState);
+            }
+            if (needPush || hasPending) {
+              await _doPushNow();
+            }
+          } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0 && hasPending) {
+            await _doPushNow();
+          }
+          $("sync-status-label").textContent = "PC 서버 동기화됨";
+          $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 클라우드 Gist를 연결하면 PC 없이도 5G/LTE에서 동기화됩니다.`;
+        }
+      } catch (e) {
+        $("sync-status-label").textContent = "오프라인 캐시 모드";
+        $("settings-sync-info").textContent = "현재 오프라인 캐시로 동작 중입니다. 클라우드 Gist를 연결하면 PC 없이도 실시간 동기화됩니다.";
+      }
+    } finally {
+      syncInFlight = false;
+      drainSyncQueue();
     }
   }
 
@@ -1127,11 +1236,8 @@
       });
     }
     window.addEventListener("online", () => {
-      if (localStorage.getItem(PENDING_SYNC_KEY) === "1") {
-        pushStateToServer();
-      } else {
-        tryLoadServerState();
-      }
+      const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+      tryLoadServerState(hasPending);
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flushPendingSync();
@@ -1308,7 +1414,7 @@
         const found = list.find((n) => n && n.id === id);
         if (found && !found.read) {
           found.read = true;
-          saveState();
+          saveState("news");
         }
         expandedNewsId = expandedNewsId === id ? null : id;
         updateNewsNavBadge();
@@ -1348,7 +1454,7 @@
       appState.activeDraft.actuals.infra.sleepSlots = new Array(48).fill(false);
     }
 
-    saveState();
+    saveState("partialRecords");
     populateInputsFromState();
     renderAll();
     switchView("view-input");
@@ -1386,7 +1492,7 @@
       const targetCell = grid.querySelector(`.sleep-slot[data-slot-idx="${idx}"]`);
       if (targetCell) targetCell.classList.toggle("active", targetVal);
       applySlotMetrics();
-      saveState();
+      saveState("partialRecords");
       renderAll();
     };
 
@@ -1468,7 +1574,7 @@
     d.actuals.media.workSummary = mediaWorked ? $("in-media-work").value : "";
 
     updateFieldStates();
-    saveState();
+    saveState("partialRecords");
     renderAll();
   }
 
@@ -2722,7 +2828,7 @@
             NewsEngine.publishFromBondAction(appState, tx);
           }
           debtActionMode = "";
-          saveState();
+          saveState(["dailyRecords", "settings", "news"]);
           renderAll();
           showToast("차입금 · 금리 내역이 반영되었습니다.");
         }
@@ -3105,9 +3211,11 @@
     if ($("btn-ir-delete") && active && active.pubIdx >= 0) {
       $("btn-ir-delete").addEventListener("click", () => {
         if (!confirm("이 실적발표 이력을 삭제할까요?")) return;
+        const removedRep = appState.publishedReports[active.pubIdx];
+        if (removedRep) recordDeletedId(appState, "reports", reportKeyFn(removedRep));
         appState.publishedReports.splice(active.pubIdx, 1);
         irSelectedKey = "";
-        saveState();
+        saveState(["dailyRecords", "settings"]);
         renderAll();
       });
     }
@@ -3564,8 +3672,13 @@
 
     document.querySelectorAll("[data-del-ev]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        appState.customEvents = (appState.customEvents || []).filter((c) => c.id !== btn.dataset.delEv);
-        saveState();
+        const delId = btn.dataset.delEv;
+        (appState.customEvents || []).forEach((c) => {
+          if (c && c.id === delId) recordDeletedId(appState, "customEvents", customEventKeyFn(c));
+        });
+        if (delId) recordDeletedId(appState, "customEvents", delId);
+        appState.customEvents = (appState.customEvents || []).filter((c) => c.id !== delId);
+        saveState("settings");
         renderCalendar();
       });
     });
@@ -3578,7 +3691,7 @@
       $("btn-news-mark-all").addEventListener("click", () => {
         if (!NewsEngine) return;
         NewsEngine.ensureNews(appState).forEach((n) => { if (n) n.read = true; });
-        saveState();
+        saveState("news");
         renderNewsView();
       });
     }
@@ -3625,7 +3738,7 @@
     document.querySelectorAll("#timer-subject-pills .subj-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         appState.studyTimer.subject = btn.dataset.subj;
-        saveState();
+        saveState("studyTimer");
         renderTimerView();
       });
     });
@@ -3645,7 +3758,7 @@
         st.running = true;
         st.startedAtMs = nowMs;
       }
-      saveState();
+      saveState("studyTimer");
       renderTimerView();
     });
     $("btn-timer-stop").addEventListener("click", () => {
@@ -3683,7 +3796,7 @@
       if (window.HSPC.IntradayEngine) {
         window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", mins, `순공 +${mins}m`);
       }
-      saveState();
+      saveState("studyTimer");
       renderTimerView();
       renderAll();
     });
@@ -3695,7 +3808,7 @@
 
       loadDateIntoDraft(todayStr);
       appState.activeDraft.actuals.rnd.studyMinutes = totalMins;
-      saveState();
+      saveState(["studyTimer", "partialRecords"]);
       populateInputsFromState();
       renderAll();
       alert(`오늘 순공시간 ${Templates.formatDuration(totalMins)}이 R&D 입력에 반영되었습니다.`);
@@ -3725,7 +3838,7 @@
       if (window.HSPC.IntradayEngine) {
         window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", totalMins, `${subj} +${totalMins}m`);
       }
-      saveState();
+      saveState("studyTimer");
       renderTimerView();
       renderAll();
     });
@@ -3761,7 +3874,7 @@
         log.minutes = diff;
         delete log.segments;
         closeTimerLogModal();
-        saveState();
+        saveState("studyTimer");
         renderTimerView();
         renderAll();
       });
@@ -3770,9 +3883,12 @@
       $("btn-tl-delete").addEventListener("click", () => {
         if (!editingTimerLogId) return;
         if (!confirm("이 학습 세션을 삭제할까요?")) return;
+        const removedLog = (appState.studyTimer.logs || []).find((l) => l && l.id === editingTimerLogId);
+        if (removedLog) recordDeletedId(appState, "timerLogs", timerLogKeyFn(removedLog));
+        recordDeletedId(appState, "timerLogs", editingTimerLogId);
         appState.studyTimer.logs = (appState.studyTimer.logs || []).filter((l) => l.id !== editingTimerLogId);
         closeTimerLogModal();
-        saveState();
+        saveState("studyTimer");
         renderTimerView();
         renderAll();
       });
@@ -3840,7 +3956,7 @@
       const row = { date, muscleKg, fatKg, fatPct };
       if (idx >= 0) appState.inbodySeries[idx] = row;
       else { appState.inbodySeries.push(row); appState.inbodySeries.sort((a, b) => a.date.localeCompare(b.date)); }
-      saveState();
+      saveState("dailyRecords");
       $("inbody-add-drawer").style.display = "none";
       renderAnalyticsView();
     });
@@ -3903,7 +4019,7 @@
       fresh.date = targetDate;
       fresh.dayOfWeek = Templates.getKoreanDayOfWeek(targetDate);
       appState.activeDraft = fresh;
-      saveState();
+      saveState("partialRecords");
       populateInputsFromState();
       renderAll();
     });
@@ -3912,7 +4028,7 @@
       const d = JSON.parse(JSON.stringify(appState.activeDraft));
       appState.partialRecords = appState.partialRecords || {};
       appState.partialRecords[d.date] = { date: d.date, dayOfWeek: d.dayOfWeek, actuals: d.actuals };
-      saveState();
+      saveState("partialRecords");
       renderAll();
       alert(`${d.date} 임시저장 완료`);
     });
@@ -3967,7 +4083,7 @@
       appState.activeDraft.date = todayStr;
       appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
 
-      saveState();
+      saveState(["dailyRecords", "partialRecords"]);
       populateInputsFromState();
       renderAll();
       switchView("view-dashboard");
@@ -4279,7 +4395,7 @@
         $("rep-macro-guidance-note").value = "";
       }
 
-      saveState();
+      saveState(["dailyRecords", "settings", "news"]);
       populateInputsFromState();
       renderAll();
       alert(`${label} ${periodType} 실적발표가 확정 반영되었습니다.`);
@@ -4301,7 +4417,7 @@
       $("cal-new-title").value = "";
       $("cal-add-drawer").style.display = "none";
       calSelectedDate = date;
-      saveState();
+      saveState("settings");
       renderCalendar();
     });
 
@@ -4325,7 +4441,7 @@
           const parsed = JSON.parse(reader.result);
           if (!parsed.dailyRecords) throw new Error("Invalid backup");
           appState = normalizeState(parsed);
-          saveState();
+          saveState(SECTION_KEYS);
           populateInputsFromState();
           renderAll();
           alert("백업 데이터를 복원했습니다.");
@@ -4339,7 +4455,7 @@
       if (!confirm("초기 데이터(엑셀 원본)로 복구하시겠습니까?")) return;
       appState = window.HSPC.createInitialState();
       selectedCloseDate = null;
-      saveState();
+      saveState(SECTION_KEYS);
       populateInputsFromState();
       renderAll();
     });
@@ -4350,7 +4466,7 @@
     PlanController.init({
       getState: () => appState,
       onMutate: () => {
-        saveState();
+        saveState("plans");
         if ($("view-calendar").classList.contains("active")) renderCalendar();
       },
       onTaskToggle: (node, isDone) => {
@@ -4388,7 +4504,7 @@
     StudyController.init({
       getState: () => appState,
       onMutate: () => {
-        saveState();
+        saveState("study");
       },
       onLessonComplete: (payload) => {
         const units = Number(payload.units || 0);
@@ -4404,7 +4520,7 @@
         if (window.HSPC.IntradayEngine) {
           window.HSPC.IntradayEngine.pushCatalyst(appState, "STUDY", units, payload.title);
         }
-        saveState();
+        saveState(["study", "partialRecords", "plans"]);
         populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
@@ -4417,7 +4533,7 @@
         if (PlanController && PlanController.undoWeekProgress) {
           PlanController.undoWeekProgress(appState, syncRec);
         }
-        saveState();
+        saveState(["study", "partialRecords", "plans"]);
         populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
@@ -4429,7 +4545,7 @@
     WorkoutController.init({
       getState: () => appState,
       onMutate: () => {
-        saveState();
+        saveState("workout");
       },
       onWorkoutComplete: (finished) => {
         const todayStr = finished.date || window.HSPC.getTodayLocalStr();
@@ -4458,7 +4574,7 @@
             `운동 ${finished.routineName} ${tons}t`
           );
         }
-        saveState();
+        saveState(["workout", "partialRecords", "plans"]);
         populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);

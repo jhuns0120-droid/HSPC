@@ -4,7 +4,7 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261220-054851";
+const CACHE_NAME = "hspc-shell-20261220-061124";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
 const NET_TIMEOUT_MS = 3000;
@@ -66,21 +66,28 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await cache.addAll(CORE_SHELL_URLS);
-      // 대용량 정적 DB는 비차단 백그라운드 캐싱 (일부 지연/실패 시에도 SW 설치 성공 유지)
-      Promise.allSettled(OPTIONAL_DATA_URLS.map((u) => cache.add(u))).catch(() => {});
     }).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
         keys
           .filter((k) => k !== CACHE_NAME && k !== API_CACHE && k !== VENDOR_CACHE)
           .map((k) => caches.delete(k))
-      )
-    ).then(() => self.clients.claim())
+      );
+      await self.clients.claim();
+      const cache = await caches.open(CACHE_NAME);
+      await Promise.allSettled(
+        OPTIONAL_DATA_URLS.map(async (u) => {
+          const existing = await cache.match(u);
+          if (!existing) await cache.add(u);
+        })
+      );
+    })()
   );
 });
 
@@ -113,7 +120,7 @@ self.addEventListener("fetch", (event) => {
   if (url.hostname === "cdn.jsdelivr.net") {
     event.respondWith(
       caches.open(VENDOR_CACHE).then((cache) =>
-        cache.match(req).then((cached) => {
+        cache.match(req, { ignoreVary: true }).then((cached) => {
           const networkPromise = fetch(req)
             .then((res) => {
               if (res && (res.ok || res.type === "opaque")) {

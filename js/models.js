@@ -604,6 +604,11 @@ window.HSPC.createInitialState = function createInitialState() {
       news: 0,
       settings: 0
     },
+    deletedIds: {
+      customEvents: {},
+      timerLogs: {},
+      reports: {}
+    },
     company: {
       ticker: "HSPC",
       name: "HSPC Corp.",
