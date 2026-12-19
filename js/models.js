@@ -56,6 +56,7 @@ window.HSPC.CONSTANTS = {
 
   SENSITIVITY_MODES: {
     DAILY_FROZEN: { code: "DAILY_FROZEN", label: "일간 평시 (민감도 동결)", maxMovePct: 0.012, intradayRangeMult: 1.15, badgeClass: "badge-neutral" },
+    CONSENSUS_PREVIEW: { code: "CONSENSUS_PREVIEW", label: "예상치 프리뷰 (선반영)", maxMovePct: 0.018, intradayRangeMult: 1.35, badgeClass: "badge-info" },
     WEEKLY_RERATING: { code: "WEEKLY_RERATING", label: "주간 발표 특례 (중상 확대)", maxMovePct: 0.038, intradayRangeMult: 1.45, badgeClass: "badge-weekly" },
     MONTHLY_RERATING: { code: "MONTHLY_RERATING", label: "월간 어닝 리레이팅 (고 강화)", maxMovePct: 0.075, intradayRangeMult: 1.85, badgeClass: "badge-monthly" },
     QUARTERLY_RERATING: { code: "QUARTERLY_RERATING", label: "분기 구조적 리레이팅 (최고)", maxMovePct: 0.12, intradayRangeMult: 2.2, badgeClass: "badge-quarterly" }
@@ -493,7 +494,7 @@ window.HSPC.createInitialState = function createInitialState() {
       reRatingTrigger: "AUTO",
       actuals: {
         rnd: { guidancePages: 54, completedPages: null, isConstitutionalLaw: true, studyMinutes: null, note: "" },
-        healthcare: { workedOut: false, routineName: "Pull day", volumeKg: 0, upperVolumeKg: 0, volumeDeltaKg: 0, weightKg: 68.8, kcal: null, carbG: null, proteinG: null, fatG: null, isMondayInbody: false, inbodyW1: { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }, note: "" },
+        healthcare: { workedOut: false, routineName: "Pull day", volumeKg: 0, upperVolumeKg: 0, volumeDeltaKg: 0, weightKg: null, kcal: null, carbG: null, proteinG: null, fatG: null, isMondayInbody: false, inbodyW1: { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }, note: "" },
         finance: { income: null, expense: null, fixedExpense: 0, stockDelta: null, partTimeMinutes: 0, depositDeltaExcluded: 0, note: "" },
         media: { workSummary: "", views: 0, watchHours: 0, subscribersDelta: 0 },
         infra: { sleepTime: "01:00", wakeTime: "08:30", sleepSlots: new Array(48).fill(false), totalSleepMinutes: null, napMinutes: 0, regularityScore: null, note: "" }

@@ -503,7 +503,7 @@ window.HSPC.Chart = (function () {
     if (!canvas || !canvas.parentElement) return;
     const rect = canvas.parentElement.getBoundingClientRect();
     const width = Math.max(240, Math.floor(rect.width));
-    const height = width < 420 ? 580 : 760;
+    const height = width < 420 ? 640 : 780;
     const dpr = window.devicePixelRatio || 1;
 
     canvas.width = width * dpr;
@@ -528,12 +528,15 @@ window.HSPC.Chart = (function () {
     const axisX = padLeft + plotW;
 
     const mainTop = 26;
-    const mainH = 346;
-    const dateAxisY = mainTop + mainH;
-    const volTop = dateAxisY + 20;
+    const dateGap = 20;
     const volH = 88;
-    const rsiTop = volTop + volH + 14;
+    const rsiGap = 14;
     const rsiH = 100;
+    const bottomPad = 12;
+    const mainH = Math.max(360, height - mainTop - dateGap - volH - rsiGap - rsiH - bottomPad);
+    const dateAxisY = mainTop + mainH;
+    const volTop = dateAxisY + dateGap;
+    const rsiTop = volTop + volH + rsiGap;
 
     const c = state.computed;
     const step = plotW / Math.max(1, totalSlots);
@@ -563,7 +566,7 @@ window.HSPC.Chart = (function () {
       }
     }
 
-    const padP = Math.max(150, (maxP - minP) * 0.12);
+    const padP = Math.max(80, (maxP - minP) * 0.08);
     minP -= padP;
     maxP += padP;
     const yPrice = (p) => mainTop + ((maxP - p) / (maxP - minP)) * mainH;
@@ -578,8 +581,8 @@ window.HSPC.Chart = (function () {
     ctx.font = "700 10.5px 'Paperlogy', sans-serif";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (let i = 0; i <= 5; i++) {
-      const p = minP + ((maxP - minP) * i) / 5;
+    for (let i = 0; i <= 6; i++) {
+      const p = minP + ((maxP - minP) * i) / 6;
       const y = yPrice(p);
       ctx.strokeStyle = COLOR_GRID;
       ctx.beginPath();

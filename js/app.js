@@ -54,8 +54,38 @@
   let sleepDragTargetVal = true;
   let serverSyncTimer = null;
   let timerUiInterval = null;
+  let timerViewDate = window.HSPC.getTodayLocalStr();
+  let editingTimerLogId = null;
+
+  const TIMER_SUBJECT_COLORS = {
+    "헌법": "#2563EB",
+    "언어논리": "#0EA5E9",
+    "자료해석": "#0891B2",
+    "상황판단": "#6366F1",
+    "기상역학": "#0F766E",
+    "일기분석및예보법": "#0284C7",
+    "물리기상학": "#7C3AED",
+    "계획": "#D97706"
+  };
 
   function hasMeaningfulDraftInput(d) {
+    if (!d || !d.actuals) return false;
+    const a = d.actuals;
+    const hasSleep = Array.isArray(a.infra?.sleepSlots) && a.infra.sleepSlots.some(Boolean);
+    return (
+      a.rnd?.completedPages !== null && a.rnd?.completedPages !== undefined ||
+      a.rnd?.studyMinutes !== null && a.rnd?.studyMinutes !== undefined ||
+      !!a.healthcare?.workedOut ||
+      (a.healthcare?.weightKg !== null && a.healthcare?.weightKg !== undefined && Number(a.healthcare.weightKg) > 0) ||
+      a.healthcare?.kcal !== null && a.healthcare?.kcal !== undefined ||
+      a.finance?.income !== null && a.finance?.income !== undefined ||
+      a.finance?.expense !== null && a.finance?.expense !== undefined ||
+      a.finance?.stockDelta !== null && a.finance?.stockDelta !== undefined ||
+      hasSleep
+    );
+  }
+
+  function hasNonWeightDraftInput(d) {
     if (!d || !d.actuals) return false;
     const a = d.actuals;
     const hasSleep = Array.isArray(a.infra?.sleepSlots) && a.infra.sleepSlots.some(Boolean);
@@ -93,6 +123,16 @@
       parsed.activeDraft = seed.activeDraft;
       parsed.activeDraft.date = todayStr;
       parsed.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
+    }
+    // 구버전 기본값 68.8이 단독 남아있는 미작성 draft는 빈칸(null)으로 정리
+    if (
+      parsed.activeDraft &&
+      parsed.activeDraft.actuals &&
+      parsed.activeDraft.actuals.healthcare &&
+      Number(parsed.activeDraft.actuals.healthcare.weightKg) === 68.8 &&
+      !hasNonWeightDraftInput(parsed.activeDraft)
+    ) {
+      parsed.activeDraft.actuals.healthcare.weightKg = null;
     }
 
     // 누락된 과거 확정일/부분일만 시드에서 보충하고 사용자 수정본은 항상 최우선 유지
@@ -510,13 +550,51 @@
     return n.toLocaleString("en-US");
   }
 
+  function syncSignButtonForInput(el) {
+    if (!el || !el.id) return;
+    const btn = document.querySelector(`.sign-toggle-btn[data-sign-target="${el.id}"]`);
+    if (!btn) return;
+    const v = String(el.value || "").trim();
+    btn.classList.remove("is-neg", "is-pos");
+    if (v.startsWith("-")) {
+      btn.textContent = "-";
+      btn.classList.add("is-neg");
+    } else if (v.startsWith("+")) {
+      btn.textContent = "+";
+      btn.classList.add("is-pos");
+    } else {
+      btn.textContent = "±";
+    }
+  }
+
+  function syncAllSignButtons() {
+    document.querySelectorAll(".comma-signed").forEach((el) => syncSignButtonForInput(el));
+  }
+
   function formatCommaInputLive(el, allowSigned) {
-    let raw = el.value.replace(/,/g, "");
-    if (raw === "" || (allowSigned && (raw === "-" || raw === "+"))) return;
-    const sign = allowSigned && raw.startsWith("-") ? "-" : allowSigned && raw.startsWith("+") ? "+" : "";
+    let raw = String(el.value || "").replace(/,/g, "").replace(/[−–—]/g, "-");
+    if (raw === "") {
+      if (allowSigned) syncSignButtonForInput(el);
+      return;
+    }
+    if (allowSigned) {
+      // 후치 마이너스(예: 150000-) 또는 중간 마이너스 입력 시 부호 선두로 정규화
+      const hasNeg = raw.startsWith("-") || raw.endsWith("-");
+      const hasPos = !hasNeg && (raw.startsWith("+") || raw.endsWith("+"));
+      const sign = hasNeg ? "-" : hasPos ? "+" : "";
+      const digits = raw.replace(/[^\d]/g, "");
+      if (!digits) {
+        el.value = sign;
+        syncSignButtonForInput(el);
+        return;
+      }
+      el.value = sign + Number(digits).toLocaleString("en-US");
+      syncSignButtonForInput(el);
+      return;
+    }
     const digits = raw.replace(/[^\d]/g, "");
-    if (!digits) { el.value = sign; return; }
-    el.value = sign + Number(digits).toLocaleString("en-US");
+    if (!digits) { el.value = ""; return; }
+    el.value = Number(digits).toLocaleString("en-US");
   }
 
   function switchView(viewId) {
@@ -556,10 +634,6 @@
       fresh.date = dateStr;
       fresh.dayOfWeek = Templates.getKoreanDayOfWeek(dateStr);
       fresh.reRatingTrigger = "AUTO";
-      const latest = getLatestRecord();
-      if (latest?.actuals?.healthcare?.weightKg) {
-        fresh.actuals.healthcare.weightKg = latest.actuals.healthcare.weightKg;
-      }
       appState.activeDraft = fresh;
     }
 
@@ -753,6 +827,7 @@
     $("in-media-work").value = d.actuals.media.workSummary || "";
 
     renderSleepPicker();
+    syncAllSignButtons();
     updateFieldStates();
   }
 
@@ -876,7 +951,7 @@
     const latest = getLatestRecord();
     const priorRecords = appState.dailyRecords.filter((r) => r.date < appState.activeDraft.date);
     const prevClose = priorRecords.length ? priorRecords[priorRecords.length - 1].market.close : latest.market.close;
-    const sim = Engine.simulateDailyMarket(appState.activeDraft, prevClose, appState.weeklyGuidance, appState.company);
+    const sim = Engine.simulateDailyMarket(appState.activeDraft, prevClose, appState.weeklyGuidance, appState.company, priorRecords);
 
     const weeklyFin = computeScopedFinancials("50W");
     const displayFin = computeScopedFinancials(finScope);
@@ -959,13 +1034,6 @@
     }
 
     Chart.setData(appState.dailyRecords, previewBar);
-    $("chart-preview-caption").textContent = !todayClosed && liveInfo
-      ? (liveInfo.sessionStatus === "OPEN"
-        ? `정규장 LIVE 5분봉 (08:00~20:00 · 금일 ${liveInfo.barCount}봉) · 드래그·휠 이동`
-        : `장 마감 (정규장 08:00~20:00 · ${liveInfo.afterHoursQueued > 0 ? `장외 활동 ${liveInfo.afterHoursQueued}건 08:00 시가 반영 대기` : "08:00 개장 예정"}) · 드래그·휠 이동`)
-      : previewBar
-        ? `입력 프리뷰(${appState.activeDraft.date}) 포함 · 드래그·휠 이동`
-        : `${appState.dailyRecords[0].date} ~ ${latest.date} · 드래그·휠 이동`;
 
     const pm = sim.preMarket;
     const sm = sim.market;
@@ -1001,12 +1069,114 @@
     return (st.accumulatedSec || 0) + Math.floor((Date.now() - st.startedAtMs) / 1000);
   }
 
+  function parseHHMMToMin(str) {
+    const m = String(str || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (h < 0 || h > 23 || mm < 0 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+
+  function formatKoTime(totalMin, plusOneDay) {
+    const norm = ((totalMin % 1440) + 1440) % 1440;
+    const h24 = Math.floor(norm / 60);
+    const mm = norm % 60;
+    const ampm = h24 < 12 ? "오전" : "오후";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${ampm} ${h12}:${String(mm).padStart(2, "0")}${plusOneDay ? "⁺¹" : ""}`;
+  }
+
+  function formatDurationShortKo(mins) {
+    const m = Math.max(0, Math.round(mins || 0));
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    if (h > 0 && r > 0) return `${h}시간 ${r}분`;
+    if (h > 0) return `${h}시간`;
+    return `${r}분`;
+  }
+
+  function formatHourGutter(h24) {
+    if (h24 === 0 || h24 === 24) return "12 AM";
+    if (h24 === 12) return "12 PM";
+    return h24 < 12 ? `${h24} AM` : `${h24 - 12} PM`;
+  }
+
+  function shiftDateStr(dateStr, deltaDays) {
+    const d = new Date(dateStr + "T12:00:00");
+    d.setDate(d.getDate() + deltaDays);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || "#2563EB").replace("#", "");
+    const r = parseInt(clean.slice(0, 2), 16) || 37;
+    const g = parseInt(clean.slice(2, 4), 16) || 99;
+    const b = parseInt(clean.slice(4, 6), 16) || 235;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function updateModalDurationPreview() {
+    const prevEl = $("tl-edit-duration-preview");
+    if (!prevEl) return;
+    const sMin = parseHHMMToMin($("tl-edit-start")?.value);
+    const eMin = parseHHMMToMin($("tl-edit-end")?.value);
+    if (sMin === null || eMin === null) {
+      prevEl.textContent = "시작·종료 시간을 입력하세요.";
+      return;
+    }
+    const diff = eMin > sMin ? eMin - sMin : (1440 - sMin) + eMin;
+    const wrapTag = eMin <= sMin ? " (익일 종료)" : "";
+    prevEl.textContent = `소요시간: ${formatDurationShortKo(diff)}${wrapTag}`;
+  }
+
+  function openTimerLogModal(logId) {
+    const log = (appState.studyTimer.logs || []).find((l) => l.id === logId);
+    const modal = $("timer-log-modal");
+    if (!log || !modal) return;
+    editingTimerLogId = logId;
+    if ($("tl-edit-subj")) $("tl-edit-subj").value = log.subject || "헌법";
+    const validS = parseHHMMToMin(log.startTime) !== null;
+    const validE = parseHHMMToMin(log.endTime) !== null;
+    if (validS && validE) {
+      $("tl-edit-start").value = log.startTime;
+      $("tl-edit-end").value = log.endTime;
+    } else {
+      const now = new Date();
+      const dur = Math.max(1, Number(log.minutes) || 30);
+      const startDt = new Date(now.getTime() - dur * 60000);
+      const pad = (n) => String(n).padStart(2, "0");
+      $("tl-edit-start").value = `${pad(startDt.getHours())}:${pad(startDt.getMinutes())}`;
+      $("tl-edit-end").value = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    }
+    updateModalDurationPreview();
+    modal.style.display = "flex";
+    modal.setAttribute("aria-hidden", "false");
+  }
+
+  function closeTimerLogModal() {
+    const modal = $("timer-log-modal");
+    editingTimerLogId = null;
+    if (modal) {
+      modal.style.display = "none";
+      modal.setAttribute("aria-hidden", "true");
+    }
+  }
+
   function renderTimerView() {
     const st = appState.studyTimer;
     document.querySelectorAll("#timer-subject-pills .subj-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.subj === st.subject);
     });
-    $("timer-active-subj-label").textContent = `선택 과목: ${st.subject}`;
+    if ($("timer-active-subj-label")) {
+      $("timer-active-subj-label").textContent = st.subject;
+      const sc = TIMER_SUBJECT_COLORS[st.subject] || "#2563EB";
+      $("timer-active-subj-label").style.background = hexToRgba(sc, 0.12);
+      $("timer-active-subj-label").style.color = sc;
+    }
     if ($("timer-manual-subj")) $("timer-manual-subj").value = st.subject;
     const elapsedStr = formatClock(getElapsedTimerSeconds());
     $("timer-clock-display").textContent = elapsedStr;
@@ -1027,30 +1197,149 @@
     }
 
     const todayStr = window.HSPC.getTodayLocalStr();
-    const todayLogs = (st.logs || []).filter((l) => l.date === todayStr);
+    if (!timerViewDate) timerViewDate = todayStr;
+    const viewLogs = (st.logs || []).filter((l) => l.date === timerViewDate);
+
+    // 날짜 헤더
+    if ($("timer-tl-date-label")) {
+      const dObj = new Date(timerViewDate + "T12:00:00");
+      const dow = Templates.getKoreanDayOfWeek(timerViewDate);
+      $("timer-tl-date-label").textContent = `${dObj.getMonth() + 1}. ${dObj.getDate()} (${dow})`;
+    }
+
+    // 과목별 공부시간 요약
     const subjTotals = {};
-    todayLogs.forEach((l) => {
-      subjTotals[l.subject] = (subjTotals[l.subject] || 0) + l.minutes;
+    let dayTotalMins = 0;
+    viewLogs.forEach((l) => {
+      const m = Number(l.minutes) || 0;
+      subjTotals[l.subject] = (subjTotals[l.subject] || 0) + m;
+      dayTotalMins += m;
     });
+    if ($("timer-tl-total")) $("timer-tl-total").textContent = formatDurationShortKo(dayTotalMins);
 
-    const entries = Object.entries(subjTotals);
+    const entries = Object.entries(subjTotals).sort((a, b) => b[1] - a[1]);
     $("timer-subject-summary").querySelector("tbody").innerHTML = entries.length
-      ? entries.map(([s, m]) => `<tr><td>${s}</td><td><strong>${Templates.formatDuration(m)}</strong></td></tr>`).join("")
-      : `<tr><td colspan="2" class="page-subtitle">오늘 측정 기록이 없습니다.</td></tr>`;
+      ? entries.map(([s, m]) => {
+          const col = TIMER_SUBJECT_COLORS[s] || "#2563EB";
+          return `<tr><td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col};margin-right:6px;"></span>${s}</td><td><strong>${Templates.formatDuration(m)}</strong></td></tr>`;
+        }).join("")
+      : `<tr><td colspan="2" class="page-subtitle">기록 없음</td></tr>`;
 
-    $("timer-logs-list").innerHTML = todayLogs.length
-      ? todayLogs
-          .slice()
-          .reverse()
-          .map(
-            (l) => `
-          <div class="log-item">
-            <div><strong>${l.subject}</strong><div class="page-subtitle">${l.startTime} ~ ${l.endTime}</div></div>
-            <strong class="tabular">${Templates.formatDuration(l.minutes)}</strong>
-          </div>`
-          )
-          .join("")
-      : `<div class="page-subtitle">종료 후 저장하면 이곳에 기록됩니다.</div>`;
+    // 타임라인 세로 시간축 렌더링 (참고 이미지 구조 → HSPC 화이트모드)
+    const timed = [];
+    const untimed = [];
+    viewLogs.forEach((l) => {
+      const sMin = parseHHMMToMin(l.startTime);
+      const eMin = parseHHMMToMin(l.endTime);
+      if (sMin !== null && eMin !== null) {
+        const wraps = eMin <= sMin;
+        const endAbs = wraps ? eMin + 1440 : eMin;
+        timed.push({ log: l, sMin, eMin, endAbs, wraps });
+      } else {
+        untimed.push(l);
+      }
+    });
+    timed.sort((a, b) => a.sMin - b.sMin);
+
+    const mount = $("timer-timeline-mount");
+    if (mount) {
+      let minHour = 18;
+      let maxHour = 23;
+      if (timed.length > 0) {
+        minHour = Math.max(0, Math.floor(Math.min(...timed.map((t) => t.sMin)) / 60) - 1);
+        maxHour = Math.min(24, Math.ceil(Math.max(...timed.map((t) => Math.min(1440, t.endAbs))) / 60) + 1);
+        if (maxHour - minHour < 5) maxHour = Math.min(24, minHour + 5);
+      } else {
+        const curH = new Date().getHours();
+        minHour = Math.max(0, curH - 3);
+        maxHour = Math.min(24, minHour + 6);
+      }
+
+      const PX_PER_HOUR = 56;
+      const PX_PER_MIN = PX_PER_HOUR / 60;
+      const gridH = (maxHour - minHour) * PX_PER_HOUR;
+      const startAxisMin = minHour * 60;
+
+      const hourRows = [];
+      for (let h = minHour; h <= maxHour; h++) {
+        const y = (h - minHour) * PX_PER_HOUR;
+        hourRows.push(`<div class="tl-hour-row" style="top:${y}px;"><span class="tl-hour-label tabular">${formatHourGutter(h)}</span><span class="tl-hour-line"></span></div>`);
+      }
+
+      const blocks = [];
+      const gaps = [];
+      timed.forEach((item, idx) => {
+        const l = item.log;
+        const col = TIMER_SUBJECT_COLORS[l.subject] || "#2563EB";
+        const bg = hexToRgba(col, 0.08);
+        const topPx = Math.max(0, (item.sMin - startAxisMin) * PX_PER_MIN);
+        const spanEnd = Math.min(maxHour * 60, item.endAbs);
+        const rawH = Math.max(0, (spanEnd - item.sMin) * PX_PER_MIN);
+        const hPx = Math.max(30, rawH);
+
+        // 좌측 집중 세그먼트 레일 (일시정지 구간 반영)
+        let railSegsHtml = `<span class="tl-rail-seg" style="top:0%;height:100%;"></span>`;
+        if (Array.isArray(l.segments) && l.segments.length > 1) {
+          const baseStart = l.segments[0].startMs;
+          const baseEnd = Math.max(baseStart + 60000, l.segments[l.segments.length - 1].endMs);
+          const totalSpan = baseEnd - baseStart;
+          railSegsHtml = l.segments.map((seg) => {
+            const pTop = Math.max(0, Math.min(100, ((seg.startMs - baseStart) / totalSpan) * 100));
+            const pH = Math.max(6, Math.min(100 - pTop, ((seg.endMs - seg.startMs) / totalSpan) * 100));
+            return `<span class="tl-rail-seg" style="top:${pTop.toFixed(1)}%;height:${pH.toFixed(1)}%;"></span>`;
+          }).join("");
+        }
+
+        const timeText = `${formatKoTime(item.sMin, false)}-${formatKoTime(item.eMin, item.wraps)}`;
+        const showTimeSub = hPx >= 36;
+        blocks.push(`
+          <button type="button" class="tl-block" data-tl-log-id="${l.id}" style="top:${topPx.toFixed(1)}px;height:${hPx.toFixed(1)}px;--tl-color:${col};background:${bg};" title="${l.subject} · ${timeText} (${formatDurationShortKo(l.minutes)})">
+            <span class="tl-rail">${railSegsHtml}</span>
+            <span class="tl-block-top">
+              <span class="tl-block-subj">${l.subject}</span>
+              <span class="tl-block-dur tabular">${formatDurationShortKo(l.minutes)}</span>
+            </span>
+            ${showTimeSub ? `<span class="tl-block-time tabular">${timeText}</span>` : ""}
+          </button>
+        `);
+
+        // 연속 세션 사이 15분 이상 유휴 간격 표시
+        if (idx < timed.length - 1) {
+          const nextItem = timed[idx + 1];
+          const gapMins = nextItem.sMin - item.endAbs;
+          if (gapMins >= 15) {
+            const gapTop = topPx + hPx + 4;
+            const gapStr = `${formatKoTime(item.eMin, item.wraps)}-${formatKoTime(nextItem.sMin, false)}`;
+            gaps.push(`<div class="tl-gap-row tabular" style="top:${gapTop.toFixed(1)}px;"><span>${gapStr}</span><span>${formatDurationShortKo(gapMins)}</span></div>`);
+          }
+        }
+      });
+
+      mount.innerHTML = `
+        <div class="tl-grid" style="height:${gridH + 14}px;">
+          <div class="tl-track-guides"></div>
+          ${hourRows.join("")}
+          ${gaps.join("")}
+          ${blocks.length ? blocks.join("") : `<div style="position:absolute;left:54px;right:12px;top:${Math.round(gridH * 0.35)}px;text-align:center;font-size:12px;color:#94a3b8;">측정 기록이 없습니다</div>`}
+        </div>
+      `;
+
+      mount.querySelectorAll("[data-tl-log-id]").forEach((btn) => {
+        btn.addEventListener("click", () => openTimerLogModal(btn.dataset.tlLogId));
+      });
+    }
+
+    // 기존 "직접입력" 시간 미지정 로그 칩 (클릭하여 시간대 지정/삭제 가능)
+    const unschedEl = $("timer-logs-list");
+    if (unschedEl) {
+      unschedEl.innerHTML = untimed.map((l) => {
+        const col = TIMER_SUBJECT_COLORS[l.subject] || "#2563EB";
+        return `<button type="button" class="tl-unscheduled-chip" data-tl-log-id="${l.id}"><span style="width:7px;height:7px;border-radius:50%;background:${col};display:inline-block;"></span>${l.subject} · ${formatDurationShortKo(l.minutes)}</button>`;
+      }).join("");
+      unschedEl.querySelectorAll("[data-tl-log-id]").forEach((btn) => {
+        btn.addEventListener("click", () => openTimerLogModal(btn.dataset.tlLogId));
+      });
+    }
   }
 
   // 핵심 지표 (사업부별 차트 + 좌우 팬 지원)
@@ -1062,7 +1351,7 @@
       const studySeries = recs.map((r) => ({ date: r.date, value: Number(((r.actuals.rnd.studyMinutes || 0) / 60).toFixed(2)) }));
       const pageSeries = recs.map((r) => ({ date: r.date, value: Number(r.actuals.rnd.completedPages || 0) }));
       PerfCharts.drawBarLineChart($("perf-rnd-study"), studySeries, { tf: perfTf, unit: "h", decimals: 1, goalLine: 4.0, height: 440 });
-      PerfCharts.drawBarLineChart($("perf-rnd-pages"), pageSeries, { tf: perfTf, unit: "p", decimals: 0, goalLine: 54, height: 440, barColor: "#7dd3fc", lineColor: "#0284c7" });
+      PerfCharts.drawBarLineChart($("perf-rnd-pages"), pageSeries, { tf: perfTf, unit: "단위", decimals: 0, goalLine: 54, height: 440, barColor: "#7dd3fc", lineColor: "#0284c7" });
     } else if (activeDivPane === "div-hc") {
       const weightSeries = PerfCharts.buildCombinedWeightSeries(appState);
       PerfCharts.drawIndicatorChart($("perf-hc-weight"), weightSeries, { ...opts, unit: "kg", decimals: 1, goalLine: 70.0, height: 670 });
@@ -1588,13 +1877,19 @@
     });
     $("btn-timer-start").addEventListener("click", () => {
       const st = appState.studyTimer;
+      const nowMs = Date.now();
+      st.segments = Array.isArray(st.segments) ? st.segments : [];
       if (st.running) {
         st.accumulatedSec = getElapsedTimerSeconds();
+        if (st.startedAtMs) {
+          st.segments.push({ startMs: st.startedAtMs, endMs: nowMs });
+        }
         st.running = false;
         st.startedAtMs = null;
       } else {
+        if (!st.firstStartedAtMs) st.firstStartedAtMs = nowMs;
         st.running = true;
-        st.startedAtMs = Date.now();
+        st.startedAtMs = nowMs;
       }
       saveState();
       renderTimerView();
@@ -1604,20 +1899,32 @@
       const totalSec = getElapsedTimerSeconds();
       const mins = Math.max(1, Math.round(totalSec / 60));
       const now = new Date();
-      const startDt = new Date(now.getTime() - totalSec * 1000);
+      const nowMs = now.getTime();
+      const segs = Array.isArray(st.segments) ? st.segments.slice() : [];
+      if (st.running && st.startedAtMs) {
+        segs.push({ startMs: st.startedAtMs, endMs: nowMs });
+      }
+      const startDt = st.firstStartedAtMs
+        ? new Date(st.firstStartedAtMs)
+        : new Date(nowMs - totalSec * 1000);
       const fmtT = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
       st.logs = st.logs || [];
+      const todayStr = window.HSPC.getTodayLocalStr();
       st.logs.push({
         id: "st-" + Date.now(),
-        date: window.HSPC.getTodayLocalStr(),
+        date: todayStr,
         subject: st.subject,
         startTime: fmtT(startDt),
         endTime: fmtT(now),
-        minutes: mins
+        minutes: mins,
+        segments: segs
       });
+      timerViewDate = todayStr;
       st.running = false;
       st.startedAtMs = null;
+      st.firstStartedAtMs = null;
+      st.segments = [];
       st.accumulatedSec = 0;
       if (window.HSPC.IntradayEngine) {
         window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", mins, `순공 +${mins}m`);
@@ -1645,15 +1952,20 @@
       const m = parseInt($("timer-manual-mins").value || "0", 10) || 0;
       const totalMins = h * 60 + m;
       if (totalMins <= 0) return alert("추가할 시간 또는 분을 입력하세요.");
+      const now = new Date();
+      const startDt = new Date(now.getTime() - totalMins * 60000);
+      const fmtT = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      const todayStr = window.HSPC.getTodayLocalStr();
       appState.studyTimer.logs = appState.studyTimer.logs || [];
       appState.studyTimer.logs.push({
         id: "st-" + Date.now(),
-        date: window.HSPC.getTodayLocalStr(),
+        date: todayStr,
         subject: subj,
-        startTime: "직접입력",
-        endTime: "기록",
+        startTime: fmtT(startDt),
+        endTime: fmtT(now),
         minutes: totalMins
       });
+      timerViewDate = todayStr;
       $("timer-manual-hours").value = "";
       $("timer-manual-mins").value = "";
       if (window.HSPC.IntradayEngine) {
@@ -1663,6 +1975,54 @@
       renderTimerView();
       renderAll();
     });
+
+    // 타임라인 날짜 이동 및 편집/삭제 모달 바인딩
+    if ($("btn-tl-prev")) $("btn-tl-prev").addEventListener("click", () => { timerViewDate = shiftDateStr(timerViewDate, -1); renderTimerView(); });
+    if ($("btn-tl-next")) $("btn-tl-next").addEventListener("click", () => { timerViewDate = shiftDateStr(timerViewDate, 1); renderTimerView(); });
+    if ($("btn-tl-today")) $("btn-tl-today").addEventListener("click", () => { timerViewDate = window.HSPC.getTodayLocalStr(); renderTimerView(); });
+    if ($("tl-edit-start")) $("tl-edit-start").addEventListener("input", updateModalDurationPreview);
+    if ($("tl-edit-end")) $("tl-edit-end").addEventListener("input", updateModalDurationPreview);
+    if ($("btn-tl-close")) $("btn-tl-close").addEventListener("click", closeTimerLogModal);
+    if ($("btn-tl-cancel")) $("btn-tl-cancel").addEventListener("click", closeTimerLogModal);
+    if ($("timer-log-modal")) {
+      $("timer-log-modal").addEventListener("click", (e) => {
+        if (e.target === $("timer-log-modal")) closeTimerLogModal();
+      });
+    }
+    if ($("btn-tl-save")) {
+      $("btn-tl-save").addEventListener("click", () => {
+        if (!editingTimerLogId) return;
+        const log = (appState.studyTimer.logs || []).find((l) => l.id === editingTimerLogId);
+        if (!log) return closeTimerLogModal();
+        const sTime = $("tl-edit-start").value;
+        const eTime = $("tl-edit-end").value;
+        const sMin = parseHHMMToMin(sTime);
+        const eMin = parseHHMMToMin(eTime);
+        if (sMin === null || eMin === null) return alert("시작·종료 시간을 모두 입력하세요.");
+        const diff = eMin > sMin ? eMin - sMin : (1440 - sMin) + eMin;
+        if (diff <= 0) return alert("유효한 시간 범위를 입력하세요.");
+        log.subject = $("tl-edit-subj").value || log.subject;
+        log.startTime = sTime;
+        log.endTime = eTime;
+        log.minutes = diff;
+        delete log.segments;
+        closeTimerLogModal();
+        saveState();
+        renderTimerView();
+        renderAll();
+      });
+    }
+    if ($("btn-tl-delete")) {
+      $("btn-tl-delete").addEventListener("click", () => {
+        if (!editingTimerLogId) return;
+        if (!confirm("이 학습 세션을 삭제할까요?")) return;
+        appState.studyTimer.logs = (appState.studyTimer.logs || []).filter((l) => l.id !== editingTimerLogId);
+        closeTimerLogModal();
+        saveState();
+        renderTimerView();
+        renderAll();
+      });
+    }
 
     // 핵심 지표 사업부 탭 & 차트 팬
     document.querySelectorAll("#analytics-div-tabs .div-tab-btn").forEach((btn) => {
@@ -1731,9 +2091,38 @@
       renderAnalyticsView();
     });
 
-    // 천 단위 쉼표 입력
+    // 천 단위 쉼표 입력 + 모바일 ± 부호 전환 토글
     document.querySelectorAll(".comma-input").forEach((el) => el.addEventListener("input", () => formatCommaInputLive(el, false)));
-    document.querySelectorAll(".comma-signed").forEach((el) => el.addEventListener("input", () => formatCommaInputLive(el, true)));
+    document.querySelectorAll(".comma-signed").forEach((el) => {
+      el.addEventListener("input", () => formatCommaInputLive(el, true));
+      el.addEventListener("blur", () => {
+        const trimmed = String(el.value || "").trim();
+        if (trimmed === "-" || trimmed === "+") {
+          el.value = "";
+          syncSignButtonForInput(el);
+          syncDraftFromInputs();
+        }
+      });
+    });
+    document.querySelectorAll(".sign-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetEl = $(btn.dataset.signTarget);
+        if (!targetEl) return;
+        const cur = String(targetEl.value || "").trim();
+        if (cur === "") {
+          targetEl.value = "-";
+        } else if (cur.startsWith("-")) {
+          targetEl.value = "+" + cur.slice(1);
+        } else if (cur.startsWith("+")) {
+          targetEl.value = "-" + cur.slice(1);
+        } else {
+          targetEl.value = "-" + cur;
+        }
+        formatCommaInputLive(targetEl, true);
+        syncDraftFromInputs();
+        targetEl.focus();
+      });
+    });
 
     $("pm-date").addEventListener("change", () => { if ($("pm-date").value) loadDateIntoDraft($("pm-date").value); });
     $("pm-rerating-trigger").addEventListener("change", syncDraftFromInputs);
@@ -1788,7 +2177,7 @@
       const draft = JSON.parse(JSON.stringify(appState.activeDraft));
       draft.actuals.rnd.completedPages = draft.actuals.rnd.completedPages ?? 0;
       draft.actuals.rnd.studyMinutes = draft.actuals.rnd.studyMinutes ?? 0;
-      draft.actuals.healthcare.weightKg = draft.actuals.healthcare.weightKg ?? 68.8;
+      draft.actuals.healthcare.weightKg = draft.actuals.healthcare.weightKg ?? null;
       draft.actuals.healthcare.kcal = draft.actuals.healthcare.kcal ?? 0;
       draft.actuals.healthcare.carbG = draft.actuals.healthcare.carbG ?? 0;
       draft.actuals.healthcare.proteinG = draft.actuals.healthcare.proteinG ?? 0;
@@ -1801,7 +2190,7 @@
 
       const priorRecords = appState.dailyRecords.filter((r) => r.date < draft.date);
       const prevClose = priorRecords.length ? priorRecords[priorRecords.length - 1].market.close : latest.market.close;
-      const sim = Engine.simulateDailyMarket(draft, prevClose, appState.weeklyGuidance, appState.company);
+      const sim = Engine.simulateDailyMarket(draft, prevClose, appState.weeklyGuidance, appState.company, priorRecords);
 
       // 장중 5분봉 고가/저가와 마감 확정치 정합성 통합
       if (appState.intraday && appState.intraday.date === draft.date) {
@@ -1962,46 +2351,7 @@
       renderCalendar();
     });
 
-    // 설정: 과거 체중/인바디 병합 & JSON 백업
-    $("weight-import-file").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => ($("weight-import-text").value = reader.result);
-      reader.readAsText(file, "utf-8");
-    });
-    $("btn-run-weight-import").addEventListener("click", () => {
-      const raw = $("weight-import-text").value;
-      if (!raw.trim()) return;
-      const imported = PerfCharts.parseWeightImportText(raw);
-      if (!imported.length) return alert("유효한 날짜/체중 데이터를 찾지 못했습니다.");
-      const map = new Map((appState.externalWeightHistory || []).map((i) => [i.date, i.weightKg]));
-      imported.forEach((i) => map.set(i.date, i.weightKg));
-      appState.externalWeightHistory = Array.from(map.entries()).map(([date, weightKg]) => ({ date, weightKg })).sort((a, b) => a.date.localeCompare(b.date));
-      saveState();
-      alert(`${imported.length}건의 체중 기록이 병합되었습니다.`);
-    });
-
-    $("btn-run-inbody-import").addEventListener("click", () => {
-      const raw = $("inbody-import-text").value.trim();
-      if (!raw) return;
-      const map = new Map((appState.inbodySeries || []).map((i) => [i.date, i]));
-      let added = 0;
-      raw.split(/\r?\n/).forEach((line) => {
-        const dm = line.match(/(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
-        if (!dm) return;
-        const date = `${dm[1]}-${dm[2].padStart(2, "0")}-${dm[3].padStart(2, "0")}`;
-        const nums = line.replace(dm[0], "").match(/(\d+(?:\.\d+)?)/g);
-        if (nums && nums.length >= 3) {
-          map.set(date, { date, muscleKg: parseFloat(nums[0]), fatKg: parseFloat(nums[1]), fatPct: parseFloat(nums[2]) });
-          added += 1;
-        }
-      });
-      if (!added) return alert("유효한 인바디 행(날짜, 골격근, 체지방량, 체지방률)을 찾지 못했습니다.");
-      appState.inbodySeries = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
-      saveState();
-      alert(`${added}건의 인바디 기록이 병합되었습니다.`);
-    });
+    // 설정: JSON 백업/복구 (과거 데이터 일괄 가져오기 제거됨)
 
     $("btn-export-json").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(appState, null, 2)], { type: "application/json" });

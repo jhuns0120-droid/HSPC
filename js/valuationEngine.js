@@ -87,7 +87,7 @@ window.HSPC.Engine = (function () {
         const missingFields = [];
         if (partial) {
           const a = partial.actuals;
-          if (a.rnd.completedPages === null || a.rnd.completedPages === undefined) missingFields.push("R&D 페이지");
+          if (a.rnd.completedPages === null || a.rnd.completedPages === undefined) missingFields.push("R&D 단위");
           if (a.rnd.studyMinutes === null || a.rnd.studyMinutes === undefined) missingFields.push("순공시간");
           if (a.finance.stockDelta === null || a.finance.stockDelta === undefined) missingFields.push("주식변동");
           missingFields.push("주가 미확정");
@@ -130,6 +130,10 @@ window.HSPC.Engine = (function () {
     if (dow === 0) {
       return "WEEKLY_EARNINGS";
     }
+    // 주간 실적발표 D-1 증권가 예상치(컨센서스) 발행일 (매주 금요일)
+    if (dow === 5) {
+      return "FRIDAY_CONSENSUS";
+    }
     return "NONE";
   }
 
@@ -164,13 +168,16 @@ window.HSPC.Engine = (function () {
         ? "MONTHLY_RERATING"
         : resolvedTrigger === "QUARTERLY_EARNINGS"
         ? "QUARTERLY_RERATING"
+        : resolvedTrigger === "FRIDAY_CONSENSUS"
+        ? "CONSENSUS_PREVIEW"
         : "DAILY_FROZEN";
 
-    const modeCfg = C.SENSITIVITY_MODES[modeKey];
+    const modeCfg = C.SENSITIVITY_MODES[modeKey] || C.SENSITIVITY_MODES.DAILY_FROZEN;
     let reRatingGapPct = 0;
     if (modeKey === "WEEKLY_RERATING") reRatingGapPct = 0.012;
     if (modeKey === "MONTHLY_RERATING") reRatingGapPct = 0.032;
     if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = 0.055;
+    if (modeKey === "CONSENSUS_PREVIEW") reRatingGapPct = 0.002;
 
     const totalGapPct = clamp(sleepGapPct + buybackGapPct + reRatingGapPct, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     const expectedOpen = roundTick10(prevClose * (1 + totalGapPct));
@@ -187,7 +194,7 @@ window.HSPC.Engine = (function () {
     if (modeKey !== "DAILY_FROZEN") {
       watchPoints.push(`상위 시간단위 특례 발동 [${modeCfg.label}] — 평시 일간 동결 해제`);
     }
-    watchPoints.push(`R&D 가이던스 ${draft.actuals.rnd.guidancePages || 0}p (순공시간 목표 우선)`);
+    watchPoints.push(`R&D 가이던스 ${draft.actuals.rnd.guidancePages || 0}단위`);
 
     return {
       expectedOpen,
@@ -290,18 +297,255 @@ window.HSPC.Engine = (function () {
     };
   }
 
-  // 3. S&P Net-Zero 수급 생성기
-  function generateOrderFlow(dateStr, closeChangePct, infraShock, buybackShares, seedSalt) {
+  // 2.5 공용 기술적 지표 시그널 계산기 (이평선 5/21/55/120 · BB(20,2) · 일목 구름대 · RSI(20))
+  function calcMean(arr, endIdx, period) {
+    if (endIdx < period - 1) return null;
+    let sum = 0;
+    for (let i = endIdx - period + 1; i <= endIdx; i++) sum += arr[i];
+    return sum / period;
+  }
+
+  function evaluateTechnicalSignal(bars) {
+    const empty = { score: 0, volMult: 1.0, tags: [], insideCloud: false };
+    if (!Array.isArray(bars) || bars.length < 6) return empty;
+    const len = bars.length;
+    const lastIdx = len - 1;
+    const closes = bars.map((b) => Number(b.close || 0));
+    const close = closes[lastIdx];
+    if (!close || close <= 0) return empty;
+
+    let score = 0;
+    let volMult = 1.0;
+    const tags = [];
+    let insideCloud = false;
+
+    // (1) 이평선 정배열/역배열, 골든/데드크로스, MA21·MA55 지지/저항
+    const ma5 = calcMean(closes, lastIdx, 5);
+    const ma21 = calcMean(closes, lastIdx, Math.min(21, len));
+    const ma55 = len >= 55 ? calcMean(closes, lastIdx, 55) : null;
+
+    if (ma5 !== null && ma21 !== null && ma55 !== null) {
+      if (ma5 > ma21 && ma21 > ma55) {
+        score += 0.25;
+        tags.push("이평 정배열");
+      } else if (ma5 < ma21 && ma21 < ma55) {
+        score -= 0.25;
+        tags.push("이평 역배열");
+      }
+    } else if (ma5 !== null && ma21 !== null) {
+      score += ma5 > ma21 ? 0.12 : -0.12;
+    }
+
+    // 최근 3봉 이내 골든크로스 / 데드크로스
+    if (len >= 24) {
+      for (let k = Math.max(21, lastIdx - 2); k <= lastIdx; k++) {
+        const cur5 = calcMean(closes, k, 5);
+        const cur21 = calcMean(closes, k, 21);
+        const prev5 = calcMean(closes, k - 1, 5);
+        const prev21 = calcMean(closes, k - 1, 21);
+        if (cur5 !== null && cur21 !== null && prev5 !== null && prev21 !== null) {
+          if (prev5 <= prev21 && cur5 > cur21) {
+            score += 0.30;
+            volMult += 0.35;
+            tags.push("골든크로스");
+            break;
+          }
+          if (prev5 >= prev21 && cur5 < cur21) {
+            score -= 0.30;
+            volMult += 0.35;
+            tags.push("데드크로스");
+            break;
+          }
+        }
+      }
+    }
+
+    if (ma21 !== null && Math.abs(close - ma21) / ma21 <= 0.0025) {
+      score += close >= ma21 ? 0.12 : -0.12;
+      tags.push(close >= ma21 ? "MA21 지지" : "MA21 저항");
+    } else if (ma55 !== null && Math.abs(close - ma55) / ma55 <= 0.0025) {
+      score += close >= ma55 ? 0.12 : -0.12;
+      tags.push(close >= ma55 ? "MA55 지지" : "MA55 저항");
+    }
+
+    // (2) BB(20,2) 스퀴즈 돌파 & RSI(20) 과열/과매도 되돌림
+    if (len >= 20) {
+      const mean20 = calcMean(closes, lastIdx, 20);
+      let sq = 0;
+      for (let i = lastIdx - 19; i <= lastIdx; i++) sq += (closes[i] - mean20) * (closes[i] - mean20);
+      const std20 = Math.sqrt(sq / 20);
+      const upper = mean20 + 2 * std20;
+      const lower = mean20 - 2 * std20;
+      const bw = mean20 > 0 ? (upper - lower) / mean20 : 0;
+
+      // 최근 5봉 평균 밴드폭으로 스퀴즈 판별
+      let squeezed = false;
+      if (len >= 25) {
+        let bwSum = 0;
+        for (let k = lastIdx - 5; k < lastIdx; k++) {
+          const m = calcMean(closes, k, 20);
+          let q = 0;
+          for (let j = k - 19; j <= k; j++) q += (closes[j] - m) * (closes[j] - m);
+          const s = Math.sqrt(q / 20);
+          bwSum += m > 0 ? (4 * s) / m : 0;
+        }
+        squeezed = bwSum / 5 < 0.012;
+      }
+
+      // RSI(20) 근사
+      let gains = 0;
+      let losses = 0;
+      for (let i = lastIdx - 19; i <= lastIdx; i++) {
+        const d = closes[i] - closes[i - 1];
+        if (d > 0) gains += d;
+        else losses -= d;
+      }
+      const rsi = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+
+      if (squeezed && close > upper) {
+        score += 0.25;
+        volMult += 0.40;
+        tags.push("BB 상단 돌파");
+      } else if (squeezed && close < lower) {
+        score -= 0.25;
+        volMult += 0.40;
+        tags.push("BB 하단 이탈");
+      } else if (close > upper && rsi > 72) {
+        score -= 0.22;
+        tags.push("과열 차익매도");
+      } else if (close < lower && rsi < 28) {
+        score += 0.22;
+        tags.push("과매도 반발");
+      }
+    }
+
+    // (3) 일목균형표 구름대 지지·저항·돌파
+    if (len >= 26) {
+      const midHL = (endI, lb) => {
+        const startI = Math.max(0, endI - lb + 1);
+        let hi = -Infinity;
+        let lo = Infinity;
+        for (let k = startI; k <= endI; k++) {
+          if (bars[k].high > hi) hi = bars[k].high;
+          if (bars[k].low < lo) lo = bars[k].low;
+        }
+        return (hi + lo) / 2;
+      };
+      const shift = Math.min(26, Math.max(8, Math.floor(len * 0.45)));
+      const srcIdx = Math.max(8, lastIdx - shift);
+      const span1 = (midHL(srcIdx, 9) + midHL(srcIdx, Math.min(26, srcIdx + 1))) / 2;
+      const span2 = midHL(srcIdx, Math.min(52, srcIdx + 1));
+      const cloudTop = Math.max(span1, span2);
+      const cloudBot = Math.min(span1, span2);
+      if (close > cloudTop) {
+        score += 0.20;
+        tags.push("구름 상단 안착");
+      } else if (close < cloudBot) {
+        score -= 0.20;
+        tags.push("구름 하단 이탈");
+      } else {
+        insideCloud = true;
+        volMult = Math.max(0.8, volMult - 0.12);
+        tags.push("구름대 횡보");
+      }
+    }
+
+    return {
+      score: clamp(Number(score.toFixed(3)), -1, 1),
+      volMult: clamp(Number(volMult.toFixed(2)), 0.75, 2.2),
+      tags,
+      insideCloud
+    };
+  }
+
+  // 2.6 금요일 주간실적발표 D-1 예상치(컨센서스) 서프라이즈 평가기
+  function evaluateFridayConsensus(weekRecords, draft, weeklyGuidance) {
+    const wg = weeklyGuidance || {};
+    const targetStudy = Number(wg.rnd?.targetStudyMinutes || 1200);
+    const targetPages = Number(wg.rnd?.targetPages || 270);
+    const targetVol = Number(wg.healthcare?.targetWeeklyVolumeKg || 55000);
+    const targetReg = Number(wg.infra?.minRegularity || 50);
+
+    let studySum = 0;
+    let pageSum = 0;
+    let volSum = 0;
+    let regSum = 0;
+    let regCnt = 0;
+
+    (weekRecords || []).forEach((r) => {
+      if (!r || !r.actuals) return;
+      studySum += Number(r.actuals.rnd?.studyMinutes || 0);
+      pageSum += Number(r.actuals.rnd?.completedPages || 0);
+      volSum += Number(r.actuals.healthcare?.volumeKg || 0);
+      if ((r.actuals.infra?.regularityScore || 0) > 0) {
+        regSum += Number(r.actuals.infra.regularityScore);
+        regCnt += 1;
+      }
+    });
+    if (draft && draft.actuals) {
+      studySum += Number(draft.actuals.rnd?.studyMinutes || 0);
+      pageSum += Number(draft.actuals.rnd?.completedPages || 0);
+      volSum += Number(draft.actuals.healthcare?.volumeKg || 0);
+      if ((draft.actuals.infra?.regularityScore || 0) > 0) {
+        regSum += Number(draft.actuals.infra.regularityScore);
+        regCnt += 1;
+      }
+    }
+
+    const elapsedRatio = 5 / 7; // 금요일 기준 경과 기대치
+    const studyProg = studySum / Math.max(1, targetStudy * elapsedRatio);
+    const pageProg = pageSum / Math.max(1, targetPages * elapsedRatio);
+    const volProg = volSum / Math.max(1, targetVol * elapsedRatio);
+    const regProg = regCnt > 0 ? (regSum / regCnt) / Math.max(1, targetReg) : 0.95;
+
+    const progressRatio = studyProg * 0.45 + pageProg * 0.20 + volProg * 0.20 + regProg * 0.15;
+    const surpriseScore = clamp((progressRatio - 0.95) * 1.4, -1, 1);
+
+    let verdict = "INLINE";
+    let label = "예상치 부합";
+    let ticks = 1;
+    let volBoost = 2500;
+    if (progressRatio >= 1.05) {
+      verdict = "UP";
+      label = "예상치 상향";
+      ticks = Math.min(6, Math.max(3, Math.round(3 + (progressRatio - 1.05) * 10)));
+      volBoost = 5500;
+    } else if (progressRatio < 0.85) {
+      verdict = "DOWN";
+      label = "예상치 하향";
+      ticks = -Math.min(6, Math.max(3, Math.round(3 + (0.85 - progressRatio) * 10)));
+      volBoost = 5000;
+    } else {
+      ticks = progressRatio >= 0.95 ? 2 : -1;
+    }
+
+    return {
+      progressRatio: Number(progressRatio.toFixed(3)),
+      surpriseScore: Number(surpriseScore.toFixed(3)),
+      verdict,
+      label,
+      ticks,
+      volBoost
+    };
+  }
+
+  // 3. S&P Net-Zero 수급 생성기 (기술적 추세추종 성향 연동)
+  function generateOrderFlow(dateStr, closeChangePct, infraShock, buybackShares, seedSalt, techSignal) {
     const r1 = seededPseudoRandom(dateStr + "-vol-" + seedSalt);
     const r2 = seededPseudoRandom(dateStr + "-inst-" + seedSalt);
     const r3 = seededPseudoRandom(dateStr + "-for-" + seedSalt);
 
-    const baseVol = 480000 + Math.abs(closeChangePct) * 65000 + r1 * 180000;
+    const tScore = techSignal ? techSignal.score : 0;
+    const tVolMult = techSignal ? techSignal.volMult : 1.0;
+
+    const baseVol = (480000 + Math.abs(closeChangePct) * 65000 + r1 * 180000) * tVolMult;
     const volume = Math.max(310013, avoidDoubleZero(baseVol));
 
     const trendDir = closeChangePct >= 0 ? 1 : -1;
-    const inst = avoidDoubleZero(trendDir * (45000 + Math.abs(closeChangePct) * 32000 + r2 * 60000));
-    const foreign = avoidDoubleZero((infraShock ? -1 : trendDir) * (25000 + Math.abs(closeChangePct) * 18000 + r3 * 35000));
+    const instBias = 1 + tScore * 0.35 * trendDir;
+    const forBias = 1 + tScore * 0.25 * trendDir;
+    const inst = avoidDoubleZero(trendDir * (45000 + Math.abs(closeChangePct) * 32000 + r2 * 60000) * Math.max(0.4, instBias));
+    const foreign = avoidDoubleZero((infraShock ? -1 : trendDir) * (25000 + Math.abs(closeChangePct) * 18000 + r3 * 35000) * Math.max(0.4, forBias));
     const otherCorp = buybackShares > 0 ? avoidDoubleZero(buybackShares + (r1 > 0.5 ? 213 : -187)) : 0;
 
     let retail = -(inst + foreign + otherCorp);
@@ -319,13 +563,28 @@ window.HSPC.Engine = (function () {
     };
   }
 
-  // 4. 일간 OHLCV 시뮬레이션
-  function simulateDailyMarket(draft, prevClose, weeklyGuidance, company) {
+  // 4. 일간 OHLCV 시뮬레이션 (펀더멘털 우선 + 기술적 추세추종 ±25% + 금요일 D-1 컨센서스 선반영)
+  function simulateDailyMarket(draft, prevClose, weeklyGuidance, company, priorRecords = []) {
     const pre = evaluatePreMarket(draft, prevClose, weeklyGuidance, company);
     const divEval = scoreDivisions(draft.actuals, weeklyGuidance);
     const modeCfg = pre.modeCfg;
 
+    const techSignal = Array.isArray(priorRecords) && priorRecords.length >= 6
+      ? evaluateTechnicalSignal(priorRecords.map((r) => r.market).filter(Boolean))
+      : { score: 0, volMult: 1.0, tags: [], insideCloud: false };
+
     let targetReturnPct = divEval.totalScore * modeCfg.maxMovePct;
+    // 기술적 지표 추세추종 바이어스 (펀더멘털이 주, 기술적 가중 최대 ±25% 한도)
+    const techBias = clamp(techSignal.score * modeCfg.maxMovePct * 0.25, -modeCfg.maxMovePct * 0.25, modeCfg.maxMovePct * 0.25);
+    targetReturnPct = clamp(targetReturnPct + techBias, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+
+    // 금요일 D-1 예상치 프리뷰 선반영 (±0.6% 한도)
+    if (pre.modeKey === "CONSENSUS_PREVIEW") {
+      const fri = evaluateFridayConsensus((priorRecords || []).slice(-4), draft, weeklyGuidance);
+      const previewDelta = clamp(fri.surpriseScore * 0.006, -0.006, 0.006);
+      targetReturnPct = clamp(targetReturnPct + previewDelta, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+    }
+
     if (divEval.infraShock && pre.modeKey === "DAILY_FROZEN") {
       targetReturnPct = Math.min(targetReturnPct, -0.008) - 0.005;
     }
@@ -349,11 +608,12 @@ window.HSPC.Engine = (function () {
 
     const remainingBuyback = Math.max(0, company.buyback.totalLimit - company.buyback.executedAmount);
     const plannedBuybackShares = remainingBuyback > 0 ? company.buyback.dailyPlannedShares : 0;
-    const flowData = generateOrderFlow(draft.date, changePct, divEval.infraShock, plannedBuybackShares, String(close));
+    const flowData = generateOrderFlow(draft.date, changePct, divEval.infraShock, plannedBuybackShares, String(close), techSignal);
 
     return {
       preMarket: pre,
       divisionEval: divEval,
+      techSignal,
       market: {
         open, high, low, close, prevClose, change, changePct,
         volume: flowData.volume,
@@ -498,6 +758,8 @@ window.HSPC.Engine = (function () {
     computeSleepRegularityFromSlots,
     detectMissingEntries,
     evaluatePreMarket,
+    evaluateTechnicalSignal,
+    evaluateFridayConsensus,
     scoreDivisions,
     simulateDailyMarket,
     computeWeeklyFinancials

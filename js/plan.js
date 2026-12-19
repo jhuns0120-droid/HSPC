@@ -42,6 +42,7 @@ window.HSPC.PlanController = (function () {
   let activeW = "W51";
   let activePillarFilter = "all";
   let activeWeekOnly = false;
+  let openPartialKey = null; // `${taskId}|${dayShort}`
   const collapsedIds = new Set();
   let linkSource = null; // { level: "Q"|"M", id, text }
   let hooks = null;
@@ -72,8 +73,20 @@ window.HSPC.PlanController = (function () {
       const pct = Math.min(100, Math.round((closed / item.targetVal) * 100));
       return { label: `${(closed / 100000000).toFixed(1)}억/40억`, pct, detail: `확정 누적 매출 ${(closed / 100000000).toFixed(2)}억원 / 목표 40억원 (${pct}%)` };
     }
-    if (item.liveKey === "weight" && latestRec) {
-      const cur = latestRec.actuals?.healthcare?.weightKg || 68.8;
+    if (item.liveKey === "weight") {
+      const recs = state.dailyRecords || [];
+      let cur = 0;
+      for (let i = recs.length - 1; i >= 0; i--) {
+        const w = Number(recs[i]?.actuals?.healthcare?.weightKg || 0);
+        if (w > 0) { cur = w; break; }
+      }
+      if (!cur && Array.isArray(state.externalWeightHistory)) {
+        for (let i = state.externalWeightHistory.length - 1; i >= 0; i--) {
+          const w = Number(state.externalWeightHistory[i]?.weightKg || 0);
+          if (w > 0) { cur = w; break; }
+        }
+      }
+      if (!cur) return null;
       const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
       return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 체중 ${cur.toFixed(1)}kg / 목표 ${item.targetVal}kg` };
     }
@@ -244,6 +257,176 @@ window.HSPC.PlanController = (function () {
     return 0;
   }
 
+  function hasDailyLogs(task) {
+    if (!task || !task.dailyLogs || typeof task.dailyLogs !== "object") return false;
+    return Object.values(task.dailyLogs).some((v) => Number(v) > 0);
+  }
+
+  function getTaskDoneUnits(task) {
+    if (!task) return 0;
+    const est = getNodeEstPages(task);
+    if (hasDailyLogs(task)) {
+      const sum = Object.values(task.dailyLogs).reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0);
+      return est > 0 ? Math.min(est, sum) : sum;
+    }
+    if (task.done) return est;
+    const du = Math.max(0, Math.round(Number(task.doneUnits) || 0));
+    return est > 0 ? Math.min(est, du) : du;
+  }
+
+  function getTaskRemainingUnits(task) {
+    const est = getNodeEstPages(task);
+    if (est <= 0) return 0;
+    return Math.max(0, est - getTaskDoneUnits(task));
+  }
+
+  function syncTaskDoneFlag(task) {
+    if (!task) return;
+    const est = getNodeEstPages(task);
+    const doneU = getTaskDoneUnits(task);
+    task.doneUnits = doneU;
+    if (est > 0) {
+      task.done = doneU >= est;
+    }
+  }
+
+  function getNextDayShort(dayShort) {
+    const idx = DAY_ORDER.indexOf(dayShort);
+    if (idx < 0 || idx >= DAY_ORDER.length - 1) return null;
+    return DAY_ORDER[idx + 1];
+  }
+
+  function getTaskRenderDays(task) {
+    const out = new Set(parseDayHint(task.dayHint));
+    if (task && task.dailyLogs && typeof task.dailyLogs === "object") {
+      Object.entries(task.dailyLogs).forEach(([d, v]) => {
+        if (DAY_ORDER.includes(d) && Number(v) > 0) out.add(d);
+      });
+    }
+    return DAY_ORDER.filter((d) => out.has(d));
+  }
+
+  function getDayUnitStats(task, dayShort) {
+    const est = getNodeEstPages(task);
+    const logged = Math.max(0, Math.round(Number(task.dailyLogs && task.dailyLogs[dayShort]) || 0));
+    const rem = getTaskRemainingUnits(task);
+    const renderDays = getTaskRenderDays(task);
+    const hintDays = parseDayHint(task.dayHint);
+    const activeTargetDay = hintDays.length ? hintDays[hintDays.length - 1] : (renderDays.length ? renderDays[renderDays.length - 1] : dayShort);
+
+    if (est <= 0) {
+      return {
+        est: 0,
+        logged: 0,
+        remaining: 0,
+        dayDone: task.done ? 1 : 0,
+        dayTarget: 0,
+        isCarryOverSource: false,
+        isPartialDone: false,
+        isDayDone: !!task.done
+      };
+    }
+
+    // 기수행 기록이 있고 잔여분이 다른 요일에 배정된 경우 -> 이중 집계 방지
+    const isCarryOverSource = logged > 0 && rem > 0 && dayShort !== activeTargetDay && renderDays.includes(activeTargetDay);
+    if (isCarryOverSource) {
+      return {
+        est,
+        logged,
+        remaining: rem,
+        dayDone: logged,
+        dayTarget: logged,
+        isCarryOverSource: true,
+        isPartialDone: true,
+        isDayDone: true
+      };
+    }
+
+    // 아직 dailyLogs가 없는 구버전 완료 과제 호환
+    if (!hasDailyLogs(task) && task.done) {
+      const share = hintDays.length > 1 ? Math.round(est / hintDays.length) : est;
+      return {
+        est,
+        logged: share,
+        remaining: 0,
+        dayDone: share,
+        dayTarget: share,
+        isCarryOverSource: false,
+        isPartialDone: false,
+        isDayDone: true
+      };
+    }
+
+    // 현재 요일이 잔여분 배정 대상 요일인 경우
+    const dayTarget = dayShort === activeTargetDay ? logged + rem : (logged > 0 ? logged : rem);
+    const isDayDone = task.done || (rem === 0 && logged > 0) || (logged > 0 && rem > 0 && dayShort !== activeTargetDay);
+    const isPartialDone = logged > 0 && rem > 0;
+    return {
+      est,
+      logged,
+      remaining: rem,
+      dayDone: logged,
+      dayTarget,
+      isCarryOverSource: false,
+      isPartialDone,
+      isDayDone
+    };
+  }
+
+  function getMonthsForQuarter(year, qKey) {
+    const out = (Q_MONTHS[qKey] || Q_MONTHS.Q1).map((mm) => `${year}-${mm}`);
+    if (String(year) === "2027" && qKey === "Q1") {
+      out.unshift("2026-12");
+    }
+    return out;
+  }
+
+  function computeWeekUnitKpi(wList) {
+    const list = Array.isArray(wList) ? wList : [];
+    const totalU = list.reduce((s, w) => s + getNodeEstPages(w), 0);
+    const doneU = list.reduce((s, w) => s + getTaskDoneUnits(w), 0);
+    const doneCnt = list.filter((w) => w.done).length;
+    if (totalU > 0) {
+      const pct = Math.min(100, Math.round((doneU / totalU) * 100));
+      return { pct, doneU, totalU, doneCnt, totalCnt: list.length, hasUnits: true, text: `${pct}% (${doneU.toLocaleString()}/${totalU.toLocaleString()}단위)` };
+    }
+    const pct = list.length ? Math.round((doneCnt / list.length) * 100) : 0;
+    return { pct, doneU: 0, totalU: 0, doneCnt, totalCnt: list.length, hasUnits: false, text: `${pct}% (${doneCnt}/${list.length})` };
+  }
+
+  function computeMonthUnitKpi(plan, monthKey) {
+    const weeksObj = (plan.cascade && plan.cascade.weeks) || {};
+    const prefix = `${monthKey}-`;
+    const allW = [];
+    Object.entries(weeksObj).forEach(([wk, list]) => {
+      if (wk.startsWith(prefix) && Array.isArray(list)) allW.push(...list);
+    });
+    const wKpi = computeWeekUnitKpi(allW);
+    if (wKpi.hasUnits) return wKpi;
+    const mList = (plan.cascade && plan.cascade.months && plan.cascade.months[monthKey]) || [];
+    const doneCnt = mList.filter((m) => m.done).length;
+    const pct = mList.length ? Math.round((doneCnt / mList.length) * 100) : 0;
+    return { pct, doneU: 0, totalU: 0, doneCnt, totalCnt: mList.length, hasUnits: false, text: `${pct}% (${doneCnt}/${mList.length})` };
+  }
+
+  function computeQuarterUnitKpi(plan, qKey) {
+    const months = getMonthsForQuarter(plan.year || activeYear, qKey);
+    const weeksObj = (plan.cascade && plan.cascade.weeks) || {};
+    const allW = [];
+    months.forEach((mk) => {
+      const prefix = `${mk}-`;
+      Object.entries(weeksObj).forEach(([wk, list]) => {
+        if (wk.startsWith(prefix) && Array.isArray(list)) allW.push(...list);
+      });
+    });
+    const wKpi = computeWeekUnitKpi(allW);
+    if (wKpi.hasUnits) return wKpi;
+    const qList = (plan.cascade && plan.cascade.quarters && plan.cascade.quarters[qKey]) || [];
+    const doneCnt = qList.filter((q) => q.done).length;
+    const pct = qList.length ? Math.round((doneCnt / qList.length) * 100) : 0;
+    return { pct, doneU: 0, totalU: 0, doneCnt, totalCnt: qList.length, hasUnits: false, text: `${pct}% (${doneCnt}/${qList.length})` };
+  }
+
   function computeNodeMetrics(qList, mList, wList) {
     const metrics = new Map();
     wList.forEach((w) => {
@@ -258,7 +441,7 @@ window.HSPC.PlanController = (function () {
       if (children.length > 0) {
         const totalP = children.reduce((s, c) => s + getNodeEstPages(c), 0);
         if (totalP > 0) {
-          const doneP = children.reduce((s, c) => s + (c.done ? getNodeEstPages(c) : 0), 0);
+          const doneP = children.reduce((s, c) => s + getTaskDoneUnits(c), 0);
           const pct = Math.min(100, Math.round((doneP / totalP) * 100));
           metrics.set(m.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false, doneP, totalP });
         } else {
@@ -420,7 +603,7 @@ window.HSPC.PlanController = (function () {
         <div class="pt-kpi-bar"><div class="pt-kpi-fill" style="width:${met.pct}%;background:${divInfo.color};"></div></div>` : ""}
         ${level === "W" ? (() => {
           const ep = getNodeEstPages(node);
-          const du = Number(node.doneUnits) || 0;
+          const du = getTaskDoneUnits(node);
           const progHtml = du > 0 && !node.done
             ? `<span class="badge badge-info tabular" style="font-size:10px;padding:1px 5px;margin-left:4px;">진행 ${du}${ep > 0 ? "/" + ep : ""}단위</span>`
             : "";
@@ -574,6 +757,19 @@ window.HSPC.PlanController = (function () {
 
     if (act === "toggle") {
       node.done = !!checked;
+      if (level === "W" && getNodeEstPages(node) > 0) {
+        if (node.done) {
+          const days = parseDayHint(node.dayHint);
+          const targetDay = days.length ? days[days.length - 1] : DAY_ORDER[new Date().getDay()];
+          node.dailyLogs = node.dailyLogs || {};
+          const otherSum = Object.entries(node.dailyLogs).reduce((s, [d, v]) => d === targetDay ? s : s + Math.max(0, Number(v) || 0), 0);
+          node.dailyLogs[targetDay] = Math.max(0, getNodeEstPages(node) - otherSum);
+          node.doneUnits = getNodeEstPages(node);
+        } else {
+          node.dailyLogs = {};
+          node.doneUnits = 0;
+        }
+      }
       if (hooks && typeof hooks.onTaskToggle === "function") {
         hooks.onTaskToggle(node, node.done);
       }
@@ -704,16 +900,16 @@ window.HSPC.PlanController = (function () {
       : 0;
     const doneManda = items.filter((it) => Number(it.progress || 0) >= 100).length;
 
-    const qList = plan.cascade?.quarters?.[activeQ] || [];
-    const mList = plan.cascade?.months?.[activeM] || [];
+    const qKpi = computeQuarterUnitKpi(plan, activeQ);
+    const mKpi = computeMonthUnitKpi(plan, activeM);
     const wList = plan.cascade?.weeks?.[`${activeM}-${activeW}`] || [];
-    const ratio = (arr) => arr.length ? `${Math.round((arr.filter((x) => x.done).length / arr.length) * 100)}% (${arr.filter((x) => x.done).length}/${arr.length})` : "0% (0/0)";
+    const wKpi = computeWeekUnitKpi(wList);
 
     bar.innerHTML = `
-      <div class="plan-stat-card"><div class="plan-stat-label">${plan.year} 만다라트 달성률</div><div class="plan-stat-val">${avgManda}% <span style="font-size:12px;font-weight:400;color:var(--text-muted);">(${doneManda}/${items.length})</span></div></div>
-      <div class="plan-stat-card"><div class="plan-stat-label">${activeQ} 분기 완료율</div><div class="plan-stat-val">${ratio(qList)}</div></div>
-      <div class="plan-stat-card"><div class="plan-stat-label">${activeM} 월간 완료율</div><div class="plan-stat-val">${ratio(mList)}</div></div>
-      <div class="plan-stat-card"><div class="plan-stat-label">${activeW} 주간 완료율</div><div class="plan-stat-val">${ratio(wList)}</div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${plan.year} 만다라트</div><div class="plan-stat-val">${avgManda}% <span style="font-size:12px;font-weight:400;color:var(--text-muted);">(${doneManda}/${items.length})</span></div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeQ} 분기 KPI</div><div class="plan-stat-val">${qKpi.text}</div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeM} 월간 KPI</div><div class="plan-stat-val">${mKpi.text}</div></div>
+      <div class="plan-stat-card"><div class="plan-stat-label">${activeW} 주간 KPI</div><div class="plan-stat-val">${wKpi.text}</div></div>
     `;
   }
 
@@ -751,12 +947,13 @@ window.HSPC.PlanController = (function () {
     const fallbackDays = ["월", "화", "수", "목", "금", "토"]; // 일요일은 아르바이트 고정
     let fbIdx = 0;
     (wList || []).forEach((task) => {
-      const days = parseDayHint(task.dayHint);
+      const days = getTaskRenderDays(task);
       if (days.length > 0) {
         days.forEach((d) => { if (byDay[d]) byDay[d].push(task); });
       } else {
         const d = fallbackDays[fbIdx % fallbackDays.length];
         fbIdx++;
+        task.dayHint = d;
         byDay[d].push(task);
       }
     });
@@ -809,70 +1006,81 @@ window.HSPC.PlanController = (function () {
     const mLabel = activeM === "2026-12" ? "2026년 12월" : `${activeM.slice(0, 4)}년 ${parseInt(activeM.slice(5, 7), 10)}월`;
     const wLabel = activeW.replace("W", "") + "주차";
     const heading = $("plan-daily-heading");
-    if (heading) heading.textContent = `${mLabel} · ${wLabel} 일간 실행 가이드`;
+    if (heading) heading.textContent = `${mLabel} · ${wLabel} 일간 가이드`;
 
     // 오늘의 핵심 액션 히어로
     const todayTpl = tpl.find((d) => d.short === todayShort) || tpl[0];
     const todayTasks = byDay[todayShort] || [];
-    const doneToday = todayTasks.filter((t) => t.done).length;
-    const totalUnits = todayTasks.reduce((s, t) => s + getNodeEstPages(t), 0);
+    const todayStatsList = todayTasks.map((t) => ({ t, ds: getDayUnitStats(t, todayShort) }));
+    const doneToday = todayStatsList.filter((x) => x.ds.isDayDone).length;
+    const todayDoneUnits = todayStatsList.reduce((s, x) => s + x.ds.dayDone, 0);
+    const todayTargetUnits = todayStatsList.reduce((s, x) => s + x.ds.dayTarget, 0);
 
     hero.innerHTML = `
       <div class="daily-hero-head">
         <div>
-          <span class="badge badge-info" style="margin-right:6px;">오늘 · ${todayTpl ? todayTpl.label : todayShort + "요일"}</span>
-          <strong>오늘 집중해야 할 핵심 액션</strong>
+          <span class="badge badge-info" style="margin-right:6px;">${todayTpl ? todayTpl.label : todayShort + "요일"}</span>
+          <strong>오늘 핵심 액션</strong>
         </div>
-        <span class="tabular" style="font-size:13px;color:var(--text-secondary);">완료 <strong>${doneToday}/${todayTasks.length}</strong>${totalUnits > 0 ? ` · ${totalUnits}단위` : ""}</span>
+        <span class="tabular" style="font-size:13px;color:var(--text-secondary);"><strong>${doneToday}/${todayTasks.length}</strong>${todayTargetUnits > 0 ? ` · ${todayDoneUnits}/${todayTargetUnits}단위` : ""}</span>
       </div>
       <div class="daily-hero-tasks">
         ${todayTasks.length
-          ? todayTasks.map((t) => {
+          ? todayStatsList.map(({ t, ds }) => {
               const pm = getNodePillar(t);
               const col = (DIVS[pm.div] || DIVS.rnd).color;
-              const ep = getNodeEstPages(t);
+              const badgeTxt = ds.est <= 0
+                ? ""
+                : ds.isCarryOverSource
+                  ? `+${ds.logged}단위`
+                  : ds.isPartialDone
+                    ? `${ds.logged}/${ds.est}`
+                    : `${ds.dayTarget}`;
               return `
-                <label class="daily-task-chip ${t.done ? "is-done" : ""}">
-                  <input type="checkbox" ${t.done ? "checked" : ""} data-daily-task-id="${t.id}" />
+                <label class="daily-task-chip ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial" : ""}">
+                  <input type="checkbox" ${ds.isDayDone ? "checked" : ""} data-daily-task-id="${t.id}" data-daily-day="${todayShort}" />
                   <span class="pt-div-dot" style="background:${col};"></span>
-                  <span class="daily-task-text">${t.text}</span>
-                  ${ep > 0 ? `<span class="daily-task-unit tabular">${ep}단위</span>` : ""}
+                  <span class="daily-task-text">${t.text}${ds.isCarryOverSource ? " (일부)" : (ds.remaining > 0 && hasDailyLogs(t) ? " (잔여)" : "")}</span>
+                  ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${todayShort}" title="부분 수행 기록">${badgeTxt}</span>` : ""}
                 </label>`;
             }).join("")
-          : `<div class="page-subtitle">선택된 주차에 배정된 과제가 없습니다. '분기 · 월간 · 주간'에서 주간 과제를 추가하거나 마스터 보충을 눌러주세요.</div>`}
+          : `<div class="page-subtitle">배정된 과제가 없습니다.</div>`}
       </div>
     `;
 
-    // 일~토 7일 카드 (시간표 제거 · 드래그앤드랍 이동 지원) + 8번째 칸: 주간 KPI 달성률
-    const totalWUnits = wList.reduce((s, t) => s + getNodeEstPages(t), 0);
-    const doneWUnits = wList.filter((t) => t.done).reduce((s, t) => s + getNodeEstPages(t), 0);
-    const doneWCnt = wList.filter((t) => t.done).length;
-    const weekPct = totalWUnits > 0
-      ? Math.round((doneWUnits / totalWUnits) * 100)
-      : (wList.length ? Math.round((doneWCnt / wList.length) * 100) : 0);
+    // 일~토 7일 카드 + 8번째 칸: 주간 KPI 달성률 (전부 단위 기준 · 이중 집계 0%)
+    const wKpi = computeWeekUnitKpi(wList);
+    const totalWUnits = wKpi.totalU;
+    const doneWUnits = wKpi.doneU;
+    const doneWCnt = wKpi.doneCnt;
+    const weekPct = wKpi.pct;
     const estHours = Math.floor((totalWUnits * 10) / 60);
     const estRemMins = (totalWUnits * 10) % 60;
 
-    // 사업부별 달성 현황
+    // 사업부별 달성 현황 (단위 기준 통일)
     const divSummary = ["rnd", "hc", "infra", "fin", "media"].map((dk) => {
       const sub = wList.filter((t) => getNodePillar(t).div === dk);
       if (!sub.length) return "";
-      const dDone = sub.filter((t) => t.done).length;
-      const dPct = Math.round((dDone / sub.length) * 100);
+      const subKpi = computeWeekUnitKpi(sub);
       const col = (DIVS[dk] || DIVS.rnd).color;
       return `
         <div class="daily-kpi-div-row tabular">
           <span><span class="pt-div-dot" style="background:${col};margin-right:5px;"></span>${(DIVS[dk] || DIVS.rnd).name}</span>
-          <strong>${dDone}/${sub.length} (${dPct}%)</strong>
+          <strong>${subKpi.hasUnits ? `${subKpi.doneU}/${subKpi.totalU}단위 (${subKpi.pct}%)` : `${subKpi.doneCnt}/${subKpi.totalCnt} (${subKpi.pct}%)`}</strong>
         </div>`;
     }).filter(Boolean).join("");
 
     const dayCardsHtml = tpl.map((day) => {
       const isToday = day.short === todayShort;
       const tasks = byDay[day.short] || [];
-      const doneCnt = tasks.filter((t) => t.done).length;
-      const dayUnits = tasks.reduce((s, t) => s + getNodeEstPages(t), 0);
-      const isRest = day.short === "목" || day.short === "일";
+      const rowStats = tasks.map((t) => ({ t, ds: getDayUnitStats(t, day.short) }));
+      const doneCnt = rowStats.filter((x) => x.ds.isDayDone).length;
+      const dayDoneUnits = rowStats.reduce((s, x) => s + x.ds.dayDone, 0);
+      const dayTargetUnits = rowStats.reduce((s, x) => s + x.ds.dayTarget, 0);
+      const headMetric = dayTargetUnits > 0
+        ? (dayDoneUnits > 0 && dayDoneUnits < dayTargetUnits ? `${doneCnt}/${tasks.length} · ${dayDoneUnits}/${dayTargetUnits}단위` : `${doneCnt}/${tasks.length} · ${dayTargetUnits}단위`)
+        : `${doneCnt}/${tasks.length}`;
+
       return `
         <div class="daily-day-card ${isToday ? "is-today" : ""}" data-drop-day="${day.short}">
           <div class="daily-day-head">
@@ -880,29 +1088,54 @@ window.HSPC.PlanController = (function () {
               <strong>${day.label}</strong>
               ${isToday ? `<span class="badge badge-info" style="font-size:10px;padding:1px 6px;">TODAY</span>` : ""}
             </div>
-            <span class="badge ${isRest ? "badge-neutral" : "badge-up"}" style="font-size:10px;">${day.tag || ""}</span>
+            <span class="tabular" style="font-size:11.5px;font-weight:700;color:var(--text-secondary);">${headMetric}</span>
           </div>
           <div class="daily-day-tasks" style="margin-top:0;padding-top:0;border-top:none;">
-            <div class="daily-day-tasks-head tabular">
-              <span>배정 과제 (드래그 이동)</span>
-              <span>${doneCnt}/${tasks.length}${dayUnits > 0 ? ` · ${dayUnits}단위` : ""}</span>
-            </div>
             ${tasks.length
-              ? tasks.map((t) => {
+              ? rowStats.map(({ t, ds }) => {
                   const pm = getNodePillar(t);
                   const col = (DIVS[pm.div] || DIVS.rnd).color;
-                  const ep = getNodeEstPages(t);
-                  const du = Number(t.doneUnits) || 0;
-                  const unitLabel = du > 0 && !t.done && ep > 0 ? `${du}/${ep}` : (ep > 0 ? `${ep}` : "");
+                  const nextD = getNextDayShort(day.short);
+                  const pKey = `${t.id}|${day.short}`;
+                  const showPartial = openPartialKey === pKey && ds.est > 0;
+                  const badgeTxt = ds.est <= 0
+                    ? ""
+                    : ds.isCarryOverSource
+                      ? `+${ds.logged}`
+                      : ds.isPartialDone
+                        ? `${ds.logged}/${ds.est}`
+                        : `${ds.dayTarget}`;
+                  const labelSuffix = ds.isCarryOverSource
+                    ? `<span class="daily-part-tag">부분완료</span>`
+                    : (ds.est > 0 && ds.remaining > 0 && hasDailyLogs(t) && !ds.isCarryOverSource
+                        ? `<span class="daily-part-tag is-rem">잔여 ${ds.remaining}</span>`
+                        : "");
+                  const partialBarHtml = showPartial ? `
+                    <div class="daily-partial-bar" data-partial-box="${t.id}" data-partial-day="${day.short}">
+                      <div class="daily-partial-row">
+                        <input type="number" min="0" max="${ds.est}" class="daily-partial-input tabular" id="dp-inp-${t.id}-${day.short}" value="${ds.logged > 0 ? ds.logged : ""}" placeholder="수행 단위 (최대 ${ds.logged + ds.remaining})" />
+                        <button type="button" class="pt-mini-btn" data-dp-add="5">+5</button>
+                        <button type="button" class="pt-mini-btn" data-dp-add="10">+10</button>
+                        <button type="button" class="pt-mini-btn" data-dp-fill="${ds.logged + ds.remaining}">전량</button>
+                      </div>
+                      <div class="daily-partial-row" style="justify-content:flex-end;">
+                        <button type="button" class="pt-mini-btn" data-dp-cancel="1">닫기</button>
+                        <button type="button" class="pt-mini-btn is-primary" data-dp-save="0">저장</button>
+                        ${nextD ? `<button type="button" class="pt-mini-btn is-accent" data-dp-save="1">저장+잔여 ${nextD} 이월</button>` : ""}
+                      </div>
+                    </div>` : "";
                   return `
-                    <label class="daily-task-row ${t.done ? "is-done" : ""}" draggable="true" data-drag-task-id="${t.id}" data-from-day="${day.short}">
-                      <input type="checkbox" ${t.done ? "checked" : ""} data-daily-task-id="${t.id}" />
-                      <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
-                      <span class="daily-task-text">${t.text}</span>
-                      ${unitLabel ? `<span class="daily-task-unit tabular">${unitLabel}</span>` : ""}
-                    </label>`;
+                    <div class="daily-task-wrap">
+                      <label class="daily-task-row ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial-done" : ""}" draggable="true" data-drag-task-id="${t.id}" data-from-day="${day.short}">
+                        <input type="checkbox" ${ds.isDayDone ? "checked" : ""} data-daily-task-id="${t.id}" data-daily-day="${day.short}" />
+                        <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
+                        <span class="daily-task-text">${t.text} ${labelSuffix}</span>
+                        ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${day.short}" title="부분 수행 입력">${badgeTxt}</span>` : ""}
+                      </label>
+                      ${partialBarHtml}
+                    </div>`;
                 }).join("")
-              : `<div class="daily-empty-drop">여기로 과제를 드래그하세요</div>`}
+              : `<div class="daily-empty-drop">과제 없음</div>`}
           </div>
         </div>`;
     }).join("");
@@ -911,12 +1144,11 @@ window.HSPC.PlanController = (function () {
       <div class="daily-day-card daily-kpi-card">
         <div class="daily-day-head">
           <strong>주간 KPI 달성률</strong>
-          <span class="badge badge-info" style="font-size:10px;">1단위=10분</span>
         </div>
         <div class="daily-kpi-big tabular">
           <div class="daily-kpi-pct">${weekPct}%</div>
-          <div class="page-subtitle">완료 ${doneWUnits}/${totalWUnits}단위 · 과제 ${doneWCnt}/${wList.length}</div>
-          <div class="page-subtitle">예상 학습 약 ${estHours}시간 ${estRemMins}분</div>
+          <div class="page-subtitle">${doneWUnits}/${totalWUnits}단위 · 과제 ${doneWCnt}/${wList.length}</div>
+          <div class="page-subtitle">예상 ${estHours}시간 ${estRemMins}분</div>
         </div>
         <div class="pt-kpi-bar" style="height:8px;"><div class="pt-kpi-fill" style="width:${weekPct}%;background:var(--primary);"></div></div>
         <div class="daily-kpi-div-list">
@@ -926,22 +1158,91 @@ window.HSPC.PlanController = (function () {
 
     grid.innerHTML = dayCardsHtml + kpiCardHtml;
 
-    // 요일 간 드래그앤드랍 이동 바인딩
+    // 부분 수행 인라인 바 토글 & 저장/이월 바인딩
+    const bindPartial = (root) => {
+      root.querySelectorAll("[data-partial-trigger]").forEach((badge) => {
+        badge.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const key = `${badge.dataset.partialTrigger}|${badge.dataset.partialDay}`;
+          openPartialKey = openPartialKey === key ? null : key;
+          renderDailyGuide(state);
+        });
+      });
+      root.querySelectorAll("[data-partial-box]").forEach((box) => {
+        const tid = box.dataset.partialBox;
+        const dayS = box.dataset.partialDay;
+        const target = wList.find((x) => x.id === tid);
+        const inp = $(`dp-inp-${tid}-${dayS}`);
+        if (!target || !inp) return;
+        const est = getNodeEstPages(target);
+        const curLogged = Math.max(0, Number(target.dailyLogs?.[dayS]) || 0);
+        const otherSum = Object.entries(target.dailyLogs || {}).reduce((s, [d, v]) => d === dayS ? s : s + Math.max(0, Number(v) || 0), 0);
+        const maxForDay = Math.max(0, est - otherSum);
+
+        box.querySelectorAll("[data-dp-add]").forEach((b) => {
+          b.addEventListener("click", () => {
+            const cur = parseInt(inp.value || "0", 10) || 0;
+            inp.value = String(Math.min(maxForDay, cur + parseInt(b.dataset.dpAdd, 10)));
+          });
+        });
+        const fillBtn = box.querySelector("[data-dp-fill]");
+        if (fillBtn) fillBtn.addEventListener("click", () => { inp.value = String(maxForDay); });
+        const cancelBtn = box.querySelector("[data-dp-cancel]");
+        if (cancelBtn) cancelBtn.addEventListener("click", () => { openPartialKey = null; renderDailyGuide(state); });
+
+        box.querySelectorAll("[data-dp-save]").forEach((sb) => {
+          sb.addEventListener("click", () => {
+            const carry = sb.dataset.dpSave === "1";
+            const val = Math.max(0, Math.min(maxForDay, parseInt(inp.value || "0", 10) || 0));
+            target.dailyLogs = target.dailyLogs || {};
+            if (val > 0) target.dailyLogs[dayS] = val;
+            else delete target.dailyLogs[dayS];
+            syncTaskDoneFlag(target);
+
+            if (carry) {
+              const nextD = getNextDayShort(dayS);
+              const remAfter = getTaskRemainingUnits(target);
+              if (nextD && remAfter > 0) {
+                const days = new Set(parseDayHint(target.dayHint));
+                if (val > 0) days.add(dayS);
+                else days.delete(dayS);
+                days.add(nextD);
+                target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+              }
+            }
+            if (hooks && typeof hooks.onTaskToggle === "function" && val !== curLogged) {
+              hooks.onTaskToggle(target, !!target.done);
+            }
+            openPartialKey = null;
+            hooks.onMutate();
+            render(state);
+          });
+        });
+      });
+    };
+    bindPartial(hero);
+    bindPartial(grid);
+
+    // 요일 간 지능형 드래그앤드랍 이동 (기수행 기록 보존 + 잔여만 이월)
     let dragTaskId = null;
+    let dragFromDay = null;
     grid.querySelectorAll(".daily-task-row[draggable='true']").forEach((row) => {
       row.addEventListener("dragstart", (e) => {
-        if (e.target.closest("input")) { e.preventDefault(); return; }
+        if (e.target.closest("input, [data-partial-trigger]")) { e.preventDefault(); return; }
         dragTaskId = row.dataset.dragTaskId;
+        dragFromDay = row.dataset.fromDay;
         row.classList.add("is-dragging");
         if (e.dataTransfer) {
           e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", dragTaskId);
+          e.dataTransfer.setData("text/plain", `${dragTaskId}|${dragFromDay}`);
         }
       });
       row.addEventListener("dragend", () => {
         row.classList.remove("is-dragging");
         grid.querySelectorAll(".daily-day-card.is-drop-target").forEach((c) => c.classList.remove("is-drop-target"));
         dragTaskId = null;
+        dragFromDay = null;
       });
     });
     grid.querySelectorAll(".daily-day-card[data-drop-day]").forEach((card) => {
@@ -956,28 +1257,60 @@ window.HSPC.PlanController = (function () {
       card.addEventListener("drop", (e) => {
         e.preventDefault();
         card.classList.remove("is-drop-target");
-        const tid = dragTaskId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+        const raw = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+        const parts = raw ? raw.split("|") : [];
+        const tid = dragTaskId || parts[0];
+        const fromD = dragFromDay || parts[1];
         const targetDay = card.dataset.dropDay;
-        if (!tid || !targetDay) return;
+        if (!tid || !targetDay || targetDay === fromD) return;
         const target = wList.find((x) => x.id === tid);
         if (!target) return;
-        target.dayHint = targetDay;
+
+        const loggedAtFrom = Math.max(0, Number(target.dailyLogs && target.dailyLogs[fromD]) || 0);
+        if (loggedAtFrom > 0) {
+          // 금요일 등 기수행 기록이 있으면 보존하고 잔여분만 대상 요일에 추가 배정
+          const days = new Set(parseDayHint(target.dayHint));
+          days.add(fromD);
+          days.add(targetDay);
+          target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+        } else {
+          // 미수행 과제는 기존처럼 통째 이동
+          const days = new Set(parseDayHint(target.dayHint));
+          days.delete(fromD);
+          days.add(targetDay);
+          target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+        }
         dragTaskId = null;
+        dragFromDay = null;
         hooks.onMutate();
         render(state);
       });
     });
 
-    // 체크박스 동기화 (일간 가이드 체크 <-> 주간 계획 done 동기화)
+    // 체크박스 동기화 (해당 요일 dailyLogs 단위 기록 <-> 주간/월간/분기 KPI 자동 반영)
     const bindChecks = (root) => {
       root.querySelectorAll("input[data-daily-task-id]").forEach((chk) => {
         chk.addEventListener("change", () => {
           const tid = chk.dataset.dailyTaskId;
+          const dayS = chk.dataset.dailyDay || todayShort;
           const target = wList.find((x) => x.id === tid);
           if (!target) return;
-          target.done = !!chk.checked;
+          const est = getNodeEstPages(target);
+          if (est <= 0) {
+            target.done = !!chk.checked;
+          } else {
+            target.dailyLogs = target.dailyLogs || {};
+            if (chk.checked) {
+              const otherSum = Object.entries(target.dailyLogs).reduce((s, [d, v]) => d === dayS ? s : s + Math.max(0, Number(v) || 0), 0);
+              const fillVal = Math.max(0, est - otherSum);
+              if (fillVal > 0) target.dailyLogs[dayS] = fillVal;
+            } else {
+              delete target.dailyLogs[dayS];
+            }
+            syncTaskDoneFlag(target);
+          }
           if (hooks && typeof hooks.onTaskToggle === "function") {
-            hooks.onTaskToggle(target, target.done);
+            hooks.onTaskToggle(target, !!target.done);
           }
           hooks.onMutate();
           render(state);
@@ -1465,14 +1798,23 @@ window.HSPC.PlanController = (function () {
     if (!matched) return null;
 
     const prevDone = !!matched.done;
-    const prevDoneUnits = Number(matched.doneUnits || 0);
+    const prevDoneUnits = getTaskDoneUnits(matched);
+    const prevDailyLogs = matched.dailyLogs ? JSON.parse(JSON.stringify(matched.dailyLogs)) : null;
     const est = getNodeEstPages(matched);
+    matched.dailyLogs = matched.dailyLogs || {};
     if (opts.forceComplete || est <= 0) {
+      if (est > 0) {
+        const otherSum = Object.entries(matched.dailyLogs).reduce((s, [d, v]) => d === todayDow ? s : s + Math.max(0, Number(v) || 0), 0);
+        matched.dailyLogs[todayDow] = Math.max(0, est - otherSum);
+      }
       matched.done = true;
       matched.doneUnits = est;
     } else {
-      matched.doneUnits = Math.min(est, prevDoneUnits + Number(opts.units || 0));
-      if (matched.doneUnits >= est) matched.done = true;
+      const addU = Math.max(0, Math.round(Number(opts.units) || 0));
+      const remBefore = Math.max(0, est - getTaskDoneUnits(matched));
+      const applyU = Math.min(remBefore, addU);
+      matched.dailyLogs[todayDow] = Math.max(0, Number(matched.dailyLogs[todayDow]) || 0) + applyU;
+      syncTaskDoneFlag(matched);
     }
 
     return {
@@ -1483,7 +1825,8 @@ window.HSPC.PlanController = (function () {
       doneUnits: matched.doneUnits || 0,
       estPages: est,
       prevDone,
-      prevDoneUnits
+      prevDoneUnits,
+      prevDailyLogs
     };
   }
 
@@ -1495,6 +1838,8 @@ window.HSPC.PlanController = (function () {
     if (!task) return;
     task.done = !!rec.prevDone;
     task.doneUnits = rec.prevDoneUnits || 0;
+    if (rec.prevDailyLogs) task.dailyLogs = rec.prevDailyLogs;
+    else delete task.dailyLogs;
   }
 
   return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress };
