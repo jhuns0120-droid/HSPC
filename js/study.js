@@ -84,20 +84,67 @@ window.HSPC.StudyController = (function () {
     return [...baseQs, ...extras];
   }
 
-  // 해당 서브노트 단원에 직결되는 실제 기출문항(DYN_VERIFIED_EXAMS / FCST_VERIFIED_EXAMS / CONST_PAST_DB / METEOROLOGY_PAST_DB) 자동 필터링
+  // 해당 서브노트 단원에 직결되는 실제 기출문항 통합 반환
+  // - 기상학 3과목(dyn/fcst/phys): 검수 대표 기출(VERIFIED_EXAMS) + METEOROLOGY_PAST_DB 단원번호(mid) 전수 매핑 통합!
   function getLinkedPastItems(unit) {
-    if (!unit) return { kind: null, items: [] };
-    const dynMap = window.HSPC.DYN_VERIFIED_EXAMS || {};
-    if (Array.isArray(dynMap[unit.id]) && dynMap[unit.id].length) {
-      return { kind: "dyn_verified", items: dynMap[unit.id] };
-    }
-    const fcstMap = window.HSPC.FCST_VERIFIED_EXAMS || {};
-    if (Array.isArray(fcstMap[unit.id]) && fcstMap[unit.id].length) {
-      return { kind: "dyn_verified", items: fcstMap[unit.id] };
-    }
-    const physMap = window.HSPC.PHYS_VERIFIED_EXAMS || {};
-    if (Array.isArray(physMap[unit.id]) && physMap[unit.id].length) {
-      return { kind: "dyn_verified", items: physMap[unit.id] };
+    if (!unit) return { kind: null, items: [], verified: [], dbItems: [] };
+    const track = unit.track;
+    const isMet = track === "dyn" || track === "fcst" || track === "phys";
+    if (isMet) {
+      const mapByTrack = {
+        dyn: window.HSPC.DYN_VERIFIED_EXAMS || {},
+        fcst: window.HSPC.FCST_VERIFIED_EXAMS || {},
+        phys: window.HSPC.PHYS_VERIFIED_EXAMS || {}
+      };
+      const subjByTrack = {
+        dyn: "기상역학",
+        fcst: "일기분석및예보법",
+        phys: "물리기상학"
+      };
+      const verified = Array.isArray(mapByTrack[track][unit.id]) ? mapByTrack[track][unit.id] : [];
+      const numMatch = String(unit.title || "").match(/^(\d+\.\d+)/);
+      const unitNum = numMatch ? numMatch[1] : "";
+      const subj = subjByTrack[track] || unit.subject || "";
+      let dbItems = [];
+      if (unitNum && subj) {
+        const db = window.HSPC.METEOROLOGY_PAST_DB || [];
+        const esc = unitNum.replace(".", "\\.");
+        const re = new RegExp(`(^|\\s|/)${esc}(\\s|$|[^0-9.])`);
+        const verifiedKeys = new Set(verified.map((v) => `${v.grade || ""}|${String(v.year || "").slice(-2)}|${String(v.q || "").slice(0, 12)}`));
+        dbItems = db.filter((it) => {
+          if (!it || it.cat === "5C") return false;
+          if (!String(it.major || "").includes(subj)) return false;
+          return re.test(String(it.mid || ""));
+        }).map((it) => {
+          const grade = String(it.cat || "").startsWith("5") ? "5급" : String(it.cat || "").startsWith("7") ? "7급" : "9급";
+          return {
+            id: it.id,
+            isDbItem: true,
+            grade,
+            year: it.yr ? `20${it.yr}` : "",
+            type: "essay",
+            diff: it.diff || "중",
+            mid: it.mid || "",
+            major: it.major || "",
+            topic: it.topic || "",
+            q: `[${it.id} · ${it.mid || it.major}] (${it.type || "기출"} / 난이도 ${it.diff || "-"})\n\n주제: ${it.topic}\n\n핵심 수식·물리적 메커니즘·답안 전개 골자를 작성하세요.`,
+            answer: String(it.kw || "핵심 개념 정리").replace(/\(키워드\)\s*/g, "• "),
+            exp: `출제 단원: ${it.major} > ${it.mid}`,
+            rubric: [
+              "출제 주제의 핵심 정의 및 지배 방정식/관계식을 정확히 명시했는가?",
+              "핵심 키워드와 물리적 인과관계를 논리적으로 전개했는가?",
+              "관련 변수의 정의·단위·부호 조건을 빠짐없이 확인했는가?",
+              "비교 개념 또는 적용 한계점까지 답안에 포함했는가?"
+            ]
+          };
+        }).filter((it) => !verifiedKeys.has(`${it.grade}|${it.year.slice(-2)}|${it.q.slice(0, 12)}`));
+      }
+      return {
+        kind: "met_merged",
+        verified,
+        dbItems,
+        items: [...verified, ...dbItems]
+      };
     }
     if (unit.constDbFilter) {
       const db = window.HSPC.CONST_PAST_DB || [];
@@ -109,21 +156,9 @@ window.HSPC.StudyController = (function () {
         if (f.topic && it.topic !== f.topic && !kws.some((k) => hay.includes(k))) return false;
         return kws.length ? kws.some((k) => hay.includes(k)) : true;
       });
-      return { kind: "const", items };
+      return { kind: "const", verified: [], dbItems: items, items };
     }
-    if (unit.pastDbFilter) {
-      const db = window.HSPC.METEOROLOGY_PAST_DB || [];
-      const f = unit.pastDbFilter;
-      const cats = f.cats || [];
-      const kws = (f.keywords || []).map((k) => k.toLowerCase());
-      const items = db.filter((it) => {
-        if (cats.length && !cats.includes(it.cat)) return false;
-        const hay = `${it.topic || ""} ${it.major || ""} ${it.mid || ""} ${it.kw || ""}`.toLowerCase();
-        return kws.length ? kws.some((k) => hay.includes(k)) : true;
-      });
-      return { kind: "met", items };
-    }
-    return { kind: null, items: [] };
+    return { kind: null, verified: [], dbItems: [], items: [] };
   }
 
   function renderHeader(state) {
@@ -136,8 +171,9 @@ window.HSPC.StudyController = (function () {
       const rec = st.completedUnits[u.id];
       return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
     }).length;
-    const pastTotal = (window.HSPC.METEOROLOGY_PAST_DB || []).length;
-    const pastDone = (st.solvedPastIds || []).length;
+    const pastAll = (window.HSPC.METEOROLOGY_PAST_DB || []).filter((x) => x && x.cat !== "5C");
+    const pastTotal = pastAll.length;
+    const pastDone = (st.solvedPastIds || []).filter((id) => !String(id).includes("-5C-")).length;
     const constTotal = (window.HSPC.CONST_PAST_DB || []).length;
     const constDone = (st.solvedConstIds || []).length;
 
@@ -305,14 +341,14 @@ window.HSPC.StudyController = (function () {
   }
 
   function renderPastDbPanel(state, grid, trackId) {
-    const db = window.HSPC.METEOROLOGY_PAST_DB || [];
+    const db = (window.HSPC.METEOROLOGY_PAST_DB || []).filter((x) => x && x.cat !== "5C");
     const st = ensureStudyState(state);
     const solvedSet = new Set(st.solvedPastIds || []);
     const CAT_LABELS = {
       ALL: `과목 전체`,
       "9D": "9급 기상역학", "9W": "9급 일기분석",
       "7D": "7급 기상역학", "7P": "7급 물리기상학", "7W": "7급 일기분석",
-      "5D": "5급 기상역학", "5P": "5급 물리기상학", "5W": "5급 일기분석", "5C": "5급 공통·기타"
+      "5D": "5급 기상역학", "5P": "5급 물리기상학", "5W": "5급 일기분석"
     };
 
     const filtered = db.filter((item) => {
@@ -796,13 +832,22 @@ window.HSPC.StudyController = (function () {
           ${Renderer.renderSubnoteHtml(session.unit, { clozeMode: session.clozeMode })}
         </div>
         <div class="btn-row" style="justify-content:space-between;margin-top:16px;flex-wrap:wrap;gap:8px;">
-          ${linked.kind === "dyn_verified"
-            ? `<div class="study-exam-grade-row">
-                 <button class="btn btn-sm" id="btn-study-launch-linked" style="height:38px;">검수 기출 전체 (${linked.items.length})</button>
-                 <button class="btn btn-sm" data-dyn-grade="97" style="height:38px;">9·7급 (${linked.items.filter((x) => x.grade === "9급" || x.grade === "7급").length})</button>
-                 ${linked.items.some((x) => x.grade === "임용") ? `<button class="btn btn-sm" data-dyn-grade="임용" style="height:38px;">임용 (${linked.items.filter((x) => x.grade === "임용").length})</button>` : ""}
-                 <button class="btn btn-sm" data-dyn-grade="5급" style="height:38px;">5급 서술 (${linked.items.filter((x) => x.grade === "5급").length})</button>
-               </div>`
+          ${linked.kind === "met_merged"
+            ? (() => {
+                const vList = linked.verified || [];
+                const solvedSet = new Set((ensureStudyState(state).solvedPastIds) || []);
+                const list5 = linked.items.filter((x) => x.grade === "5급");
+                const list79 = linked.items.filter((x) => x.grade === "7급" || x.grade === "9급");
+                const listImp = linked.items.filter((x) => x.grade === "임용");
+                const unsolvedCnt = linked.items.filter((x) => !solvedSet.has(x.id)).length;
+                return `<div class="study-exam-grade-row">
+                  ${vList.length ? `<button class="btn btn-sm" id="btn-study-launch-verified" style="height:38px;">핵심 검수 (${vList.length})</button>` : ""}
+                  ${list5.length ? `<button class="btn btn-sm" data-met-grade="5급" style="height:38px;">5급 (${list5.length})</button>` : ""}
+                  ${list79.length ? `<button class="btn btn-sm" data-met-grade="79" style="height:38px;">7·9급 (${list79.length})</button>` : ""}
+                  ${listImp.length ? `<button class="btn btn-sm" data-met-grade="임용" style="height:38px;">임용 (${listImp.length})</button>` : ""}
+                  ${linked.items.length > 10 ? `<button class="btn btn-sm" id="btn-study-launch-linked" style="height:38px;">미풀이 10문항 (${unsolvedCnt})</button>` : `<button class="btn btn-sm" id="btn-study-launch-linked" style="height:38px;">전체 기출 (${linked.items.length})</button>`}
+                </div>`;
+              })()
             : linked.items.length
               ? `<button class="btn btn-sm" id="btn-study-launch-linked" style="height:40px;">연동 실제 기출 바로 풀기 (${Math.min(10, linked.items.length)}문항)</button>`
               : `<span></span>`}
@@ -813,12 +858,12 @@ window.HSPC.StudyController = (function () {
       `;
       Renderer.bindInteractions($("study-subnote-mount"), {
         onExamBadgeClick: (examId) => {
-          const pool = linked.kind === "dyn_verified" ? linked.items : [];
+          const pool = linked.verified && linked.verified.length ? linked.verified : linked.items;
           const found = pool.find((x) => x.id === examId);
           if (found) {
             startVerifiedDynExamSession([found], `${session.unit.title} · [${found.grade} ${found.year || ""}]`, state, session.unit);
           } else if (pool.length) {
-            startVerifiedDynExamSession(pool, `${session.unit.title} · 검수 기출 실전`, state, session.unit);
+            startVerifiedDynExamSession(pool.slice(0, 10), `${session.unit.title} · 검수 기출 실전`, state, session.unit);
           }
         }
       });
@@ -831,24 +876,33 @@ window.HSPC.StudyController = (function () {
         session.phase = "quiz";
         renderPlayer(state);
       });
+      if ($("btn-study-launch-verified")) {
+        $("btn-study-launch-verified").addEventListener("click", () => {
+          startVerifiedDynExamSession(linked.verified, `${session.unit.title} · 핵심 검수 기출`, state, session.unit);
+        });
+      }
       if ($("btn-study-launch-linked")) {
         $("btn-study-launch-linked").addEventListener("click", () => {
           if (linked.kind === "const") {
             startConstDbSession(linked.items.slice(0, 10), `${session.unit.title} · 5급 기출`, state, session.unit);
-          } else if (linked.kind === "dyn_verified") {
-            startVerifiedDynExamSession(linked.items, `${session.unit.title} · 검수 기출 전체`, state, session.unit);
-          } else if (linked.kind === "met") {
-            startPastDbSession(linked.items.slice(0, 10), `${session.unit.title} · 기상직 기출`, state, session.unit);
+          } else if (linked.kind === "met_merged") {
+            const solvedSet = new Set((ensureStudyState(state).solvedPastIds) || []);
+            const unsolved = linked.items.filter((x) => !solvedSet.has(x.id));
+            const pick = (unsolved.length ? unsolved : linked.items).slice(0, 10);
+            startVerifiedDynExamSession(pick, `${session.unit.title} · 기출 10문항 드릴`, state, session.unit);
           }
         });
       }
-      body.querySelectorAll("[data-dyn-grade]").forEach((btn) => {
+      body.querySelectorAll("[data-met-grade]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const g = btn.dataset.dynGrade;
-          const filtered = g === "97"
-            ? linked.items.filter((x) => x.grade === "9급" || x.grade === "7급")
+          const g = btn.dataset.metGrade;
+          const solvedSet = new Set((ensureStudyState(state).solvedPastIds) || []);
+          const matched = g === "79"
+            ? linked.items.filter((x) => x.grade === "7급" || x.grade === "9급")
             : linked.items.filter((x) => x.grade === g);
-          startVerifiedDynExamSession(filtered, `${session.unit.title} · ${g === "97" ? "9·7급" : g} 기출`, state, session.unit);
+          const unsolved = matched.filter((x) => !solvedSet.has(x.id));
+          const pick = (unsolved.length ? unsolved : matched).slice(0, 10);
+          startVerifiedDynExamSession(pick, `${session.unit.title} · ${g === "79" ? "7·9급" : g} 기출`, state, session.unit);
         });
       });
       return;

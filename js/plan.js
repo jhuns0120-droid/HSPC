@@ -43,6 +43,7 @@ window.HSPC.PlanController = (function () {
   let activePillarFilter = "all";
   let activeWeekOnly = false;
   let openPartialKey = null; // `${taskId}|${dayShort}`
+  let openMoveKey = null; // `${taskId}|${dayShort}` (모바일 요일 이동)
   const collapsedIds = new Set();
   let linkSource = null; // { level: "Q"|"M", id, text }
   let hooks = null;
@@ -564,12 +565,6 @@ window.HSPC.PlanController = (function () {
     return rowMap;
   }
 
-  function getNodeEstMinutes(node) {
-    if (Number.isFinite(Number(node.estMinutes))) return Math.max(0, Math.round(Number(node.estMinutes)));
-    if (Number.isFinite(Number(node.estHours))) return Math.max(0, Math.round(Number(node.estHours) * 60));
-    return 0;
-  }
-
   function renderNodeCard(node, level, colIdx, rowIdx, metrics, state, extraClass = "", hidePillarTag = false) {
     const pm = getNodePillar(node);
     const divInfo = DIVS[pm.div] || DIVS.rnd;
@@ -611,6 +606,8 @@ window.HSPC.PlanController = (function () {
         })() : ""}
         <div class="pt-node-actions">
           ${met.hasKpi ? `<button class="pt-mini-btn" data-act="kpi-inc" data-level="${level}" data-id="${node.id}">+1</button>` : ""}
+          <button class="pt-mini-btn" data-act="move-up" data-level="${level}" data-id="${node.id}" title="위로">▲</button>
+          <button class="pt-mini-btn" data-act="move-down" data-level="${level}" data-id="${node.id}" title="아래로">▼</button>
           <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}">편집</button>
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="spawn" data-level="${level}" data-id="${node.id}">+ 하위</button>` : ""}
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="link" data-level="${level}" data-id="${node.id}">${isSrc ? "연결 중..." : "연결"}</button>` : ""}
@@ -781,6 +778,16 @@ window.HSPC.PlanController = (function () {
     } else if (act === "est-pages") {
       const v = Math.max(0, parseInt(rawVal || "0", 10) || 0);
       node.estPages = v;
+    } else if (act === "move-up" || act === "move-down") {
+      const idx = targetArr.findIndex((n) => n.id === id);
+      const swapIdx = act === "move-up" ? idx - 1 : idx + 1;
+      if (idx >= 0 && swapIdx >= 0 && swapIdx < targetArr.length) {
+        const tmp = targetArr[idx];
+        targetArr[idx] = targetArr[swapIdx];
+        targetArr[swapIdx] = tmp;
+      } else {
+        return;
+      }
     } else if (act === "edit") {
       const nextText = prompt("계획 내용을 수정하세요:", node.text || "");
       if (nextText === null || !nextText.trim()) return;
@@ -967,7 +974,6 @@ window.HSPC.PlanController = (function () {
 
     const plan = getPlan(state);
     plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
-    plan.weeklyFeedback = plan.weeklyFeedback || {};
 
     // 월/주 셀렉터 동기화 (2027 전체 13개월 선택 가능)
     const dmSel = $("plan-daily-m-select");
@@ -1098,6 +1104,7 @@ window.HSPC.PlanController = (function () {
                   const nextD = getNextDayShort(day.short);
                   const pKey = `${t.id}|${day.short}`;
                   const showPartial = openPartialKey === pKey && ds.est > 0;
+                  const showMove = openMoveKey === pKey;
                   const badgeTxt = ds.est <= 0
                     ? ""
                     : ds.isCarryOverSource
@@ -1109,7 +1116,12 @@ window.HSPC.PlanController = (function () {
                     ? `<span class="daily-part-tag">부분완료</span>`
                     : (ds.est > 0 && ds.remaining > 0 && hasDailyLogs(t) && !ds.isCarryOverSource
                         ? `<span class="daily-part-tag is-rem">잔여 ${ds.remaining}</span>`
-                        : "");
+                        : (t.carriedTo ? `<span class="daily-part-tag">이월됨</span>` : ""));
+                  const moveBarHtml = showMove ? `
+                    <div class="daily-move-bar" data-move-box="${t.id}" data-move-from="${day.short}">
+                      ${DAY_ORDER.map((dOpt) => `<button type="button" class="pt-mini-btn ${dOpt === day.short ? "is-primary" : ""}" data-move-to="${dOpt}">${dOpt}</button>`).join("")}
+                      <button type="button" class="pt-mini-btn" data-move-cancel="1">×</button>
+                    </div>` : "";
                   const partialBarHtml = showPartial ? `
                     <div class="daily-partial-bar" data-partial-box="${t.id}" data-partial-day="${day.short}">
                       <div class="daily-partial-row">
@@ -1131,7 +1143,9 @@ window.HSPC.PlanController = (function () {
                         <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
                         <span class="daily-task-text">${t.text} ${labelSuffix}</span>
                         ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${day.short}" title="부분 수행 입력">${badgeTxt}</span>` : ""}
+                        <button type="button" class="daily-move-trigger" data-move-trigger="${t.id}" data-move-day="${day.short}" title="요일 이동">⇄</button>
                       </label>
+                      ${moveBarHtml}
                       ${partialBarHtml}
                     </div>`;
                 }).join("")
@@ -1317,11 +1331,42 @@ window.HSPC.PlanController = (function () {
         });
       });
     };
+    // 모바일 원탭 요일 이동 바 바인딩
+    grid.querySelectorAll("[data-move-trigger]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const key = `${btn.dataset.moveTrigger}|${btn.dataset.moveDay}`;
+        openMoveKey = openMoveKey === key ? null : key;
+        openPartialKey = null;
+        renderDailyGuide(state);
+      });
+    });
+    grid.querySelectorAll("[data-move-box]").forEach((box) => {
+      const tid = box.dataset.moveBox;
+      const fromD = box.dataset.moveFrom;
+      const target = wList.find((x) => x.id === tid);
+      if (!target) return;
+      const cancelB = box.querySelector("[data-move-cancel]");
+      if (cancelB) cancelB.addEventListener("click", () => { openMoveKey = null; renderDailyGuide(state); });
+      box.querySelectorAll("[data-move-to]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const toD = b.dataset.moveTo;
+          if (!toD || toD === fromD) { openMoveKey = null; renderDailyGuide(state); return; }
+          const loggedAtFrom = Math.max(0, Number(target.dailyLogs && target.dailyLogs[fromD]) || 0);
+          const days = new Set(parseDayHint(target.dayHint));
+          if (loggedAtFrom > 0) { days.add(fromD); days.add(toD); }
+          else { days.delete(fromD); days.add(toD); }
+          target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+          openMoveKey = null;
+          hooks.onMutate();
+          render(state);
+        });
+      });
+    });
+
     bindChecks(hero);
     bindChecks(grid);
-
-    const fbEl = $("plan-daily-feedback");
-    if (fbEl) fbEl.value = plan.weeklyFeedback[wKey] || "";
   }
 
   function evalAutoHabitMetric(state, autoKey) {
@@ -1606,17 +1651,92 @@ window.HSPC.PlanController = (function () {
         render(hooks.getState());
       });
     }
-    if ($("btn-plan-daily-fb-save")) {
-      $("btn-plan-daily-fb-save").addEventListener("click", () => {
-        const state = hooks.getState();
-        const plan = getPlan(state);
-        plan.weeklyFeedback = plan.weeklyFeedback || {};
-        const wKey = `${activeM}-${activeW}`;
-        plan.weeklyFeedback[wKey] = ($("plan-daily-feedback").value || "").trim();
-        hooks.onMutate();
-        alert(`${wKey} 주간 실행 피드백이 저장되었습니다.`);
+    function getOrderedWeekKeys(plan) {
+      const wkObj = (plan && plan.cascade && plan.cascade.weeks) || {};
+      return Object.keys(wkObj).sort((a, b) => {
+        const parseKey = (k) => {
+          const m = String(k).match(/^(\d{4})-(\d{2})-W(\d+)$/);
+          if (!m) return 0;
+          return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+        };
+        return parseKey(a) - parseKey(b);
       });
     }
+
+    function getNextPlanWeekKey(plan, curKey) {
+      const keys = getOrderedWeekKeys(plan);
+      const idx = keys.indexOf(curKey);
+      if (idx >= 0 && idx < keys.length - 1) return keys[idx + 1];
+      return null;
+    }
+
+    function carryOverUnfinishedTasks() {
+      const state = hooks.getState();
+      const plan = getPlan(state);
+      plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+      const fromWKey = `${activeM}-${activeW}`;
+      const fromList = plan.cascade.weeks[fromWKey] || [];
+      const nextWKey = getNextPlanWeekKey(plan, fromWKey);
+      if (!nextWKey) return alert("이월할 다음 주차가 없습니다.");
+
+      const candidates = fromList.filter((t) => {
+        if (!t || t.carriedTo === nextWKey) return false;
+        const est = getNodeEstPages(t);
+        const rem = getTaskRemainingUnits(t);
+        return (!t.done || (est > 0 && rem > 0));
+      });
+      if (!candidates.length) return alert(`${fromWKey}에 이월할 미완료 과제가 없습니다.`);
+
+      const preview = candidates.map((t) => {
+        const rem = getTaskRemainingUnits(t);
+        return `• ${t.text}${rem > 0 ? ` (${rem}단위)` : ""}`;
+      }).join("\n");
+      if (!confirm(`[${fromWKey} → ${nextWKey}] 미완료 ${candidates.length}건을 이월할까요?\n\n${preview}\n\n※ 부분 수행된 과제는 잔여 단위만 차주로 넘기고, 원 과제는 기수행 단위로 정산하여 이중 집계를 방지합니다.`)) {
+        return;
+      }
+
+      plan.cascade.weeks[nextWKey] = plan.cascade.weeks[nextWKey] || [];
+      const nextMonthKey = nextWKey.slice(0, 7);
+      const curMonthKey = fromWKey.slice(0, 7);
+      const nextMonthNodes = plan.cascade.months[nextMonthKey] || [];
+
+      candidates.forEach((t, idx) => {
+        const est = getNodeEstPages(t);
+        const doneU = getTaskDoneUnits(t);
+        const rem = est > 0 ? Math.max(0, est - doneU) : 0;
+        const targetParentId = nextMonthKey === curMonthKey
+          ? t.parentId
+          : ((nextMonthNodes.find((mn) => mn && mn.pillarId === t.pillarId) || {}).id || null);
+
+        const baseTitle = String(t.text || "").replace(/\s*\(이월\)\s*$/, "");
+        plan.cascade.weeks[nextWKey].push({
+          id: `carry-${t.id}-${Date.now()}-${idx}`,
+          pillarId: t.pillarId,
+          div: t.div,
+          text: `${baseTitle} (이월)`,
+          done: false,
+          parentId: targetParentId,
+          estPages: est > 0 ? rem : 0,
+          dayHint: t.dayHint || "월",
+          carriedFrom: fromWKey
+        });
+
+        t.carriedTo = nextWKey;
+        if (est > 0 && doneU > 0 && rem > 0) {
+          t.carriedOutUnits = rem;
+          t.estPages = doneU;
+          t.doneUnits = doneU;
+          t.done = true;
+        }
+      });
+
+      hooks.onMutate();
+      render(state);
+      alert(`${candidates.length}건이 ${nextWKey}로 이월되었습니다.`);
+    }
+
+    if ($("btn-plan-carry-next")) $("btn-plan-carry-next").addEventListener("click", carryOverUnfinishedTasks);
+    if ($("btn-daily-carry-next")) $("btn-daily-carry-next").addEventListener("click", carryOverUnfinishedTasks);
     if ($("btn-plan-fill-master")) {
       $("btn-plan-fill-master").addEventListener("click", () => {
         if (activeYear !== "2027" || !window.HSPC.create2027MasterCascade) {

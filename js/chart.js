@@ -41,10 +41,30 @@ window.HSPC.Chart = (function () {
     viewEnd: 0, // rightmost visible bar index + 1
     dragging: false,
     dragStartX: 0,
+    dragStartY: 0,
+    dragMoved: false,
     dragStartEnd: 0,
     pinchStartDist: 0,
     pinchStartCount: 45
   };
+
+  function resolvePointerBar(clientX, clientY) {
+    if (!state.canvas || !state.bars.length) return null;
+    const rect = state.canvas.getBoundingClientRect();
+    const padLeft = 8;
+    const axisW = rect.width < 420 ? 58 : 72;
+    const plotW = Math.max(80, rect.width - padLeft - axisW);
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (x < padLeft || x > padLeft + plotW) return null;
+    const { startIdx, visibleCount, futureSlots } = getWindowBounds();
+    const totalSlots = visibleCount + futureSlots;
+    const step = plotW / Math.max(1, totalSlots);
+    const localIdx = Math.floor((x - padLeft) / step);
+    const globalIdx = startIdx + localIdx;
+    if (localIdx < 0 || globalIdx >= state.viewEnd || globalIdx < 0 || globalIdx >= state.bars.length) return null;
+    return { globalIdx, x, y, width: rect.width };
+  }
 
   function init(canvasEl, tooltipEl) {
     state.canvas = canvasEl;
@@ -69,9 +89,9 @@ window.HSPC.Chart = (function () {
     canvasEl.addEventListener("mousemove", (e) => {
       if (!state.bars.length) return;
       const rect = canvasEl.getBoundingClientRect();
-      const padLeft = 10;
-      const axisW = 72;
-      const plotW = rect.width - padLeft - axisW;
+      const padLeft = 8;
+      const axisW = rect.width < 420 ? 58 : 72;
+      const plotW = Math.max(80, rect.width - padLeft - axisW);
 
       if (state.dragging) {
         const dx = e.clientX - state.dragStartX;
@@ -82,28 +102,15 @@ window.HSPC.Chart = (function () {
         return;
       }
 
-      const x = e.clientX - rect.left;
-      if (x < padLeft || x > padLeft + plotW) {
+      const hit = resolvePointerBar(e.clientX, e.clientY);
+      if (!hit) {
         state.hoverIndex = -1;
         hideTooltip();
         draw();
         return;
       }
-
-      const { startIdx, visibleCount, futureSlots } = getWindowBounds();
-      const totalSlots = visibleCount + futureSlots;
-      const step = plotW / Math.max(1, totalSlots);
-      const localIdx = Math.floor((x - padLeft) / step);
-      const globalIdx = startIdx + localIdx;
-
-      if (localIdx < 0 || globalIdx >= state.viewEnd || globalIdx < 0 || globalIdx >= state.bars.length) {
-        state.hoverIndex = -1;
-        hideTooltip();
-        draw();
-        return;
-      }
-      state.hoverIndex = globalIdx;
-      showTooltip(e.clientX - rect.left, e.clientY - rect.top, state.bars[globalIdx], globalIdx, rect.width);
+      state.hoverIndex = hit.globalIdx;
+      showTooltip(hit.x, hit.y, state.bars[hit.globalIdx], hit.globalIdx, hit.width);
       draw();
     });
 
@@ -120,17 +127,20 @@ window.HSPC.Chart = (function () {
       setViewEnd(state.viewEnd);
     }, { passive: false });
 
-    // 모바일 터치 스와이프(1손가락 이동) + 핀치 줌(2손가락 확대/축소)
+    // 모바일 터치 스와이프(1손가락 이동) + 핀치 줌(2손가락 확대/축소) + 짧은 탭 툴팁
     canvasEl.addEventListener("touchstart", (e) => {
       if (e.touches.length === 1) {
-        e.preventDefault();
         state.dragging = true;
+        state.dragMoved = false;
         state.pinchStartDist = 0;
         state.dragStartX = e.touches[0].clientX;
+        state.dragStartY = e.touches[0].clientY;
         state.dragStartEnd = state.viewEnd;
       } else if (e.touches.length === 2) {
         e.preventDefault();
         state.dragging = false;
+        state.dragMoved = true;
+        hideTooltip();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         state.pinchStartDist = Math.hypot(dx, dy);
@@ -139,13 +149,21 @@ window.HSPC.Chart = (function () {
     }, { passive: false });
     canvasEl.addEventListener("touchmove", (e) => {
       if (e.touches.length === 1 && state.dragging) {
-        e.preventDefault();
-        const rect = canvasEl.getBoundingClientRect();
-        const axisW = rect.width < 420 ? 58 : 72;
-        const plotW = Math.max(120, rect.width - 10 - axisW);
         const dx = e.touches[0].clientX - state.dragStartX;
-        const shiftBars = Math.round(dx / (plotW / Math.max(10, state.viewCount)));
-        setViewEnd(state.dragStartEnd - shiftBars);
+        const dy = e.touches[0].clientY - state.dragStartY;
+        if (Math.hypot(dx, dy) >= 8) {
+          state.dragMoved = true;
+          hideTooltip();
+          state.hoverIndex = -1;
+        }
+        if (state.dragMoved && Math.abs(dx) >= Math.abs(dy)) {
+          e.preventDefault();
+          const rect = canvasEl.getBoundingClientRect();
+          const axisW = rect.width < 420 ? 58 : 72;
+          const plotW = Math.max(120, rect.width - 8 - axisW);
+          const shiftBars = Math.round(dx / (plotW / Math.max(10, state.viewCount)));
+          setViewEnd(state.dragStartEnd - shiftBars);
+        }
       } else if (e.touches.length === 2 && state.pinchStartDist > 0) {
         e.preventDefault();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -161,10 +179,38 @@ window.HSPC.Chart = (function () {
     }, { passive: false });
     canvasEl.addEventListener("touchend", (e) => {
       if (e.touches.length === 0) {
+        if (!state.dragMoved && e.changedTouches && e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          const hit = resolvePointerBar(t.clientX, t.clientY);
+          if (hit) {
+            if (state.hoverIndex === hit.globalIdx && state.tooltip && state.tooltip.style.display === "block") {
+              state.hoverIndex = -1;
+              hideTooltip();
+            } else {
+              state.hoverIndex = hit.globalIdx;
+              showTooltip(hit.x, hit.y, state.bars[hit.globalIdx], hit.globalIdx, hit.width);
+            }
+            draw();
+          } else {
+            state.hoverIndex = -1;
+            hideTooltip();
+            draw();
+          }
+        }
         state.dragging = false;
+        state.dragMoved = false;
         state.pinchStartDist = 0;
       }
     });
+
+    document.addEventListener("touchstart", (e) => {
+      if (!state.canvas || !state.tooltip || state.tooltip.style.display !== "block") return;
+      if (e.target !== state.canvas && !state.tooltip.contains(e.target)) {
+        state.hoverIndex = -1;
+        hideTooltip();
+        draw();
+      }
+    }, { passive: true });
 
     window.addEventListener("resize", () => draw());
   }

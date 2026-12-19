@@ -458,47 +458,19 @@ window.HSPC.Engine = (function () {
     };
   }
 
-  // 2.6 금요일 주간실적발표 D-1 예상치(컨센서스) 서프라이즈 평가기
-  function evaluateFridayConsensus(weekRecords, draft, weeklyGuidance) {
+  // 2.6 금요일 주간실적발표 D-1 예상치(컨센서스) 독립 평가기
+  // 정보 비대칭 원칙: 미공시 당주 내부 실적(weekRecords/activeDraft)을 절대 열람하지 않고,
+  // 오직 공개된 가이던스 + 직전 확정 추세(weeklyHistory) + 결정론적 애널리스트 추정 편차로만 산출
+  function evaluateFridayConsensus(weeklyGuidance, weeklyHistory, dateStr) {
     const wg = weeklyGuidance || {};
-    const targetStudy = Number(wg.rnd?.targetStudyMinutes || 1200);
-    const targetPages = Number(wg.rnd?.targetPages || 270);
-    const targetVol = Number(wg.healthcare?.targetWeeklyVolumeKg || 55000);
-    const targetReg = Number(wg.infra?.minRegularity || 50);
-
-    let studySum = 0;
-    let pageSum = 0;
-    let volSum = 0;
-    let regSum = 0;
-    let regCnt = 0;
-
-    (weekRecords || []).forEach((r) => {
-      if (!r || !r.actuals) return;
-      studySum += Number(r.actuals.rnd?.studyMinutes || 0);
-      pageSum += Number(r.actuals.rnd?.completedPages || 0);
-      volSum += Number(r.actuals.healthcare?.volumeKg || 0);
-      if ((r.actuals.infra?.regularityScore || 0) > 0) {
-        regSum += Number(r.actuals.infra.regularityScore);
-        regCnt += 1;
-      }
-    });
-    if (draft && draft.actuals) {
-      studySum += Number(draft.actuals.rnd?.studyMinutes || 0);
-      pageSum += Number(draft.actuals.rnd?.completedPages || 0);
-      volSum += Number(draft.actuals.healthcare?.volumeKg || 0);
-      if ((draft.actuals.infra?.regularityScore || 0) > 0) {
-        regSum += Number(draft.actuals.infra.regularityScore);
-        regCnt += 1;
-      }
-    }
-
-    const elapsedRatio = 5 / 7; // 금요일 기준 경과 기대치
-    const studyProg = studySum / Math.max(1, targetStudy * elapsedRatio);
-    const pageProg = pageSum / Math.max(1, targetPages * elapsedRatio);
-    const volProg = volSum / Math.max(1, targetVol * elapsedRatio);
-    const regProg = regCnt > 0 ? (regSum / regCnt) / Math.max(1, targetReg) : 0.95;
-
-    const progressRatio = studyProg * 0.45 + pageProg * 0.20 + volProg * 0.20 + regProg * 0.15;
+    const recent = Array.isArray(weeklyHistory) ? weeklyHistory.filter((w) => w && w.incomeStatement).slice(-4) : [];
+    const targetRev = (Number(wg.rnd?.targetPages || 180) * C.COEFFICIENTS.rndPerPage + (Number(wg.rnd?.targetStudyMinutes || 1200) / 60) * C.COEFFICIENTS.rndPerStudyHour + Number(wg.healthcare?.targetWeeklyVolumeKg || 55000) * C.COEFFICIENTS.hcPerVolumeKg + C.COEFFICIENTS.hcInbodyBase + C.COEFFICIENTS.infraSleepBase) * 100;
+    const avgHistRev = recent.length
+      ? recent.reduce((s, w) => s + Number(w.incomeStatement.revenue || 0), 0) / recent.length
+      : targetRev;
+    const trendRatio = targetRev > 0 ? avgHistRev / targetRev : 0.95;
+    const analystBias = (seededPseudoRandom(`${dateStr || "fri"}-consensus-bias`) - 0.5) * 0.16;
+    const progressRatio = clamp(0.92 + (trendRatio - 0.92) * 0.45 + analystBias, 0.72, 1.25);
     const surpriseScore = clamp((progressRatio - 0.95) * 1.4, -1, 1);
 
     let verdict = "INLINE";
@@ -563,8 +535,9 @@ window.HSPC.Engine = (function () {
     };
   }
 
-  // 4. 일간 OHLCV 시뮬레이션 (펀더멘털 우선 + 기술적 추세추종 ±25% + 금요일 D-1 컨센서스 선반영)
-  function simulateDailyMarket(draft, prevClose, weeklyGuidance, company, priorRecords = []) {
+  // 4. 일간 OHLCV 시뮬레이션 (일간 장중 활동 공시 + 기술적 추세추종 + 공식 실적발표 서프라이즈 + 독립 D-1 컨센서스)
+  // 주의: 미공시 내부 재무제표(매출·영업이익·당기순이익)는 절대 참조하지 않음
+  function simulateDailyMarket(draft, prevClose, weeklyGuidance, company, priorRecords = [], opts = {}) {
     const pre = evaluatePreMarket(draft, prevClose, weeklyGuidance, company);
     const divEval = scoreDivisions(draft.actuals, weeklyGuidance);
     const modeCfg = pre.modeCfg;
@@ -574,15 +547,23 @@ window.HSPC.Engine = (function () {
       : { score: 0, volMult: 1.0, tags: [], insideCloud: false };
 
     let targetReturnPct = divEval.totalScore * modeCfg.maxMovePct;
-    // 기술적 지표 추세추종 바이어스 (펀더멘털이 주, 기술적 가중 최대 ±25% 한도)
+    // 기술적 지표 추세추종 바이어스 (최대 ±25% 한도)
     const techBias = clamp(techSignal.score * modeCfg.maxMovePct * 0.25, -modeCfg.maxMovePct * 0.25, modeCfg.maxMovePct * 0.25);
     targetReturnPct = clamp(targetReturnPct + techBias, -modeCfg.maxMovePct, modeCfg.maxMovePct);
 
-    // 금요일 D-1 예상치 프리뷰 선반영 (±0.6% 한도)
+    // 금요일 D-1 독립 컨센서스 프리뷰 선반영 (±0.6% 한도, 내부 당주 실적 참조 없음)
     if (pre.modeKey === "CONSENSUS_PREVIEW") {
-      const fri = evaluateFridayConsensus((priorRecords || []).slice(-4), draft, weeklyGuidance);
+      const fri = evaluateFridayConsensus(weeklyGuidance, opts.weeklyHistory || [], draft.date);
       const previewDelta = clamp(fri.surpriseScore * 0.006, -0.006, 0.006);
       targetReturnPct = clamp(targetReturnPct + previewDelta, -modeCfg.maxMovePct, modeCfg.maxMovePct);
+    }
+
+    // 공식 확정된 실적발표 서프라이즈 이벤트 반영 (확정 버튼 클릭 시 marketEvents에 등록됨)
+    const marketEvents = Array.isArray(opts.marketEvents) ? opts.marketEvents : [];
+    const activeEarningsEv = marketEvents.find((ev) => ev && ev.date === draft.date && ev.type === "EARNINGS");
+    if (activeEarningsEv && Number.isFinite(Number(activeEarningsEv.surprisePct))) {
+      const sMult = clamp(Number(activeEarningsEv.surprisePct) / 100, -0.6, 0.6);
+      targetReturnPct = clamp(targetReturnPct + sMult * modeCfg.maxMovePct * 0.85, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     }
 
     if (divEval.infraShock && pre.modeKey === "DAILY_FROZEN") {

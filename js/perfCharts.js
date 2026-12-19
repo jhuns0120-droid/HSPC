@@ -21,30 +21,182 @@ window.HSPC.PerfCharts = (function () {
     span2: "#2b7de9"
   };
 
-  // 캔버스별 좌우 팬/줌 상태 저장소
+  // 캔버스별 좌우 팬/줌 & 툴팁 상태 저장소
   const panRegistry = new Map();
+  let globalOutsideBound = false;
+
+  function fmtEok(v) {
+    const val = (Number(v) || 0) / 100000000;
+    const s = val.toFixed(2);
+    return `${s === "-0.00" ? "0.00" : s}억`;
+  }
+
+  function getOrCreateTooltip(canvas) {
+    const parent = canvas.parentElement;
+    if (!parent) return null;
+    if (getComputedStyle(parent).position === "static") {
+      parent.style.position = "relative";
+    }
+    let tt = parent.querySelector(`.perf-chart-tooltip[data-for="${canvas.id}"]`);
+    if (!tt) {
+      tt = document.createElement("div");
+      tt.className = "perf-chart-tooltip";
+      tt.dataset.for = canvas.id;
+      tt.style.display = "none";
+      parent.appendChild(tt);
+    }
+    return tt;
+  }
+
+  function hideTooltipFor(canvas) {
+    const parent = canvas && canvas.parentElement;
+    if (!parent) return;
+    const tt = parent.querySelector(`.perf-chart-tooltip[data-for="${canvas.id}"]`);
+    if (tt) tt.style.display = "none";
+  }
+
+  function showTooltipFor(canvas, x, y, html) {
+    const tt = getOrCreateTooltip(canvas);
+    if (!tt || !html) {
+      hideTooltipFor(canvas);
+      return;
+    }
+    tt.innerHTML = html;
+    tt.style.display = "block";
+    const parentRect = canvas.parentElement.getBoundingClientRect();
+    const ttW = tt.offsetWidth || 168;
+    const ttH = tt.offsetHeight || 68;
+    const left = x + 14 + ttW > parentRect.width ? Math.max(6, x - ttW - 12) : Math.max(6, x + 14);
+    const top = Math.max(6, Math.min(parentRect.height - ttH - 6, y - 16));
+    tt.style.left = `${left}px`;
+    tt.style.top = `${top}px`;
+  }
+
+  function bindGlobalOutsideDismiss() {
+    if (globalOutsideBound) return;
+    globalOutsideBound = true;
+    document.addEventListener("touchstart", (e) => {
+      panRegistry.forEach((st) => {
+        if (st.canvas && e.target !== st.canvas && !(e.target.closest && e.target.closest(".perf-chart-tooltip"))) {
+          if (st.hoverKey !== null) {
+            st.hoverKey = null;
+            hideTooltipFor(st.canvas);
+          }
+        }
+      });
+    }, { passive: true });
+  }
+
+  function attachTooltipOnlyHandlers(canvas) {
+    if (!canvas) return;
+    bindGlobalOutsideDismiss();
+    if (!panRegistry.has(canvas.id)) {
+      panRegistry.set(canvas.id, { canvas, viewCount: 0, viewEnd: null, totalLen: 0, dragging: false, startX: 0, startY: 0, moved: false, startEnd: 0, renderFn: null, tooltipFn: null, hoverKey: null });
+    }
+    const stInit = panRegistry.get(canvas.id);
+    stInit.canvas = canvas;
+    if (canvas.dataset.ttBound === "1") return;
+    canvas.dataset.ttBound = "1";
+    canvas.style.touchAction = "pan-y";
+
+    const handleHit = (clientX, clientY, isTap) => {
+      const st = panRegistry.get(canvas.id);
+      if (!st || !st.tooltipFn) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const res = st.tooltipFn(x, y, rect.width, rect.height);
+      if (!res) {
+        st.hoverKey = null;
+        hideTooltipFor(canvas);
+        return;
+      }
+      if (isTap && st.hoverKey === res.key) {
+        st.hoverKey = null;
+        hideTooltipFor(canvas);
+        return;
+      }
+      st.hoverKey = res.key;
+      showTooltipFor(canvas, x, y, res.html);
+    };
+
+    canvas.addEventListener("mousemove", (e) => handleHit(e.clientX, e.clientY, false));
+    canvas.addEventListener("mouseleave", () => {
+      const st = panRegistry.get(canvas.id);
+      if (st) st.hoverKey = null;
+      hideTooltipFor(canvas);
+    });
+    canvas.addEventListener("click", (e) => handleHit(e.clientX, e.clientY, false));
+    canvas.addEventListener("touchstart", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (st && e.touches.length === 1) {
+        st.startX = e.touches[0].clientX;
+        st.startY = e.touches[0].clientY;
+        st.moved = false;
+      }
+    }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (st && e.touches.length === 1) {
+        if (Math.hypot(e.touches[0].clientX - st.startX, e.touches[0].clientY - st.startY) >= 8) {
+          st.moved = true;
+        }
+      }
+    }, { passive: true });
+    canvas.addEventListener("touchend", (e) => {
+      const st = panRegistry.get(canvas.id);
+      if (st && !st.moved && e.changedTouches && e.changedTouches.length > 0) {
+        handleHit(e.changedTouches[0].clientX, e.changedTouches[0].clientY, true);
+      }
+    }, { passive: true });
+  }
 
   function attachPanHandlers(canvas, renderFn) {
     if (!canvas) return;
+    bindGlobalOutsideDismiss();
     if (panRegistry.has(canvas.id)) {
       panRegistry.get(canvas.id).renderFn = renderFn;
+      panRegistry.get(canvas.id).canvas = canvas;
     }
     if (canvas.dataset.panBound === "1") return;
     canvas.dataset.panBound = "1";
     canvas.style.cursor = "grab";
-    canvas.style.touchAction = "none";
+    canvas.style.touchAction = "pan-y";
 
     const getState = () => {
       if (!panRegistry.has(canvas.id)) {
-        panRegistry.set(canvas.id, { viewCount: 90, viewEnd: null, totalLen: 0, dragging: false, startX: 0, startEnd: 0, renderFn });
+        panRegistry.set(canvas.id, { canvas, viewCount: 90, viewEnd: null, totalLen: 0, dragging: false, startX: 0, startY: 0, moved: false, startEnd: 0, renderFn, tooltipFn: null, hoverKey: null });
       }
       return panRegistry.get(canvas.id);
+    };
+
+    const showHover = (clientX, clientY, isTap) => {
+      const st = getState();
+      if (!st.tooltipFn) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const res = st.tooltipFn(x, y, rect.width, rect.height);
+      if (!res) {
+        st.hoverKey = null;
+        hideTooltipFor(canvas);
+        return;
+      }
+      if (isTap && st.hoverKey === res.key) {
+        st.hoverKey = null;
+        hideTooltipFor(canvas);
+        return;
+      }
+      st.hoverKey = res.key;
+      showTooltipFor(canvas, x, y, res.html);
     };
 
     canvas.addEventListener("mousedown", (e) => {
       const st = getState();
       st.dragging = true;
+      st.moved = false;
       st.startX = e.clientX;
+      st.startY = e.clientY;
       st.startEnd = st.viewEnd ?? st.totalLen;
       canvas.style.cursor = "grabbing";
     });
@@ -59,14 +211,28 @@ window.HSPC.PerfCharts = (function () {
 
     canvas.addEventListener("mousemove", (e) => {
       const st = panRegistry.get(canvas.id);
-      if (!st || !st.dragging || !st.totalLen) return;
-      const rect = canvas.getBoundingClientRect();
-      const plotW = Math.max(120, rect.width - 82);
-      const dx = e.clientX - st.startX;
-      const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
-      const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
-      st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
-      if (st.renderFn) st.renderFn();
+      if (!st) return;
+      if (st.dragging && st.totalLen) {
+        const dx = e.clientX - st.startX;
+        if (Math.abs(dx) >= 4) {
+          st.moved = true;
+          hideTooltipFor(canvas);
+        }
+        const rect = canvas.getBoundingClientRect();
+        const plotW = Math.max(120, rect.width - 82);
+        const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
+        const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
+        st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
+        if (st.renderFn) st.renderFn();
+        return;
+      }
+      showHover(e.clientX, e.clientY, false);
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      const st = panRegistry.get(canvas.id);
+      if (st) st.hoverKey = null;
+      hideTooltipFor(canvas);
     });
 
     canvas.addEventListener("wheel", (e) => {
@@ -78,20 +244,24 @@ window.HSPC.PerfCharts = (function () {
       if (st.viewEnd === null) st.viewEnd = st.totalLen;
       const minEnd = Math.min(st.totalLen, st.viewCount);
       st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.viewEnd));
+      hideTooltipFor(canvas);
       if (st.renderFn) st.renderFn();
     }, { passive: false });
 
     canvas.addEventListener("touchstart", (e) => {
       const st = getState();
       if (e.touches.length === 1) {
-        e.preventDefault();
         st.dragging = true;
+        st.moved = false;
         st.pinchStartDist = 0;
         st.startX = e.touches[0].clientX;
+        st.startY = e.touches[0].clientY;
         st.startEnd = st.viewEnd ?? st.totalLen;
       } else if (e.touches.length === 2) {
         e.preventDefault();
         st.dragging = false;
+        st.moved = true;
+        hideTooltipFor(canvas);
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         st.pinchStartDist = Math.hypot(dx, dy);
@@ -102,15 +272,22 @@ window.HSPC.PerfCharts = (function () {
       const st = panRegistry.get(canvas.id);
       if (!st || !st.totalLen) return;
       if (e.touches.length === 1 && st.dragging) {
-        e.preventDefault();
-        const rect = canvas.getBoundingClientRect();
-        const axisW = rect.width < 420 ? 58 : 74;
-        const plotW = Math.max(120, rect.width - 10 - axisW);
         const dx = e.touches[0].clientX - st.startX;
-        const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
-        const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
-        st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
-        if (st.renderFn) st.renderFn();
+        const dy = e.touches[0].clientY - st.startY;
+        if (Math.hypot(dx, dy) >= 8) {
+          st.moved = true;
+          hideTooltipFor(canvas);
+        }
+        if (st.moved && Math.abs(dx) >= Math.abs(dy)) {
+          e.preventDefault();
+          const rect = canvas.getBoundingClientRect();
+          const axisW = rect.width < 420 ? 58 : 74;
+          const plotW = Math.max(120, rect.width - 10 - axisW);
+          const shift = Math.round(dx / (plotW / Math.max(10, Math.min(st.viewCount, st.totalLen))));
+          const minEnd = Math.min(st.totalLen, Math.max(10, Math.min(st.viewCount, st.totalLen)));
+          st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.startEnd - shift));
+          if (st.renderFn) st.renderFn();
+        }
       } else if (e.touches.length === 2 && st.pinchStartDist > 0) {
         e.preventDefault();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -129,7 +306,11 @@ window.HSPC.PerfCharts = (function () {
     canvas.addEventListener("touchend", (e) => {
       const st = panRegistry.get(canvas.id);
       if (st && e.touches.length === 0) {
+        if (!st.moved && e.changedTouches && e.changedTouches.length > 0) {
+          showHover(e.changedTouches[0].clientX, e.changedTouches[0].clientY, true);
+        }
         st.dragging = false;
+        st.moved = false;
         st.pinchStartDist = 0;
       }
     });
@@ -568,6 +749,26 @@ window.HSPC.PerfCharts = (function () {
       ctx.fillText(lg.t, lxPos, 12);
       lxPos += ctx.measureText(lg.t).width + 8;
     });
+
+    pst.tooltipFn = (x) => {
+      if (x < padLeft || x > padLeft + plotW) return null;
+      const li = Math.floor((x - padLeft) / step);
+      if (li < 0 || li >= visibleBars.length) return null;
+      const b = visibleBars[li];
+      const gi = startIdx + li;
+      const ma5v = ma5[gi];
+      const ma21v = ma21[gi];
+      const rows = tf === "D"
+        ? `<div class="tt-row"><span>수치</span><strong>${fmt(b.close)}${unit}</strong></div>`
+        : `<div class="tt-row"><span>시 / 고</span><span>${fmt(b.open)} / ${fmt(b.high)}${unit}</span></div>
+           <div class="tt-row"><span>저 / 종</span><strong>${fmt(b.low)} / ${fmt(b.close)}${unit}</strong></div>`;
+      return {
+        key: `ind-${b.date}`,
+        html: `<div class="tt-title">${b.date}</div>${rows}
+          ${ma5v !== null ? `<div class="tt-row"><span>MA5</span><span>${fmt(ma5v)}${unit}</span></div>` : ""}
+          ${ma21v !== null ? `<div class="tt-row"><span>MA21</span><span>${fmt(ma21v)}${unit}</span></div>` : ""}`
+      };
+    };
   }
 
   /**
@@ -683,6 +884,22 @@ window.HSPC.PerfCharts = (function () {
     ctx.textAlign = "left";
     ctx.fillStyle = "#1e293b";
     ctx.fillText(`최근: ${fmt(latest.value)}${unit} (선: 5기간 이동평균)`, pad.l, 11);
+
+    pst.tooltipFn = (x) => {
+      if (x < pad.l || x > pad.l + plotW) return null;
+      const li = Math.floor((x - pad.l) / step);
+      if (li < 0 || li >= vis.length) return null;
+      const pt = vis[li];
+      const gi = startIdx + li;
+      const mv = ma5[gi];
+      return {
+        key: `bl-${pt.date}`,
+        html: `<div class="tt-title">${pt.date}${tf === "W" ? " 주" : tf === "M" ? " 월" : ""}</div>
+          <div class="tt-row"><span>실적</span><strong>${fmt(pt.value)}${unit}</strong></div>
+          ${mv !== null ? `<div class="tt-row"><span>5기간 평균</span><span>${fmt(mv)}${unit}</span></div>` : ""}
+          ${goalLine !== null && tf === "D" ? `<div class="tt-row"><span>목표선</span><span>${fmt(goalLine)}${unit}</span></div>` : ""}`
+      };
+    };
   }
 
   /**
@@ -783,19 +1000,41 @@ window.HSPC.PerfCharts = (function () {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(`${latest.toFixed(1)}${unit}`, lastX + 7, lastY);
+
+    pst.tooltipFn = (x) => {
+      if (x < pad.l - 8 || x > pad.l + plotW + 12) return null;
+      let bestLi = 0;
+      let bestD = Infinity;
+      for (let li = 0; li < visVals.length; li++) {
+        const d = Math.abs(x - xAtLocal(li));
+        if (d < bestD) { bestD = d; bestLi = li; }
+      }
+      const gi = startIdx + bestLi;
+      const item = inbodyList[gi];
+      const val = visVals[bestLi];
+      const ma = visMa[bestLi];
+      return {
+        key: `ib-${item.date}`,
+        html: `<div class="tt-title">${item.date}</div>
+          <div class="tt-row"><span>${label}</span><strong>${val.toFixed(1)}${unit}</strong></div>
+          <div class="tt-row"><span>4주 평균</span><span>${ma.toFixed(2)}${unit}</span></div>`
+      };
+    };
   }
 
   /**
-   * 경영지원: 월간 수면패턴 (우측 수면시간에서 'h' 단위 제거)
+   * 경영지원: 월간 수면패턴 (좌측 일자 DD 표기 + 우측 수면시간에서 'h' 제거 + 호버/탭 툴팁)
    */
   function drawMonthlySleepHeatmap(canvas, state, yearMonth) {
+    if (!canvas) return;
+    attachTooltipOnlyHandlers(canvas);
     const [yStr, mStr] = yearMonth.split("-");
     const year = parseInt(yStr, 10);
     const month = parseInt(mStr, 10);
     const daysInMonth = new Date(year, month, 0).getDate();
 
     const rowH = 11;
-    const pad = { l: 40, r: 32, t: 20, b: 8 };
+    const pad = { l: 28, r: 30, t: 20, b: 8 };
     const totalH = pad.t + daysInMonth * rowH + pad.b;
 
     const setup = setupCanvas(canvas, totalH);
@@ -825,7 +1064,7 @@ window.HSPC.PerfCharts = (function () {
       ctx.fillStyle = "#475569";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      ctx.fillText(`${month}/${day}`, pad.l - 6, y + rowH / 2);
+      ctx.fillText(String(day).padStart(2, "0"), pad.l - 5, y + rowH / 2);
 
       const slots = rec?.actuals?.infra?.sleepSlots || [];
       const totalMin = rec?.actuals?.infra?.totalSleepMinutes || 0;
@@ -840,36 +1079,92 @@ window.HSPC.PerfCharts = (function () {
       if (rec) {
         ctx.fillStyle = totalMin < 240 ? "#e5404b" : "#1e293b";
         ctx.textAlign = "left";
-        ctx.fillText(`${(totalMin / 60).toFixed(1)}`, pad.l + plotW + 6, y + rowH / 2);
+        ctx.fillText(`${(totalMin / 60).toFixed(1)}`, pad.l + plotW + 5, y + rowH / 2);
       }
+    }
+
+    const st = panRegistry.get(canvas.id);
+    if (st) {
+      st.tooltipFn = (_x, y) => {
+        if (y < pad.t || y > pad.t + daysInMonth * rowH) return null;
+        const day = Math.floor((y - pad.t) / rowH) + 1;
+        if (day < 1 || day > daysInMonth) return null;
+        const dStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        const rec = recMap.get(dStr);
+        if (!rec) {
+          return { key: `sl-${dStr}`, html: `<div class="tt-title">${dStr}</div><div class="tt-row"><span>수면 기록</span><span>미입력</span></div>` };
+        }
+        const totalMin = rec?.actuals?.infra?.totalSleepMinutes || 0;
+        const reg = rec?.actuals?.infra?.regularityScore;
+        const slots = rec?.actuals?.infra?.sleepSlots || [];
+        const activeIdx = slots.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+        const fmtSlot = (idx) => `${Math.floor(idx / 2) + 1}:${idx % 2 ? "30" : "00"}`;
+        const rangeTxt = activeIdx.length ? `${fmtSlot(activeIdx[0])}~${fmtSlot(activeIdx[activeIdx.length - 1] + 1)}` : "-";
+        return {
+          key: `sl-${dStr}`,
+          html: `<div class="tt-title">${dStr}</div>
+            <div class="tt-row"><span>총 수면</span><strong>${(totalMin / 60).toFixed(1)}h</strong></div>
+            <div class="tt-row"><span>구간</span><span>${rangeTxt}</span></div>
+            <div class="tt-row"><span>규칙성</span><span>${reg != null ? `${Number(reg).toFixed(1)}점` : "-"}</span></div>`
+        };
+      };
     }
   }
 
   /**
-   * 경영지원: 매출 / 영업이익 / 당기순이익 추이 도트 차트 (확정치 실원 · 추정/목표 빈원)
+   * 경영지원: 매출 / 영업이익 / 당기순이익 이중 시계열 도트 차트
+   * - 주황 실원 + 실선: 확정 실적 (공시 완료)
+   * - 흰색 빈원 + 점선: D-1 증권가 컨센서스 추정치 (내부 미공시 수치 미포함)
    */
   function drawInfraEarningsChart(canvas, items, metricLabel) {
     if (!canvas) return;
+    attachTooltipOnlyHandlers(canvas);
     const setup = setupCanvas(canvas, 300);
     if (!setup) return;
     const { ctx, width, height } = setup;
     if (!items || !items.length) return;
 
-    const vals = items.map((d) => d.value);
-    const minVal = Math.min(0, ...vals);
-    const maxVal = Math.max(...vals, 1);
-    const span = Math.max(1, maxVal - minVal);
-    const yMin = minVal - span * 0.12;
-    const yMax = maxVal + span * 0.18;
+    const normalized = items.map((it) => {
+      if ("actual" in it || "consensus" in it) return it;
+      return { label: it.label, actual: it.isEstimate ? null : it.value, consensus: it.isEstimate ? it.value : null };
+    });
 
-    const pad = { l: 54, r: 24, t: 22, b: 28 };
+    const allVals = [];
+    normalized.forEach((d) => {
+      if (d.actual !== null && d.actual !== undefined) allVals.push(Number(d.actual));
+      if (d.consensus !== null && d.consensus !== undefined) allVals.push(Number(d.consensus));
+    });
+    if (!allVals.length) return;
+
+    const minVal = Math.min(0, ...allVals);
+    const maxVal = Math.max(...allVals, 10000000);
+    const span = Math.max(10000000, maxVal - minVal);
+    const yMin = minVal - span * 0.14;
+    const yMax = maxVal + span * 0.22;
+
+    const pad = { l: 56, r: 24, t: 28, b: 30 };
     const plotW = width - pad.l - pad.r;
     const plotH = height - pad.t - pad.b;
-    const xAt = (i) => pad.l + (items.length === 1 ? plotW / 2 : (i / (items.length - 1)) * plotW);
+    const xAt = (i) => pad.l + (normalized.length === 1 ? plotW / 2 : (i / (normalized.length - 1)) * plotW);
     const yAt = (v) => pad.t + ((yMax - v) / (yMax - yMin)) * plotH;
 
-    // 가로 눈금선
+    // 범례 (상단 우측)
     ctx.font = "700 10.5px 'Paperlogy', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath(); ctx.arc(pad.l + 4, 12, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#1e293b";
+    ctx.fillText("확정 실적", pad.l + 13, 12);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(pad.l + 78, 12, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#475569";
+    ctx.fillText("D-1 컨센서스", pad.l + 87, 12);
+
+    // 가로 눈금선 (n.nn억 표기)
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (let i = 0; i <= 4; i++) {
@@ -881,58 +1176,93 @@ window.HSPC.PerfCharts = (function () {
       ctx.lineTo(pad.l + plotW, y);
       ctx.stroke();
       ctx.fillStyle = "#64748b";
-      const eok = v / 100000000;
-      ctx.fillText(Math.abs(eok) >= 0.1 ? `${eok.toFixed(1)}억` : `${Math.round(v / 10000)}만`, pad.l - 6, y);
+      ctx.fillText(fmtEok(v), pad.l - 6, y);
     }
 
-    // 마지막 추정/목표 점 위치 수직 점선
-    const lastIdx = items.length - 1;
-    const lx = xAt(lastIdx);
+    // D-1 컨센서스 점선 연결
     ctx.save();
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
-    ctx.moveTo(lx, pad.t);
-    ctx.lineTo(lx, pad.t + plotH);
+    let startedC = false;
+    normalized.forEach((it, i) => {
+      if (it.consensus === null || it.consensus === undefined) { startedC = false; return; }
+      const x = xAt(i);
+      const y = yAt(it.consensus);
+      if (!startedC) { ctx.moveTo(x, y); startedC = true; }
+      else ctx.lineTo(x, y);
+    });
     ctx.stroke();
     ctx.restore();
 
-    // 연결 선 (은은하게)
+    // 확정 실적 주황 실선 연결
     ctx.save();
-    ctx.strokeStyle = "#fed7aa";
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    items.forEach((it, i) => {
+    let startedA = false;
+    normalized.forEach((it, i) => {
+      if (it.actual === null || it.actual === undefined) { startedA = false; return; }
       const x = xAt(i);
-      const y = yAt(it.value);
-      if (i === 0) ctx.moveTo(x, y);
+      const y = yAt(it.actual);
+      if (!startedA) { ctx.moveTo(x, y); startedA = true; }
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
     ctx.restore();
 
     // 도트 & X축 라벨
-    items.forEach((it, i) => {
+    normalized.forEach((it, i) => {
       const x = xAt(i);
-      const y = yAt(it.value);
-      ctx.beginPath();
-      ctx.arc(x, y, 7, 0, Math.PI * 2);
-      if (it.isEstimate) {
+      if (it.consensus !== null && it.consensus !== undefined) {
+        const yc = yAt(it.consensus);
+        ctx.beginPath();
+        ctx.arc(x, yc, 6, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
         ctx.lineWidth = 2.2;
         ctx.strokeStyle = "#64748b";
         ctx.stroke();
-      } else {
+      }
+      if (it.actual !== null && it.actual !== undefined) {
+        const ya = yAt(it.actual);
+        ctx.beginPath();
+        ctx.arc(x, ya, 5.5, 0, Math.PI * 2);
         ctx.fillStyle = "#f97316";
         ctx.fill();
       }
-
       ctx.fillStyle = "#64748b";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.fillText(it.label, x, height - 18);
     });
+
+    const st = panRegistry.get(canvas.id);
+    if (st) {
+      st.tooltipFn = (x) => {
+        let bestI = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < normalized.length; i++) {
+          const d = Math.abs(x - xAt(i));
+          if (d < bestD) { bestD = d; bestI = i; }
+        }
+        if (bestD > Math.max(40, plotW / Math.max(2, normalized.length))) return null;
+        const it = normalized[bestI];
+        const hasA = it.actual !== null && it.actual !== undefined;
+        const hasC = it.consensus !== null && it.consensus !== undefined;
+        const diffPct = hasA && hasC && Math.abs(it.consensus) > 0
+          ? (((it.actual - it.consensus) / Math.abs(it.consensus)) * 100).toFixed(1)
+          : null;
+        return {
+          key: `ie-${it.label}-${metricLabel}`,
+          html: `<div class="tt-title">${it.label} · ${metricLabel}</div>
+            <div class="tt-row"><span>확정 실적</span><strong style="color:#f97316;">${hasA ? fmtEok(it.actual) : "미발표"}</strong></div>
+            <div class="tt-row"><span>컨센서스</span><strong>${hasC ? fmtEok(it.consensus) : "-"}</strong></div>
+            ${diffPct !== null ? `<div class="tt-row"><span>괴리율</span><strong class="${Number(diffPct) >= 0 ? "text-up" : "text-down"}">${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%</strong></div>` : ""}`
+        };
+      };
+    }
   }
 
   return {

@@ -474,10 +474,80 @@ window.HSPC.createInitialState = function createInitialState() {
     }
   ];
 
+  // 2026년 11월 월간 확정 재무제표 (엑셀 '자본' 시트 45W~48W 합산 교정치: 연 이자 5,850만 오기 수정 -> -2,243,836원)
+  const monthlyEarningsHistory = [
+    {
+      monthKey: "2026-11",
+      label: "2026년 11월",
+      closedAt: "2026-11-30",
+      isClosed: true,
+      weekCodes: ["45W", "46W", "47W", "48W"],
+      incomeStatement: {
+        revenue: 804428515,
+        rndRev: 361816666,
+        hcRev: 357108800,
+        infraRev: 85503048,
+        cogs: 143557714,
+        grossProfit: 660870800,
+        depreciation: 65000000,
+        sga: 64439800,
+        operatingProfit: 531431000,
+        nonOpProfit: -2243836,
+        financialIncome: 11241000,
+        netIncome: 540428165
+      },
+      metrics: {
+        endingCash: 6861857629,
+        sharesOutstanding: 850000,
+        avgClose: 14954,
+        eps: 8291,
+        per: 1.99,
+        roe: 48.3,
+        ros: 67.2,
+        cumRevenue: 804428515,
+        cumNetIncome: 540428165
+      }
+    }
+  ];
+
+  // 과거 증권가 D-1 컨센서스 실데이터 스냅샷 (기존 파일들 원본 메모 검증치)
+  const consensusHistory = {
+    "W:48W": { revenue: 152000000, operatingProfit: 128000000, netIncome: 119000000, eps: 4630, source: "261128_주간_가이던스.txt" },
+    "W:49W": { revenue: 158000000, operatingProfit: 57000000, netIncome: -10000000, eps: 5485, source: "261205_주간_가이던스.txt" },
+    "W:50W": { revenue: 186000000, operatingProfit: 96000000, netIncome: 94800000, eps: 8500, source: "50W 가이던스 기반 독립 추정" },
+    "W:51W": { revenue: 188000000, operatingProfit: 98000000, netIncome: 96800000, eps: 8800, source: "51W 가이던스 기반 독립 추정" },
+    "M:2026-11": { revenue: 575000000, operatingProfit: 270000000, netIncome: 115000000, eps: 5750, source: "261130_월간_가이던스.txt" },
+    "M:2026-12": { revenue: 640000000, operatingProfit: 365000000, netIncome: 325000000, eps: 3824, source: "261130_월간_가이던스.txt (가이던스 중앙값)" }
+  };
+
+  const bondHistory = [
+    {
+      id: "bh-47w",
+      date: "2026-11-15",
+      type: "BORROW",
+      amount: 1500000000,
+      baseRate: 0.03,
+      creditRating: "A+",
+      totalRate: 0.039,
+      memo: "47W 사모사채 최초 발행 (15억)"
+    },
+    {
+      id: "bh-49w",
+      date: "2026-11-29",
+      type: "RATE_CHANGE",
+      amount: 0,
+      baseRate: 0.0325,
+      creditRating: "A+",
+      totalRate: 0.0415,
+      memo: "49W 기준금리 조정 (3.00% → 3.25%)"
+    }
+  ];
+
   const todayStr = window.HSPC.getTodayLocalStr();
 
   return {
     version: "2.0.0",
+    migrations: {},
     company: {
       ticker: "HSPC",
       name: "HSPC Corp.",
@@ -494,7 +564,8 @@ window.HSPC.createInitialState = function createInitialState() {
         principal: 1500000000,
         baseRate: 0.0325,
         creditRating: "A+"
-      }
+      },
+      bondHistory
     },
 
     weeklyGuidance: {
@@ -587,6 +658,10 @@ window.HSPC.createInitialState = function createInitialState() {
     },
 
     weeklyEarningsHistory,
+    monthlyEarningsHistory,
+    consensusHistory,
+    marketEvents: [],
+    news: [],
 
     // 기준일은 항상 오늘(getTodayLocalStr)로 시작
     activeDraft: {

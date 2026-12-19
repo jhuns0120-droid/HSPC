@@ -5953,3 +5953,647 @@ textarea {
     width: auto !important;
   }
 }
+
+/* =========================================================
+   v7 Patch Styles: Calendar work, Plan mobile, Sleep touch,
+   Workout 4-field+longpress, News, Chart tooltips, Toast,
+   Finance Debt/Credit, Guidance vs Actual, Samsung IR Board
+   ========================================================= */
+
+/* 1. Calendar: 근무·고정 (일요일 알바 등) */
+.cal-ev.work {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+/* 2. Sleep picker touch lock (Pointer Events) */
+.sleep-slot-grid {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 3. Plan mobile controls */
+.daily-move-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.daily-move-trigger:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #eff6ff;
+}
+.daily-move-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+}
+.daily-move-bar .pt-mini-btn {
+  width: auto !important;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+@media (hover: none), (max-width: 768px) {
+  .pt-node-actions {
+    opacity: 1 !important;
+  }
+}
+
+/* 4. Workout 4-field inline forms, rep scheme pills, long-press drag */
+.wo-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: -1px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wo-sheet-list.is-drag-sorting {
+  touch-action: none;
+  user-select: none;
+}
+.wo-sheet-item.is-reordering {
+  opacity: 0.92;
+  background: #243344 !important;
+  border: 1px solid #2196f3 !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  transform: scale(1.02);
+  position: relative;
+  z-index: 20;
+}
+.wo-inline-ex-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #16202b;
+  border: 1px solid #2b3a4b;
+}
+.wo-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wo-form-grid-2 input,
+.wo-form-grid-2 select,
+.wo-form-scheme-row input,
+.wo-form-scheme-row select {
+  background: #0f161e;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.wo-form-scheme-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wo-scheme-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wo-scheme-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #0f161e;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wo-scheme-btn.is-active {
+  background: #2196f3;
+  border-color: #2196f3;
+  color: #ffffff;
+}
+
+/* 5. News Tab */
+.news-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.news-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out, background 0.15s ease-out;
+}
+.news-card:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+.news-card.is-unread {
+  border-left-color: var(--primary);
+  background: #f8fbff;
+}
+.news-card.is-open {
+  border-color: var(--primary);
+}
+.news-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.news-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.news-outlet {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.news-headline {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 900;
+  color: #0f172a;
+  line-height: 1.4;
+}
+.news-summary {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.5;
+}
+.news-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2e8f0;
+}
+.news-diag-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.news-diag-box.is-good {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+}
+.news-diag-box.is-warn {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+}
+.news-diag-title {
+  font-weight: 900;
+  margin-bottom: 4px;
+}
+.news-diag-box ul {
+  margin: 0;
+  padding-left: 16px;
+  line-height: 1.45;
+}
+
+/* 6. Analytics Tooltip & Global Toast */
+.perf-chart-tooltip {
+  position: absolute;
+  z-index: 30;
+  min-width: 148px;
+  max-width: 220px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  font-size: 11.5px;
+  line-height: 1.4;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+}
+.perf-chart-tooltip .tt-title {
+  font-weight: 900;
+  color: #ffffff;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  padding-bottom: 3px;
+}
+.perf-chart-tooltip .tt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.perf-chart-tooltip .text-up { color: #fb7185; }
+.perf-chart-tooltip .text-down { color: #60a5fa; }
+
+.hspc-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 16px);
+  z-index: 9999;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.24);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+.hspc-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* 7. Finance Credit Rating / Debt / Interest Card */
+.fin-debt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.fin-debt-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fin-debt-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.fin-debt-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.fin-debt-kpi strong {
+  font-size: 17px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.fin-debt-kpi small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.fin-debt-drawer {
+  margin: 12px 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+}
+.fin-debt-drawer-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #1e3a8a;
+  margin-bottom: 8px;
+}
+.fin-debt-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.fin-debt-history {
+  margin-top: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* 8. Reports Guidance vs Actual Summary */
+.rep-gd-panel {
+  margin: 10px 0 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.rep-gd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #0f172a;
+}
+.rep-gd-table th,
+.rep-gd-table td {
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 9. Samsung Electronics IR Infographic Style History */
+.ir-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.ir-toolbar select {
+  width: auto;
+  min-width: 210px;
+  height: 34px;
+  font-weight: 700;
+}
+.ir-board {
+  display: grid;
+  grid-template-columns: minmax(250px, 30%) minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+}
+.ir-left-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+.ir-left-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #0f172a;
+  line-height: 1.35;
+}
+.ir-left-title small {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+}
+.ir-donut-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 12px 0;
+}
+.ir-donut-svg {
+  width: 176px;
+  height: 176px;
+}
+.ir-kpi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
+}
+.ir-kpi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ir-kpi-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ir-kpi-row span {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 700;
+}
+.ir-kpi-row strong {
+  font-size: 16px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.ir-delta-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ir-delta-pill.is-good {
+  background: #ecfdf5;
+  color: #047857;
+}
+.ir-delta-pill.is-warn {
+  background: #fef2f2;
+  color: #dc2626;
+}
+.ir-delta-pill.is-neutral {
+  background: #f1f5f9;
+  color: #475569;
+}
+.ir-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ir-table-head {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 0.9fr 2fr;
+  gap: 10px;
+  padding: 0 12px;
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #475569;
+}
+.ir-div-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 0.9fr 2fr;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+.ir-div-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ir-div-cell > div {
+  display: flex;
+  flex-direction: column;
+}
+.ir-div-cell strong {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.ir-div-cell small {
+  font-size: 11px;
+  color: #64748b;
+}
+.ir-div-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #1e293b;
+  flex-shrink: 0;
+}
+.ir-num-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ir-num-cell strong {
+  font-size: 15px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.ir-num-cell small {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.ir-bullets {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.48;
+}
+.ir-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+/* 10. Responsive Breakpoints (≤900px, ≤768px) */
+@media (max-width: 900px) {
+  .ir-board {
+    grid-template-columns: 1fr;
+  }
+  .ir-table-head {
+    display: none;
+  }
+  .ir-div-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ir-bullets {
+    grid-column: 1 / -1;
+    padding-top: 6px;
+    border-top: 1px dashed #e2e8f0;
+  }
+  .fin-debt-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .news-diag-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .news-card-head {
+    flex-direction: row !important;
+    align-items: center !important;
+  }
+  .fin-debt-actions {
+    flex-direction: row !important;
+    width: 100%;
+  }
+  .fin-debt-actions .btn {
+    width: auto !important;
+    flex: 1 1 auto;
+  }
+  .fin-debt-kpis {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .fin-debt-chips {
+    flex-direction: row !important;
+  }
+  .fin-debt-chips .btn {
+    width: auto !important;
+  }
+  .ir-toolbar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .ir-toolbar select {
+    width: 100% !important;
+  }
+  .ir-board {
+    padding: 10px;
+  }
+  .ir-div-row {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 8px;
+  }
+  .ir-footer-actions {
+    flex-direction: row !important;
+  }
+  .ir-footer-actions .btn {
+    width: auto !important;
+  }
+  .wo-form-grid-2 {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+  }
+  .wo-scheme-pills {
+    flex-direction: row !important;
+  }
+  .wo-scheme-btn {
+    width: auto !important;
+  }
+  .daily-move-bar {
+    flex-direction: row !important;
+  }
+}

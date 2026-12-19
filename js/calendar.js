@@ -71,6 +71,9 @@ window.HSPC.Calendar = (function () {
     const lastDayOfMonth = new Date(d.getFullYear(), month, 0).getDate();
     const events = [];
 
+    if (dow === 0) {
+      events.push({ title: "알바", type: "work", auto: true, desc: "고정 아르바이트 근무 (13:15~21:30)" });
+    }
     if (dow === 1) {
       events.push({ title: "인바디 실적발표", type: "ir", auto: true, desc: "직전 주(W-1) 체성분 후행 확정 공시" });
     }

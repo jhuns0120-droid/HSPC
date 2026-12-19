@@ -159,6 +159,10 @@ window.HSPC.IntradayEngine = (function () {
     } else if (type === "TASK") {
       ticks = Math.min(4, Math.max(1, Math.round(absW * 0.25)));
       volBoost = 1600;
+    } else if (type === "EARNINGS") {
+      // 공식 실적발표 컨센서스 서프라이즈(%) 비례 강한 리레이팅 틱 반영
+      ticks = Math.min(25, Math.max(4, Math.round(absW * 0.45)));
+      volBoost = 14000 + absW * 450;
     }
     return { dir, ticks, deltaWon: dir * ticks * (C.KRX_TICK || 10), volBoost };
   }
@@ -437,10 +441,9 @@ window.HSPC.IntradayEngine = (function () {
       let extraVol = 0;
       let inactivityBias = 0;
 
-      // 금요일 09:00 주간실적발표 D-1 예상치(컨센서스) 1회 자동 반영
+      // 금요일 09:00 주간실적발표 D-1 예상치(컨센서스) 1회 자동 반영 (미공시 당주 내부 실적 참조 없음)
       if (isFriday && curTs >= fri9Ts && intra.consensusTriggeredDate !== todayStr && Engine && Engine.evaluateFridayConsensus) {
-        const weekRecs = (state.dailyRecords || []).filter((r) => r.date < todayStr).slice(-5);
-        const fri = Engine.evaluateFridayConsensus(weekRecs, state.activeDraft, state.weeklyGuidance);
+        const fri = Engine.evaluateFridayConsensus(state.weeklyGuidance, state.weeklyEarningsHistory || [], todayStr);
         const deltaWon = fri.ticks * (C.KRX_TICK || 10);
         intra.fundamentalAnchor = clamp(roundTick10(intra.fundamentalAnchor + deltaWon), lower, upper);
         intra.consensusTriggeredDate = todayStr;
