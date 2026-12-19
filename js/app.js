@@ -20,6 +20,7 @@
   const PlanController = window.HSPC.PlanController;
   const StudyController = window.HSPC.StudyController;
   const WorkoutController = window.HSPC.WorkoutController;
+  const WeekUtils = window.HSPC.WeekUtils;
   const C = window.HSPC.CONSTANTS;
 
   const VIEW_TITLES = {
@@ -39,7 +40,9 @@
   let appState = loadLocalState();
   let selectedCloseDate = null;
   let perfTf = "D";
-  let finScope = "50W";
+  let finScope = "CURRENT_WEEK";
+  let repTargetWeekCode = null;
+  let repLastAutoLabel = "";
   let infraFinMetric = "revenue";
   let infraFinTf = "W";
   let perfIndicators = { ma: true, bb: true, ichimoku: true };
@@ -239,12 +242,99 @@
     });
 
     parsed.weeklyEarningsHistory = (parsed.weeklyEarningsHistory || seed.weeklyEarningsHistory).filter(
-      (w) => !String(w.weekLabel || "").includes("잠정")
+      (w) => w && !String(w.weekLabel || "").includes("잠정")
     );
+    ensureClosedPastWeeks(parsed, todayStr);
     if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
       parsed.workout = window.HSPC.createDefaultWorkoutState();
     }
     return parsed;
+  }
+
+  function getInbodyPairForWeek(inbodyList, startDate, endDate) {
+    const list = (inbodyList || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+    const fallback = { muscleKg: 31.7, fatKg: 14.5, fatPct: 20.6 };
+    if (!list.length) return { prev: fallback, cur: fallback };
+    const upToEnd = list.filter((ib) => ib.date <= endDate);
+    if (!upToEnd.length) return { prev: list[0], cur: list[0] };
+    const cur = upToEnd[upToEnd.length - 1];
+    const inWeek = upToEnd.filter((ib) => ib.date >= startDate);
+    if (inWeek.length > 0) {
+      const beforeWeek = list.filter((ib) => ib.date < startDate);
+      const prev = beforeWeek.length ? beforeWeek[beforeWeek.length - 1] : cur;
+      return { prev, cur };
+    }
+    return { prev: cur, cur };
+  }
+
+  function ensureClosedPastWeeks(stateObj, todayStr) {
+    if (!WeekUtils || !Engine) return;
+    const rawList = Array.isArray(stateObj.weeklyEarningsHistory) ? stateObj.weeklyEarningsHistory : [];
+    const byClosed = new Map();
+
+    rawList.forEach((w) => {
+      if (!w || !w.closedAt || !w.incomeStatement) return;
+      const meta = WeekUtils.getWeekMetaForDate(w.closedAt);
+      const enriched = Object.assign({}, w, {
+        weekCode: w.weekCode || WeekUtils.parseWeekCode(w.weekLabel) || meta.weekCode,
+        startDate: w.startDate || meta.startDate,
+        endDate: w.endDate || meta.endDate,
+        weekLabel: w.weekLabel || meta.weekLabel
+      });
+      byClosed.set(enriched.closedAt, enriched);
+    });
+
+    // 종료된 과거 주차(endDate < todayStr) 중 dailyRecords가 4일 이상 있는 미정산 주차(예: 50W) 자동 정산
+    const weeksSeen = new Map();
+    (stateObj.dailyRecords || []).forEach((r) => {
+      if (!r || !r.date) return;
+      const meta = WeekUtils.getWeekMetaForDate(r.date);
+      if (meta.endDate < todayStr) {
+        if (!weeksSeen.has(meta.endDate)) weeksSeen.set(meta.endDate, meta);
+      }
+    });
+
+    const sortedMetas = Array.from(weeksSeen.values()).sort((a, b) => a.endDate.localeCompare(b.endDate));
+    sortedMetas.forEach((meta) => {
+      if (byClosed.has(meta.endDate)) return;
+      const wRecs = (stateObj.dailyRecords || []).filter((r) => r.date >= meta.startDate && r.date <= meta.endDate);
+      if (wRecs.length < 4) return;
+      const histSoFar = Array.from(byClosed.values()).sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+      const latestClose = wRecs[wRecs.length - 1]?.market?.close || 17000;
+      const ibPair = getInbodyPairForWeek(stateObj.inbodySeries, meta.startDate, meta.endDate);
+      const fin = Engine.computeWeeklyFinancials(
+        wRecs,
+        stateObj.dailyRecords,
+        stateObj.company,
+        histSoFar,
+        latestClose,
+        ibPair.prev,
+        0,
+        0,
+        { excludeClosedAt: meta.endDate, curInbody: ibPair.cur }
+      );
+      byClosed.set(meta.endDate, {
+        weekCode: meta.weekCode,
+        startDate: meta.startDate,
+        endDate: meta.endDate,
+        weekLabel: meta.weekLabel,
+        closedAt: meta.endDate,
+        avgClose: fin.metrics.avgClose,
+        kpis: fin.kpis,
+        incomeStatement: fin.incomeStatement,
+        cashFlow: {
+          endingCash: fin.metrics.endingCash,
+          operating: fin.incomeStatement.netIncome + fin.incomeStatement.depreciation,
+          investing: 0,
+          financing: 0
+        },
+        autoSettled: true,
+        irQuestions: [],
+        ceoAnswers: {}
+      });
+    });
+
+    stateObj.weeklyEarningsHistory = Array.from(byClosed.values()).sort((a, b) => a.closedAt.localeCompare(b.closedAt));
   }
 
   function loadLocalState() {
@@ -789,10 +879,20 @@
     $("rep-wg-infra-max-sleep").value = minToH(wg.infra.maxSleepMinutes);
     $("rep-wg-infra-reg").value = formatCommaVal(wg.infra.minRegularity);
 
-    const last7W = appState.dailyRecords.slice(-7).map((r) => r.actuals?.healthcare?.weightKg).filter((w) => w > 0);
-    if (last7W.length && $("rep-diet-weight-info")) {
-      const avgW = last7W.reduce((s, w) => s + w, 0) / last7W.length;
-      $("rep-diet-weight-info").textContent = `(지난주 평균 ${avgW.toFixed(1)}kg)`;
+    const refWeekMeta = getTargetReportWeekMeta();
+    const weekWeights = appState.dailyRecords
+      .filter((r) => r.date >= refWeekMeta.startDate && r.date <= refWeekMeta.endDate)
+      .map((r) => r.actuals?.healthcare?.weightKg)
+      .filter((w) => w > 0);
+    const fallbackWeights = appState.dailyRecords.map((r) => r.actuals?.healthcare?.weightKg).filter((w) => w > 0);
+    const dispWeights = weekWeights.length ? weekWeights : fallbackWeights.slice(-7);
+    if ($("rep-diet-weight-info")) {
+      if (dispWeights.length) {
+        const avgW = dispWeights.reduce((s, w) => s + w, 0) / dispWeights.length;
+        $("rep-diet-weight-info").textContent = `(평균 ${avgW.toFixed(1)}kg)`;
+      } else {
+        $("rep-diet-weight-info").textContent = "";
+      }
     }
 
     $("in-rnd-guidance").value = formatCommaVal(d.actuals.rnd.guidancePages);
@@ -847,68 +947,136 @@
     };
   }
 
-  function getCurrentWeekStartStr(todayStr) {
-    const d = new Date(todayStr + "T09:00:00");
-    const sun = new Date(d);
-    sun.setDate(d.getDate() - d.getDay());
-    const y = sun.getFullYear();
-    const m = String(sun.getMonth() + 1).padStart(2, "0");
-    const day = String(sun.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+  function getCurrentWeekMeta() {
+    return WeekUtils.getWeekMetaForDate(window.HSPC.getTodayLocalStr());
   }
 
-  function computeScopedFinancials(scope) {
+  function getWeekSliceRecords(meta) {
     const latest = getLatestRecord();
-    const weekStartStr = getCurrentWeekStartStr(window.HSPC.getTodayLocalStr());
-    const committedThisWeek = appState.dailyRecords.filter((r) => r.date >= weekStartStr);
-    const committedDates = new Set(committedThisWeek.map((r) => r.date));
-    const partialThisWeek = Object.values(appState.partialRecords || {})
-      .filter((p) => p && p.date >= weekStartStr && !committedDates.has(p.date))
+    const committed = appState.dailyRecords.filter((r) => r.date >= meta.startDate && r.date <= meta.endDate);
+    const committedDates = new Set(committed.map((r) => r.date));
+    const partials = Object.values(appState.partialRecords || {})
+      .filter((p) => p && p.date >= meta.startDate && p.date <= meta.endDate && !committedDates.has(p.date))
       .map((p) => ({ date: p.date, dayOfWeek: p.dayOfWeek, actuals: p.actuals, market: { close: latest.market.close } }));
-    const weekSlice = committedThisWeek.concat(partialThisWeek);
-    const inbody = getLatestInbodySummary().latest || { muscleKg: 31.7, fatKg: 14.5 };
-    const openFin = Engine.computeWeeklyFinancials(
+    const partialDates = new Set(partials.map((p) => p.date));
+    const draftSlice = [];
+    const d = appState.activeDraft;
+    if (d && d.date >= meta.startDate && d.date <= meta.endDate && !committedDates.has(d.date) && !partialDates.has(d.date) && hasMeaningfulDraftInput(d)) {
+      draftSlice.push({ date: d.date, dayOfWeek: d.dayOfWeek, actuals: d.actuals, market: { close: latest.market.close } });
+    }
+    return committed.concat(partials, draftSlice).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function computeWeekFinancialsByMeta(meta) {
+    const latest = getLatestRecord();
+    const hist = appState.weeklyEarningsHistory || [];
+    const closedMatch = hist.find((w) => w.weekCode === meta.weekCode || w.closedAt === meta.endDate);
+    const weekSlice = getWeekSliceRecords(meta);
+    const ibPair = getInbodyPairForWeek(appState.inbodySeries, meta.startDate, meta.endDate);
+    const refClose = weekSlice.length && weekSlice[weekSlice.length - 1].market
+      ? weekSlice[weekSlice.length - 1].market.close
+      : latest.market.close;
+    const computed = Engine.computeWeeklyFinancials(
       weekSlice,
       appState.dailyRecords,
       appState.company,
-      appState.weeklyEarningsHistory,
-      latest.market.close,
-      inbody,
+      hist,
+      refClose,
+      ibPair.prev,
       0,
-      0
+      0,
+      {
+        excludeClosedAt: closedMatch ? closedMatch.closedAt : "",
+        isAlreadyClosed: !!closedMatch,
+        curInbody: ibPair.cur
+      }
     );
-    if (scope !== "4Q") return openFin;
+    if (closedMatch && closedMatch.incomeStatement) {
+      return {
+        ...computed,
+        isClosed: true,
+        scopeLabel: meta.weekCode,
+        weekMeta: meta,
+        incomeStatement: Object.assign({}, computed.incomeStatement, closedMatch.incomeStatement),
+        kpis: closedMatch.kpis || computed.kpis,
+        metrics: Object.assign({}, computed.metrics, {
+          avgClose: closedMatch.avgClose || computed.metrics.avgClose,
+          endingCash: closedMatch.cashFlow?.endingCash ?? computed.metrics.endingCash
+        })
+      };
+    }
+    return { ...computed, isClosed: false, scopeLabel: meta.weekCode, weekMeta: meta };
+  }
 
-    const allFin = Engine.computeWeeklyFinancials(
-      appState.dailyRecords,
-      appState.dailyRecords,
-      appState.company,
-      appState.weeklyEarningsHistory,
-      latest.market.close,
-      inbody,
-      0,
-      0
-    );
-    const closedWeeks = (appState.weeklyEarningsHistory || []).slice(0, 5);
-    const sumIsField = (k) => closedWeeks.reduce((s, w) => s + (w.incomeStatement?.[k] || 0), 0) + (openFin.incomeStatement[k] || 0);
-    return {
-      ...allFin,
-      incomeStatement: {
-        revenue: sumIsField("revenue"),
-        rndRev: sumIsField("rndRev"),
-        hcRev: sumIsField("hcRev"),
-        infraRev: sumIsField("infraRev"),
-        cogs: sumIsField("cogs"),
-        grossProfit: sumIsField("grossProfit"),
-        depreciation: sumIsField("depreciation"),
-        sga: sumIsField("sga"),
-        operatingProfit: sumIsField("operatingProfit"),
-        nonOpProfit: sumIsField("nonOpProfit"),
-        financialIncome: sumIsField("financialIncome"),
-        netIncome: sumIsField("netIncome")
-      },
-      metrics: openFin.metrics
-    };
+  function sumIncomeStatements(list) {
+    const keys = ["revenue", "rndRev", "hcRev", "infraRev", "cogs", "grossProfit", "depreciation", "sga", "operatingProfit", "nonOpProfit", "financialIncome", "netIncome"];
+    const out = {};
+    keys.forEach((k) => {
+      out[k] = list.reduce((s, is) => s + Number((is && is[k]) || 0), 0);
+    });
+    return out;
+  }
+
+  function computeScopedFinancials(scope) {
+    const curMeta = getCurrentWeekMeta();
+    const rawScope = !scope || scope === "CURRENT_WEEK" ? `WEEK:${curMeta.weekCode}` : String(scope);
+    const hist = appState.weeklyEarningsHistory || [];
+
+    if (rawScope.startsWith("WEEK:")) {
+      const code = rawScope.slice(5);
+      const foundHist = hist.find((w) => w.weekCode === code || WeekUtils.parseWeekCode(w.weekLabel) === code);
+      const meta = foundHist ? WeekUtils.getWeekMetaForDate(foundHist.closedAt) : WeekUtils.getWeekMetaByCode(code, curMeta.year);
+      return computeWeekFinancialsByMeta(meta);
+    }
+
+    const curWeekFin = computeWeekFinancialsByMeta(curMeta);
+    const isCurClosed = !!hist.find((w) => w.closedAt === curMeta.endDate);
+
+    if (rawScope.startsWith("MONTH:")) {
+      const mKey = rawScope.slice(6);
+      const monthClosed = hist.filter((w) => String(w.closedAt || "").startsWith(mKey));
+      const isList = monthClosed.map((w) => w.incomeStatement);
+      if (!isCurClosed && curMeta.monthKey === mKey) isList.push(curWeekFin.incomeStatement);
+      return {
+        ...curWeekFin,
+        scopeLabel: `${parseInt(mKey.slice(5), 10)}월`,
+        weekCount: isList.length,
+        isClosed: false,
+        incomeStatement: sumIncomeStatements(isList),
+        metrics: curWeekFin.metrics
+      };
+    }
+
+    if (rawScope === "4Q" || rawScope === "QUARTER") {
+      const qPrefix = curMeta.quarterKey;
+      const qClosed = hist.filter((w) => WeekUtils.getWeekMetaForDate(w.closedAt).quarterKey === qPrefix && WeekUtils.getWeekMetaForDate(w.closedAt).year === curMeta.year);
+      const isList = qClosed.map((w) => w.incomeStatement);
+      if (!isCurClosed) isList.push(curWeekFin.incomeStatement);
+      return {
+        ...curWeekFin,
+        scopeLabel: qPrefix,
+        weekCount: isList.length,
+        isClosed: false,
+        incomeStatement: sumIncomeStatements(isList),
+        metrics: curWeekFin.metrics
+      };
+    }
+
+    if (rawScope === "YEAR") {
+      const yClosed = hist.filter((w) => String(w.closedAt || "").startsWith(String(curMeta.year)));
+      const isList = yClosed.map((w) => w.incomeStatement);
+      if (!isCurClosed) isList.push(curWeekFin.incomeStatement);
+      return {
+        ...curWeekFin,
+        scopeLabel: `${curMeta.year}년`,
+        weekCount: isList.length,
+        isClosed: false,
+        incomeStatement: sumIncomeStatements(isList),
+        metrics: curWeekFin.metrics
+      };
+    }
+
+    return curWeekFin;
   }
 
   function renderMissingAlerts(todayStr) {
@@ -953,7 +1121,8 @@
     const prevClose = priorRecords.length ? priorRecords[priorRecords.length - 1].market.close : latest.market.close;
     const sim = Engine.simulateDailyMarket(appState.activeDraft, prevClose, appState.weeklyGuidance, appState.company, priorRecords);
 
-    const weeklyFin = computeScopedFinancials("50W");
+    const curMeta = getCurrentWeekMeta();
+    const weeklyFin = computeScopedFinancials(`WEEK:${curMeta.weekCode}`);
     const displayFin = computeScopedFinancials(finScope);
 
     const m = latest.market;
@@ -1388,37 +1557,50 @@
     const todayStr = window.HSPC.getTodayLocalStr();
     if ($("infra-fin-asof")) $("infra-fin-asof").textContent = `${todayStr.replace(/-/g, ".")} 기준`;
 
-    const closed = appState.weeklyEarningsHistory || [];
-    const curWeekFin = computeScopedFinancials("50W");
+    const closed = (appState.weeklyEarningsHistory || []).slice().sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+    const curMeta = getCurrentWeekMeta();
+    const isCurClosed = closed.some((w) => w.closedAt === curMeta.endDate || w.weekCode === curMeta.weekCode);
+    const curWeekFin = computeScopedFinancials(`WEEK:${curMeta.weekCode}`);
     const metricLabels = { revenue: "매출", operatingProfit: "영업이익", netIncome: "당기순이익" };
     const mLabel = metricLabels[infraFinMetric] || "매출";
     let items = [];
 
     if (infraFinTf === "W") {
       items = closed.map((w) => ({
-        label: w.weekLabel.split(" ")[0],
+        label: w.weekCode || w.weekLabel.split(" ")[0],
         value: w.incomeStatement[infraFinMetric] || 0,
         isEstimate: false
       }));
-      items.push({
-        label: "진행중",
-        value: curWeekFin.incomeStatement[infraFinMetric] || 0,
-        isEstimate: true
-      });
+      if (!isCurClosed) {
+        items.push({
+          label: `${curMeta.weekCode}(진행)`,
+          value: curWeekFin.incomeStatement[infraFinMetric] || 0,
+          isEstimate: true
+        });
+      }
     } else if (infraFinTf === "M") {
-      const nov = closed.filter((w) => w.closedAt <= "2026-11-30");
-      const decClosed = closed.filter((w) => w.closedAt > "2026-11-30");
-      const sumM = (arr, extra = 0) => arr.reduce((s, w) => s + (w.incomeStatement[infraFinMetric] || 0), 0) + extra;
-      items = [
-        { label: "26.11", value: sumM(nov), isEstimate: false },
-        { label: "26.12(추정)", value: sumM(decClosed, curWeekFin.incomeStatement[infraFinMetric] || 0), isEstimate: true }
-      ];
+      const monthBuckets = new Map();
+      closed.forEach((w) => {
+        const mk = String(w.closedAt || "").slice(0, 7);
+        if (!mk) return;
+        monthBuckets.set(mk, (monthBuckets.get(mk) || 0) + Number(w.incomeStatement[infraFinMetric] || 0));
+      });
+      if (!isCurClosed) {
+        monthBuckets.set(curMeta.monthKey, (monthBuckets.get(curMeta.monthKey) || 0) + Number(curWeekFin.incomeStatement[infraFinMetric] || 0));
+      }
+      items = Array.from(monthBuckets.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([mk, val]) => ({
+          label: mk === curMeta.monthKey ? `${mk.slice(2).replace("-", ".")}(진행)` : mk.slice(2).replace("-", "."),
+          value: val,
+          isEstimate: mk === curMeta.monthKey && !isCurClosed
+        }));
     } else {
       const fin4Q = computeScopedFinancials("4Q");
       const target27 = infraFinMetric === "revenue" ? 4000000000 : infraFinMetric === "operatingProfit" ? 2800000000 : 2500000000;
       items = [
-        { label: "2026(4Q)", value: fin4Q.incomeStatement[infraFinMetric] || 0, isEstimate: false },
-        { label: "2027(목표)", value: target27, isEstimate: true }
+        { label: `${curMeta.year}(${curMeta.quarterKey})`, value: fin4Q.incomeStatement[infraFinMetric] || 0, isEstimate: false },
+        { label: `${curMeta.year + 1}(목표)`, value: target27, isEstimate: true }
       ];
     }
 
@@ -1470,11 +1652,81 @@
       </div>`;
   }
 
+  function getTargetReportWeekMeta() {
+    const curMeta = getCurrentWeekMeta();
+    const code = repTargetWeekCode || curMeta.weekCode;
+    const found = (appState.weeklyEarningsHistory || []).find((w) => w.weekCode === code || WeekUtils.parseWeekCode(w.weekLabel) === code);
+    if (found) return WeekUtils.getWeekMetaForDate(found.closedAt);
+    return WeekUtils.getWeekMetaByCode(code, curMeta.year);
+  }
+
+  function getSuggestedReportLabel(periodType, meta) {
+    if (periodType === "인바디") return `${meta.fullLabel.replace(` (${meta.weekCode})`, "")} 인바디`;
+    if (periodType === "월간") return meta.monthLabel;
+    if (periodType === "분기") return meta.quarterLabel;
+    if (periodType === "연간") return `${meta.year}년 연간`;
+    return meta.fullLabel;
+  }
+
+  function getNextWeekPlannedRndUnits(nextMeta) {
+    const plan = appState.plans && appState.plans["2027"];
+    const weeks = plan && plan.cascade && plan.cascade.weeks ? plan.cascade.weeks : {};
+    let total = 0;
+    Object.values(weeks).forEach((arr) => {
+      (arr || []).forEach((item) => {
+        if (!item || Number(item.div) !== 2) return;
+        const wkStr = String(item.weekKey || "");
+        if (wkStr.includes(nextMeta.monthKey) && item.planDate && item.planDate >= nextMeta.startDate && item.planDate <= nextMeta.endDate) {
+          total += Number(item.estPages || item.targetPages || 0);
+        }
+      });
+    });
+    if (total === 0) {
+      const mPrefix = nextMeta.monthKey;
+      const candKeys = Object.keys(weeks).filter((k) => k.startsWith(mPrefix));
+      const nth = Math.ceil(new Date(nextMeta.endDate + "T09:00:00").getDate() / 7);
+      const exactKey = candKeys.find((k) => k.endsWith(`-W${nth}`));
+      if (exactKey) {
+        (weeks[exactKey] || []).forEach((item) => {
+          if (item && Number(item.div) === 2) total += Number(item.estPages || item.targetPages || 0);
+        });
+      }
+    }
+    return total;
+  }
+
   function renderFinanceAndReports(rec, divEval, finDisplay, weeklyFin) {
     const is = finDisplay.incomeStatement;
     const m = finDisplay.metrics;
     const fmt = (n) => `${n >= 0 ? "" : "-"}${Math.abs(n).toLocaleString()}원`;
-    if ($("fin-scope-badge")) $("fin-scope-badge").textContent = finScope;
+    const curMeta = getCurrentWeekMeta();
+    const histSorted = (appState.weeklyEarningsHistory || []).slice().sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+    const prevClosed = histSorted.filter((w) => w.closedAt < curMeta.endDate).slice(-1)[0] || null;
+    const activeScopeKey = finScope === "CURRENT_WEEK" ? `WEEK:${curMeta.weekCode}` : finScope;
+
+    // 재무제표 조회 기간 필 동적 구성
+    const scopePillsEl = $("fin-scope-pills");
+    if (scopePillsEl) {
+      const defs = [
+        { scope: `WEEK:${curMeta.weekCode}`, label: curMeta.weekCode },
+        ...(prevClosed ? [{ scope: `WEEK:${prevClosed.weekCode}`, label: prevClosed.weekCode }] : []),
+        { scope: `MONTH:${curMeta.monthKey}`, label: `${parseInt(curMeta.monthKey.slice(5), 10)}월` },
+        { scope: "4Q", label: curMeta.quarterKey }
+      ];
+      scopePillsEl.innerHTML = defs.map((d) => `<button type="button" class="tf-btn ${activeScopeKey === d.scope ? "active" : ""}" data-fin-scope="${d.scope}">${d.label}</button>`).join("");
+      scopePillsEl.querySelectorAll("[data-fin-scope]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          finScope = btn.dataset.finScope || "CURRENT_WEEK";
+          renderAll();
+        });
+      });
+    }
+
+    const badgeTxt = finDisplay.scopeLabel || curMeta.weekCode;
+    if ($("fin-scope-badge")) {
+      $("fin-scope-badge").textContent = finDisplay.isClosed ? `${badgeTxt} 확정` : badgeTxt;
+      $("fin-scope-badge").className = `badge ${finDisplay.isClosed ? "badge-up" : "badge-neutral"}`;
+    }
 
     $("weekly-is-table").querySelector("tbody").innerHTML = `
       <tr><td>매출액 (R&D·헬스케어·경영지원)</td><td><strong>${fmt(is.revenue)}</strong></td></tr>
@@ -1497,18 +1749,80 @@
       <tr><td>연율화 ROE / ROS</td><td><strong>${m.roe}% / ${m.ros}%</strong></td></tr>
     `;
 
-    $("weekly-history-table").querySelector("tbody").innerHTML = appState.weeklyEarningsHistory
-      .map(
-        (w) => `
-      <tr>
+    const isCurClosed = histSorted.some((w) => w.closedAt === curMeta.endDate || w.weekCode === curMeta.weekCode);
+    const histRowsHtml = histSorted.map((w) => {
+      const wCode = w.weekCode || WeekUtils.parseWeekCode(w.weekLabel);
+      const isSel = activeScopeKey === `WEEK:${wCode}`;
+      return `
+      <tr class="fin-row-clickable ${isSel ? "is-selected" : ""}" data-select-week="WEEK:${wCode}">
         <td><strong>${w.weekLabel}</strong></td>
+        <td><span class="badge badge-up">확정</span></td>
         <td>${w.incomeStatement.revenue.toLocaleString()}원</td>
         <td class="${w.incomeStatement.operatingProfit >= 0 ? "text-up" : "text-down"}">${w.incomeStatement.operatingProfit.toLocaleString()}원</td>
         <td class="${w.incomeStatement.netIncome >= 0 ? "text-up" : "text-down"}"><strong>${w.incomeStatement.netIncome.toLocaleString()}원</strong></td>
         <td>${(w.cashFlow?.endingCash || 0).toLocaleString()}원</td>
-      </tr>`
-      )
-      .join("");
+      </tr>`;
+    });
+    if (!isCurClosed) {
+      const curSel = activeScopeKey === `WEEK:${curMeta.weekCode}`;
+      histRowsHtml.push(`
+      <tr class="fin-row-clickable ${curSel ? "is-selected" : ""}" data-select-week="WEEK:${curMeta.weekCode}">
+        <td><strong>${curMeta.weekLabel}</strong></td>
+        <td><span class="badge badge-weekly">진행중</span></td>
+        <td>${weeklyFin.incomeStatement.revenue.toLocaleString()}원</td>
+        <td class="${weeklyFin.incomeStatement.operatingProfit >= 0 ? "text-up" : "text-down"}">${weeklyFin.incomeStatement.operatingProfit.toLocaleString()}원</td>
+        <td class="${weeklyFin.incomeStatement.netIncome >= 0 ? "text-up" : "text-down"}"><strong>${weeklyFin.incomeStatement.netIncome.toLocaleString()}원</strong></td>
+        <td>${(weeklyFin.metrics?.endingCash || 0).toLocaleString()}원</td>
+      </tr>`);
+    }
+    const histBody = $("weekly-history-table").querySelector("tbody");
+    histBody.innerHTML = histRowsHtml.join("");
+    histBody.querySelectorAll("[data-select-week]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        finScope = tr.dataset.selectWeek;
+        renderAll();
+      });
+    });
+
+    // 실적발표 대상 주차 선택 & 7일 마감 체크 스트립
+    if (!repTargetWeekCode) repTargetWeekCode = curMeta.weekCode;
+    const targetMeta = getTargetReportWeekMeta();
+    const targetClosedRec = histSorted.find((w) => w.weekCode === targetMeta.weekCode || w.closedAt === targetMeta.endDate);
+    const selEl = $("rep-target-week");
+    if (selEl) {
+      const optMetas = [curMeta];
+      histSorted.slice().reverse().forEach((w) => {
+        const wm = WeekUtils.getWeekMetaForDate(w.closedAt);
+        if (!optMetas.some((x) => x.weekCode === wm.weekCode)) optMetas.push(wm);
+      });
+      selEl.innerHTML = optMetas.map((om) => {
+        const done = histSorted.some((w) => w.weekCode === om.weekCode || w.closedAt === om.endDate);
+        return `<option value="${om.weekCode}" ${om.weekCode === targetMeta.weekCode ? "selected" : ""}>${om.weekLabel} · ${done ? "확정" : "진행중"}</option>`;
+      }).join("");
+    }
+    const statusBadge = $("rep-target-status-badge");
+    if (statusBadge) {
+      statusBadge.textContent = targetClosedRec ? "확정 완료" : "발행 대기";
+      statusBadge.className = `badge ${targetClosedRec ? "badge-up" : "badge-weekly"}`;
+    }
+    const stripEl = $("rep-week-days-strip");
+    if (stripEl) {
+      const committedSet = new Set(appState.dailyRecords.map((r) => r.date));
+      const partialSet = new Set(Object.keys(appState.partialRecords || {}));
+      const dows = ["일", "월", "화", "수", "목", "금", "토"];
+      const weekDates = WeekUtils.getDatesInWeek(targetMeta.startDate);
+      stripEl.innerHTML = weekDates.map((dt, idx) => {
+        const dayNum = parseInt(dt.slice(8), 10);
+        const isDone = committedSet.has(dt);
+        const isPart = !isDone && (partialSet.has(dt) || (appState.activeDraft?.date === dt && hasMeaningfulDraftInput(appState.activeDraft)));
+        const cls = isDone ? "is-closed" : isPart ? "is-partial" : "is-missing";
+        const tag = isDone ? "✓" : isPart ? "입력중" : "미입력";
+        return `<button type="button" class="rep-day-chip ${cls}" data-rep-jump-date="${dt}" title="${dt} 입력 이동">${dayNum}${dows[idx]}<br/>${tag}</button>`;
+      }).join("");
+      stripEl.querySelectorAll("[data-rep-jump-date]").forEach((btn) => {
+        btn.addEventListener("click", () => loadDateIntoDraft(btn.dataset.repJumpDate));
+      });
+    }
 
     // 실적발표 연동 패널: D-1 증권가 컨센서스 & 재무제표(또는 인바디) 확정치
     const periodType = $("rep-period-type").value;
@@ -1517,6 +1831,21 @@
     $("rep-inbody-inputs").style.display = isInbody ? "block" : "none";
     if (isInbody && !$("rep-ib-date").value) $("rep-ib-date").value = window.HSPC.getTodayLocalStr();
 
+    // 공시 라벨 자동 세팅 (직접 수정하지 않았거나 비어있을 때)
+    const suggestedLabel = getSuggestedReportLabel(periodType, targetMeta);
+    const labelIn = $("rep-label");
+    if (labelIn && (!labelIn.value.trim() || labelIn.value === repLastAutoLabel)) {
+      labelIn.value = suggestedLabel;
+      repLastAutoLabel = suggestedLabel;
+    }
+
+    // 차주(52W 등) 계획 R&D 단위 힌트
+    const nextMeta = WeekUtils.getNextWeekMeta(targetMeta.endDate);
+    const planUnits = getNextWeekPlannedRndUnits(nextMeta);
+    if ($("rep-plan-next-hint")) {
+      $("rep-plan-next-hint").textContent = planUnits > 0 ? `계획 ${nextMeta.weekCode} · ${planUnits}단위` : `${nextMeta.weekCode} 준비`;
+    }
+
     // 공시 구분별 코멘트 & 가이던스 항목 차별화
     $("rep-cmt-section-title").textContent = isInbody ? "W-1 선행 요인 코멘트 (헬스케어 · 경영지원)" : `${periodType} 사업부별 코멘트`;
     $("rep-ceo-label").textContent = isInbody ? "CEO 인바디 총평" : `CEO ${periodType} 코멘트`;
@@ -1524,7 +1853,7 @@
     $("rep-cmt-wrap-fin").style.display = isInbody ? "none" : "block";
     $("rep-cmt-wrap-media").style.display = isInbody ? "none" : "block";
 
-    $("rep-gd-section-title").firstChild.textContent = isInbody ? "차기 체성분 관리 가이던스 " : isMacro ? `차기 ${periodType} 전략 가이던스 ` : "차기 주간 가이던스 제시 ";
+    $("rep-gd-section-title").textContent = isInbody ? "차기 체성분 관리 가이던스" : isMacro ? `차기 ${periodType} 전략 가이던스` : `차기 주간 가이던스 (${nextMeta.weekCode})`;
     $("rep-gd-rnd").style.display = !isInbody && !isMacro ? "block" : "none";
     $("rep-gd-hc").style.display = !isMacro ? "block" : "none";
     $("rep-gd-finmedia").style.display = !isInbody && !isMacro ? "block" : "none";
@@ -1532,10 +1861,16 @@
     $("rep-gd-macro").style.display = isMacro ? "block" : "none";
     if (isMacro) $("rep-macro-gd-title").textContent = `차기 ${periodType} 핵심 목표 및 전략`;
 
-    const repScope = periodType === "분기" || periodType === "연간" ? "4Q" : "50W";
-    const repFin = repScope === "4Q" ? computeScopedFinancials("4Q") : weeklyFin;
+    const repScopeKey = periodType === "월간"
+      ? `MONTH:${targetMeta.monthKey}`
+      : periodType === "분기"
+        ? "4Q"
+        : periodType === "연간"
+          ? "YEAR"
+          : `WEEK:${targetMeta.weekCode}`;
+    const repFin = computeScopedFinancials(repScopeKey);
     const inbodyInfo = getLatestInbodySummary();
-    const consensus = Templates.computeConsensusData(rec.market.close, repFin, appState.weeklyGuidance, periodType, inbodyInfo);
+    const consensus = Templates.computeConsensusData(rec.market.close, repFin, appState.weeklyGuidance, periodType, inbodyInfo, histSorted, appState.company);
     const linkedPanel = $("rep-linked-panel");
 
     if (isInbody && inbodyInfo.latest) {
@@ -1563,17 +1898,18 @@
       const rm = repFin.metrics;
       const revDiff = consensus.estRev ? (((ris.revenue - consensus.estRev) / Math.abs(consensus.estRev)) * 100).toFixed(1) : "0.0";
       const netDiff = consensus.estNet ? (((ris.netIncome - consensus.estNet) / Math.abs(consensus.estNet)) * 100).toFixed(1) : "0.0";
+      const scopeTag = repFin.scopeLabel || targetMeta.weekCode;
       linkedPanel.innerHTML = `
         <div class="rep-linked-box">
-          <div class="rep-linked-title">D-1 증권가 컨센서스 (${periodType})</div>
+          <div class="rep-linked-title">D-1 컨센서스 (${periodType} · ${consensus.basisLabel || "독립 추정"})</div>
           <div class="rep-linked-row"><span>예상 매출액</span><strong class="tabular">${consensus.estRev.toLocaleString()}원</strong></div>
           <div class="rep-linked-row"><span>예상 당기순이익</span><strong class="tabular">${consensus.estNet.toLocaleString()}원</strong></div>
           <div class="rep-linked-row"><span>목표주가 / PER</span><strong class="tabular">${consensus.targetPrice.toLocaleString()}원 / ${consensus.per}x</strong></div>
         </div>
         <div class="rep-linked-box is-actual">
-          <div class="rep-linked-title">재무제표 확정치 연동 (${repScope})</div>
-          <div class="rep-linked-row"><span>확정 매출액</span><strong class="tabular">${ris.revenue.toLocaleString()}원 (${Number(revDiff) >= 0 ? "+" : ""}${revDiff}%)</strong></div>
-          <div class="rep-linked-row"><span>확정 당기순이익</span><strong class="tabular ${ris.netIncome >= 0 ? "text-up" : "text-down"}">${ris.netIncome.toLocaleString()}원 (${Number(netDiff) >= 0 ? "+" : ""}${netDiff}%)</strong></div>
+          <div class="rep-linked-title">재무제표 집계치 (${scopeTag}${repFin.isClosed ? " · 확정" : ""})</div>
+          <div class="rep-linked-row"><span>매출액</span><strong class="tabular">${ris.revenue.toLocaleString()}원 (${Number(revDiff) >= 0 ? "+" : ""}${revDiff}%)</strong></div>
+          <div class="rep-linked-row"><span>당기순이익</span><strong class="tabular ${ris.netIncome >= 0 ? "text-up" : "text-down"}">${ris.netIncome.toLocaleString()}원 (${Number(netDiff) >= 0 ? "+" : ""}${netDiff}%)</strong></div>
           <div class="rep-linked-row"><span>EPS / ROE</span><strong class="tabular">${rm.eps.toLocaleString()}원 / ${rm.roe}%</strong></div>
         </div>
       `;
@@ -1583,11 +1919,13 @@
     if (brokerMode === "consensus") {
       $("close-report-text").textContent = Templates.buildBrokerageConsensusReport(
         window.HSPC.getTodayLocalStr(),
-        `${periodType} 실적발표`,
+        `${targetMeta.weekCode} ${periodType} 실적발표`,
         rec.market.close,
         repFin,
         appState.weeklyGuidance,
-        inbodyInfo
+        inbodyInfo,
+        histSorted,
+        appState.company
       );
     } else {
       $("close-report-text").textContent = Templates.buildMarketCloseReport(rec, divEval, appState.company);
@@ -1597,11 +1935,46 @@
     if (!appState.publishedReports.length) {
       repBox.innerHTML = `<div class="page-subtitle">발행된 실적발표가 없습니다.</div>`;
     } else {
-      repBox.innerHTML = appState.publishedReports
-        .slice()
-        .reverse()
-        .map((rep) => `<div class="subcard" style="margin-bottom:8px;"><div class="report-box" style="max-height:200px;">${rep.text}</div></div>`)
+      const reversed = appState.publishedReports.map((rep, idx) => ({ rep, idx })).reverse();
+      repBox.innerHTML = reversed
+        .map(({ rep, idx }) => {
+          const typeBadgeCls = rep.periodType === "인바디" ? "badge-info" : rep.periodType === "주간" ? "badge-weekly" : "badge-monthly";
+          return `
+            <div class="subcard rep-hist-card">
+              <div class="rep-hist-head">
+                <div class="rep-hist-meta">
+                  <span class="badge ${typeBadgeCls}">${rep.periodType || "실적"}</span>
+                  <strong>${rep.label || "실적발표"}</strong>
+                  <span class="page-subtitle tabular">${rep.date || ""}</span>
+                </div>
+                <div class="rep-hist-actions">
+                  <button type="button" class="btn btn-sm" data-copy-rep-idx="${idx}">복사</button>
+                  <button type="button" class="btn btn-sm tl-btn-danger" data-del-rep-idx="${idx}">삭제</button>
+                </div>
+              </div>
+              <div class="report-box" style="max-height:200px;">${rep.text}</div>
+            </div>`;
+        })
         .join("");
+
+      repBox.querySelectorAll("[data-copy-rep-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const item = appState.publishedReports[parseInt(btn.dataset.copyRepIdx, 10)];
+          if (item) {
+            navigator.clipboard?.writeText(item.text);
+            alert("공시문이 복사되었습니다.");
+          }
+        });
+      });
+      repBox.querySelectorAll("[data-del-rep-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const i = parseInt(btn.dataset.delRepIdx, 10);
+          if (!confirm("이 실적발표 이력을 삭제할까요?")) return;
+          appState.publishedReports.splice(i, 1);
+          saveState();
+          renderAll();
+        });
+      });
     }
   }
 
@@ -1610,7 +1983,7 @@
     const k = weeklyFin.kpis;
     const gauges = [
       { label: "R&D 순공시간", val: `${Templates.formatDuration(k.rndStudyMin)} / ${Templates.formatDuration(wg.rnd.targetStudyMinutes)}`, pct: Math.min(100, Math.round((k.rndStudyMin / Math.max(1, wg.rnd.targetStudyMinutes)) * 100)), color: "#2563eb" },
-      { label: "R&D 진도", val: `${k.rndPages}p / ${wg.rnd.targetPages}p`, pct: Math.min(100, Math.round((k.rndPages / Math.max(1, wg.rnd.targetPages)) * 100)), color: "#0ea5e9" },
+      { label: "R&D 진도", val: `${k.rndPages}단위 / ${wg.rnd.targetPages}단위`, pct: Math.min(100, Math.round((k.rndPages / Math.max(1, wg.rnd.targetPages)) * 100)), color: "#0ea5e9" },
       { label: "헬스케어 볼륨", val: `${k.hcVolume.toLocaleString()}kg / ${wg.healthcare.targetWeeklyVolumeKg.toLocaleString()}kg`, pct: Math.min(100, Math.round((k.hcVolume / Math.max(1, wg.healthcare.targetWeeklyVolumeKg)) * 100)), color: "#10b981" },
       { label: "지출 관리", val: `${k.varExpense.toLocaleString()}원 / ${wg.finance.weeklyVariableLimit.toLocaleString()}원`, pct: Math.min(100, Math.round((k.varExpense / Math.max(1, wg.finance.weeklyVariableLimit)) * 100)), color: k.varExpense > wg.finance.weeklyVariableLimit ? "#e5404b" : "#f59e0b" },
       { label: "수면 규칙성", val: `${k.avgRegularity}점 (${k.avgSleepHours})`, pct: Math.min(100, Math.round(k.avgRegularity)), color: k.avgRegularity >= 50 ? "#10b981" : "#e5404b" }
@@ -2138,15 +2511,6 @@
     $("in-hc-routine").addEventListener("change", syncDraftFromInputs);
     $("in-media-worked").addEventListener("change", syncDraftFromInputs);
 
-    document.querySelectorAll("#fin-scope-pills .tf-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("#fin-scope-pills .tf-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        finScope = btn.dataset.finScope || "50W";
-        renderAll();
-      });
-    });
-
     $("btn-goto-guidance").addEventListener("click", () => {
       switchView("view-reports");
       setTimeout(() => $("rep-guidance-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
@@ -2227,8 +2591,15 @@
 
     // 실적 · 리포트
     $("btn-calc-diet-guidance").addEventListener("click", () => {
-      const weights = appState.dailyRecords.slice(-7).map((r) => r.actuals?.healthcare?.weightKg).filter((w) => w > 0);
-      const avgW = weights.length ? weights.reduce((s, w) => s + w, 0) / weights.length : 68.8;
+      const targetMeta = getTargetReportWeekMeta();
+      const weekW = appState.dailyRecords
+        .filter((r) => r.date >= targetMeta.startDate && r.date <= targetMeta.endDate)
+        .map((r) => r.actuals?.healthcare?.weightKg)
+        .filter((w) => w > 0);
+      const fallbackW = appState.dailyRecords.map((r) => r.actuals?.healthcare?.weightKg).filter((w) => w > 0).slice(-7);
+      const pool = weekW.length ? weekW : fallbackW;
+      if (!pool.length) return alert("계산할 체중 실측 데이터가 없습니다.");
+      const avgW = pool.reduce((s, w) => s + w, 0) / pool.length;
       // 해리스-베네딕트 (남성, 174cm, 만 25세) * 활동계수 1.35 * 벌크업 1.1
       const bmr = 66.473 + 13.7516 * avgW + 5.0033 * 174 - 6.755 * 25;
       const kcal = Math.round(bmr * 1.35 * 1.1);
@@ -2238,10 +2609,22 @@
       $("rep-wg-hc-kcal").value = formatCommaVal(kcal);
       $("rep-wg-hc-protein").value = formatCommaVal(proteinG);
       $("rep-wg-hc-carb-fat").value = `${carbG} / ${fatG}`;
-      if ($("rep-diet-weight-info")) $("rep-diet-weight-info").textContent = `(지난주 평균 ${avgW.toFixed(1)}kg)`;
+      if ($("rep-diet-weight-info")) $("rep-diet-weight-info").textContent = `(평균 ${avgW.toFixed(1)}kg)`;
     });
 
-    $("rep-period-type").addEventListener("change", renderAll);
+    if ($("rep-target-week")) {
+      $("rep-target-week").addEventListener("change", (e) => {
+        repTargetWeekCode = e.target.value;
+        repLastAutoLabel = "";
+        if ($("rep-label")) $("rep-label").value = "";
+        renderAll();
+      });
+    }
+    $("rep-period-type").addEventListener("change", () => {
+      repLastAutoLabel = "";
+      if ($("rep-label")) $("rep-label").value = "";
+      renderAll();
+    });
     ["rep-ib-date", "rep-ib-muscle", "rep-ib-fatpct", "rep-ib-fatkg"].forEach((id) => {
       $(id).addEventListener("input", renderAll);
     });
@@ -2252,7 +2635,25 @@
     });
     $("btn-publish-earnings").addEventListener("click", () => {
       const periodType = $("rep-period-type").value;
-      if (periodType === "인바디") {
+      const targetMeta = getTargetReportWeekMeta();
+      const nextMeta = WeekUtils.getNextWeekMeta(targetMeta.endDate);
+      const isInbody = periodType === "인바디";
+      const isWeekly = periodType === "주간";
+
+      // 주간 실적발표 미마감일 확인 가드
+      if (isWeekly) {
+        const weekDates = WeekUtils.getDatesInWeek(targetMeta.startDate);
+        const committedSet = new Set(appState.dailyRecords.map((r) => r.date));
+        const unclosed = weekDates.filter((dt) => !committedSet.has(dt));
+        if (unclosed.length > 0) {
+          const sample = unclosed.slice(0, 3).map((d) => d.slice(5)).join(", ");
+          if (!confirm(`${targetMeta.weekCode} 미마감 일자가 ${unclosed.length}일 있습니다(${sample}${unclosed.length > 3 ? " 등" : ""}).\n현재 집계치로 실적발표를 확정할까요?`)) {
+            return;
+          }
+        }
+      }
+
+      if (isInbody) {
         const ibDate = $("rep-ib-date").value || window.HSPC.getTodayLocalStr();
         const muscleKg = parseFloat($("rep-ib-muscle").value);
         const fatPct = parseFloat($("rep-ib-fatpct").value);
@@ -2265,34 +2666,54 @@
         if (idx >= 0) appState.inbodySeries[idx] = row;
         else { appState.inbodySeries.push(row); appState.inbodySeries.sort((a, b) => a.date.localeCompare(b.date)); }
       }
-      const repScope = periodType === "분기" || periodType === "연간" ? "4Q" : "50W";
-      const scopeFin = computeScopedFinancials(repScope);
+
+      const repScopeKey = periodType === "월간"
+        ? `MONTH:${targetMeta.monthKey}`
+        : periodType === "분기"
+          ? "4Q"
+          : periodType === "연간"
+            ? "YEAR"
+            : `WEEK:${targetMeta.weekCode}`;
+      const scopeFin = computeScopedFinancials(repScopeKey);
       const latest = getLatestRecord();
       const inbodyInfo = getLatestInbodySummary();
-      const consensus = Templates.computeConsensusData(latest.market.close, scopeFin, appState.weeklyGuidance, periodType, inbodyInfo);
+      const consensus = Templates.computeConsensusData(latest.market.close, scopeFin, appState.weeklyGuidance, periodType, inbodyInfo, appState.weeklyEarningsHistory, appState.company);
 
-      // 차기 가이던스 제시 값 반영 (시간 -> 분 변환 포함)
+      // 공시 구분별 가이던스 격리 반영 (비주간 공시 시 주간 가이던스 훼손 방지)
       const wg = appState.weeklyGuidance;
       const hToMin = (el, fallback) => {
         const v = parseNum(el);
         return v !== null ? Math.round(v * 60) : fallback;
       };
-      wg.rnd.targetPages = parseNum($("rep-wg-rnd-pages")) ?? wg.rnd.targetPages;
-      wg.rnd.targetStudyMinutes = hToMin($("rep-wg-rnd-study-min"), wg.rnd.targetStudyMinutes);
-      wg.rnd.dailyTargetStudyMinutes = hToMin($("rep-wg-rnd-daily-min"), wg.rnd.dailyTargetStudyMinutes);
-      wg.healthcare.targetWeeklyVolumeKg = parseNum($("rep-wg-hc-volume")) ?? wg.healthcare.targetWeeklyVolumeKg;
-      wg.healthcare.targetKcal = parseNum($("rep-wg-hc-kcal")) ?? wg.healthcare.targetKcal;
-      wg.healthcare.targetProteinG = parseNum($("rep-wg-hc-protein")) ?? wg.healthcare.targetProteinG;
-      const cfParts = String($("rep-wg-hc-carb-fat").value || "").split("/").map((s) => parseInt(s.trim(), 10));
-      if (!Number.isNaN(cfParts[0])) wg.healthcare.targetCarbG = cfParts[0];
-      if (!Number.isNaN(cfParts[1])) wg.healthcare.targetFatG = cfParts[1];
-      wg.finance.weeklyVariableLimit = parseNum($("rep-wg-fin-limit")) ?? wg.finance.weeklyVariableLimit;
-      wg.media.note = $("rep-wg-media-note").value;
-      wg.infra.minSleepMinutes = hToMin($("rep-wg-infra-min-sleep"), wg.infra.minSleepMinutes);
-      wg.infra.maxSleepMinutes = hToMin($("rep-wg-infra-max-sleep"), wg.infra.maxSleepMinutes);
-      wg.infra.minRegularity = parseNum($("rep-wg-infra-reg")) ?? wg.infra.minRegularity;
+      if (isWeekly) {
+        wg.rnd.targetPages = parseNum($("rep-wg-rnd-pages")) ?? wg.rnd.targetPages;
+        wg.rnd.targetStudyMinutes = hToMin($("rep-wg-rnd-study-min"), wg.rnd.targetStudyMinutes);
+        wg.rnd.dailyTargetStudyMinutes = hToMin($("rep-wg-rnd-daily-min"), wg.rnd.dailyTargetStudyMinutes);
+        wg.healthcare.targetWeeklyVolumeKg = parseNum($("rep-wg-hc-volume")) ?? wg.healthcare.targetWeeklyVolumeKg;
+        wg.healthcare.targetKcal = parseNum($("rep-wg-hc-kcal")) ?? wg.healthcare.targetKcal;
+        wg.healthcare.targetProteinG = parseNum($("rep-wg-hc-protein")) ?? wg.healthcare.targetProteinG;
+        const cfParts = String($("rep-wg-hc-carb-fat").value || "").split("/").map((s) => parseInt(s.trim(), 10));
+        if (!Number.isNaN(cfParts[0])) wg.healthcare.targetCarbG = cfParts[0];
+        if (!Number.isNaN(cfParts[1])) wg.healthcare.targetFatG = cfParts[1];
+        wg.finance.weeklyVariableLimit = parseNum($("rep-wg-fin-limit")) ?? wg.finance.weeklyVariableLimit;
+        wg.media.note = $("rep-wg-media-note").value.trim();
+        wg.media.active = Boolean(wg.media.note);
+        wg.infra.minSleepMinutes = hToMin($("rep-wg-infra-min-sleep"), wg.infra.minSleepMinutes);
+        wg.infra.maxSleepMinutes = hToMin($("rep-wg-infra-max-sleep"), wg.infra.maxSleepMinutes);
+        wg.infra.minRegularity = parseNum($("rep-wg-infra-reg")) ?? wg.infra.minRegularity;
+      } else if (isInbody) {
+        wg.healthcare.targetWeeklyVolumeKg = parseNum($("rep-wg-hc-volume")) ?? wg.healthcare.targetWeeklyVolumeKg;
+        wg.healthcare.targetKcal = parseNum($("rep-wg-hc-kcal")) ?? wg.healthcare.targetKcal;
+        wg.healthcare.targetProteinG = parseNum($("rep-wg-hc-protein")) ?? wg.healthcare.targetProteinG;
+        const cfParts = String($("rep-wg-hc-carb-fat").value || "").split("/").map((s) => parseInt(s.trim(), 10));
+        if (!Number.isNaN(cfParts[0])) wg.healthcare.targetCarbG = cfParts[0];
+        if (!Number.isNaN(cfParts[1])) wg.healthcare.targetFatG = cfParts[1];
+        wg.infra.minSleepMinutes = hToMin($("rep-wg-infra-min-sleep"), wg.infra.minSleepMinutes);
+        wg.infra.maxSleepMinutes = hToMin($("rep-wg-infra-max-sleep"), wg.infra.maxSleepMinutes);
+        wg.infra.minRegularity = parseNum($("rep-wg-infra-reg")) ?? wg.infra.minRegularity;
+      }
 
-      const label = $("rep-label").value.trim() || appState.weeklyGuidance.weekLabel;
+      const label = $("rep-label").value.trim() || getSuggestedReportLabel(periodType, targetMeta);
       const divisionComments = {
         rnd: $("rep-cmt-rnd").value.trim(),
         hc: $("rep-cmt-hc").value.trim(),
@@ -2301,7 +2722,6 @@
         infra: $("rep-cmt-infra").value.trim()
       };
       const ceoComment = $("rep-ceo-comment").value.trim();
-
       const macroGuidance = $("rep-macro-guidance-note").value.trim();
 
       const text = Templates.buildEarningsReleaseReport({
@@ -2317,18 +2737,71 @@
         inbodyInfo
       });
 
-      appState.publishedReports.push({ date: window.HSPC.getTodayLocalStr(), periodType, label, text });
+      // 주간 확정 시 weeklyEarningsHistory 공식 등록 + 현금 반영 + 차주(예: 52W) 가이던스 자동 전진
+      if (isWeekly) {
+        const hist = appState.weeklyEarningsHistory || [];
+        const existIdx = hist.findIndex((w) => w.weekCode === targetMeta.weekCode || w.closedAt === targetMeta.endDate);
+        const operatingCf = scopeFin.incomeStatement.netIncome + scopeFin.incomeStatement.depreciation;
+        if (existIdx >= 0) {
+          const prevOpCf = (hist[existIdx].incomeStatement?.netIncome || 0) + (hist[existIdx].incomeStatement?.depreciation || 0);
+          appState.company.cashBalance = Math.max(0, appState.company.cashBalance + (operatingCf - prevOpCf));
+        } else {
+          appState.company.cashBalance = Math.max(0, appState.company.cashBalance + operatingCf);
+        }
+        const entry = {
+          weekCode: targetMeta.weekCode,
+          startDate: targetMeta.startDate,
+          endDate: targetMeta.endDate,
+          weekLabel: targetMeta.weekLabel,
+          closedAt: targetMeta.endDate,
+          avgClose: scopeFin.metrics.avgClose,
+          kpis: scopeFin.kpis,
+          incomeStatement: scopeFin.incomeStatement,
+          cashFlow: {
+            endingCash: appState.company.cashBalance,
+            operating: operatingCf,
+            investing: 0,
+            financing: 0
+          },
+          autoSettled: false,
+          irQuestions: [],
+          ceoAnswers: {}
+        };
+        if (existIdx >= 0) hist[existIdx] = entry;
+        else hist.push(entry);
+        hist.sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+        appState.weeklyEarningsHistory = hist;
+
+        const wgCode = WeekUtils.parseWeekCode(wg.weekLabel);
+        if (!wgCode || wgCode === targetMeta.weekCode || wg.endDate === targetMeta.endDate) {
+          wg.weekLabel = nextMeta.fullLabel;
+          wg.startDate = nextMeta.startDate;
+          wg.endDate = nextMeta.endDate;
+        }
+      }
+
+      appState.publishedReports.push({
+        id: "rep-" + Date.now(),
+        date: window.HSPC.getTodayLocalStr(),
+        periodType,
+        weekCode: isWeekly ? targetMeta.weekCode : undefined,
+        label,
+        text
+      });
       $("rep-cmt-rnd").value = "";
       $("rep-cmt-hc").value = "";
       $("rep-cmt-fin").value = "";
       $("rep-cmt-media").value = "";
       $("rep-cmt-infra").value = "";
       $("rep-ceo-comment").value = "";
+      if (periodType === "월간" || periodType === "분기" || periodType === "연간") {
+        $("rep-macro-guidance-note").value = "";
+      }
 
       saveState();
       populateInputsFromState();
       renderAll();
-      alert(`${periodType} 실적발표 및 차기 가이던스가 확정 반영되었습니다.`);
+      alert(`${label} ${periodType} 실적발표가 확정 반영되었습니다.`);
     });
 
     // 캘린더

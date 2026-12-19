@@ -627,9 +627,11 @@ window.HSPC.Engine = (function () {
   }
 
   // 5. 엑셀 '자본' 시트 정확 공식 기반 주간 손익 & 누적 멀티플(EPS·PER·ROE·ROS)
-  function computeWeeklyFinancials(weekRecords, allRecords, company, weeklyHistory, latestClose, prevInbody = { muscleKg: 31.7, fatKg: 14.5 }, additionalCancelShares = 0, additionalBuybackKrw = 0) {
+  function computeWeeklyFinancials(weekRecords, allRecords, company, weeklyHistory, latestClose, prevInbody = { muscleKg: 31.7, fatKg: 14.5 }, additionalCancelShares = 0, additionalBuybackKrw = 0, opts = {}) {
     const coef = C.COEFFICIENTS;
     const slice = Array.isArray(weekRecords) ? weekRecords : allRecords.slice(-7);
+    const excludeClosedAt = opts && opts.excludeClosedAt ? String(opts.excludeClosedAt) : "";
+    const curInbodyOpt = opts && opts.curInbody ? opts.curInbody : null;
 
     let rndPages = 0;
     let rndStudyMin = 0;
@@ -644,7 +646,7 @@ window.HSPC.Engine = (function () {
     let sleepDays = 0;
     let totalReg = 0;
     let closeSum = 0;
-    let latestInbody = prevInbody;
+    let latestInbody = curInbodyOpt || prevInbody;
 
     slice.forEach((rec) => {
       const a = rec.actuals;
@@ -652,7 +654,7 @@ window.HSPC.Engine = (function () {
       rndStudyMin += Number(a.rnd.studyMinutes || 0);
       if (a.healthcare.workedOut) hcWorkouts += 1;
       hcVolume += Number(a.healthcare.volumeKg || 0);
-      if (a.healthcare.inbodyW1) latestInbody = a.healthcare.inbodyW1;
+      if (!curInbodyOpt && a.healthcare.inbodyW1) latestInbody = a.healthcare.inbodyW1;
       totalIncome += Number(a.finance.income || 0);
       totalExpense += Number(a.finance.expense || 0);
       totalFixed += Number(a.finance.fixedExpense || 0);
@@ -697,13 +699,14 @@ window.HSPC.Engine = (function () {
     const newShares = Math.max(100000, company.sharesOutstanding - additionalCancelShares);
     const newCash = Math.max(0, company.cashBalance + netIncome + depreciation - additionalBuybackKrw);
 
-    // 누적 재무지표 (자본 시트 13행 방식: 확정 주간 누적 + 연율화)
-    const closedWeeks = (weeklyHistory || []).slice(0, 5); // 45W~49W 확정분
-    const sumClosedRev = closedWeeks.reduce((s, w) => s + w.incomeStatement.revenue, 0);
-    const sumClosedNet = closedWeeks.reduce((s, w) => s + w.incomeStatement.netIncome, 0);
-    const cumRevenue = sumClosedRev + revenue;
-    const cumNetIncome = sumClosedNet + netIncome;
-    const elapsedDays = Math.max(35, allRecords.length);
+    // 누적 재무지표: 전체 확정 주차 합산 (.slice(0,5) 절단 버그 제거 & 이중 집계 방지)
+    const closedWeeks = (weeklyHistory || []).filter((w) => w && w.incomeStatement && (!excludeClosedAt || w.closedAt !== excludeClosedAt));
+    const isAlreadyClosed = !!(opts && opts.isAlreadyClosed);
+    const sumClosedRev = closedWeeks.reduce((s, w) => s + Number(w.incomeStatement.revenue || 0), 0);
+    const sumClosedNet = closedWeeks.reduce((s, w) => s + Number(w.incomeStatement.netIncome || 0), 0);
+    const cumRevenue = sumClosedRev + (isAlreadyClosed ? 0 : revenue);
+    const cumNetIncome = sumClosedNet + (isAlreadyClosed ? 0 : netIncome);
+    const elapsedDays = Math.max(35, closedWeeks.length * 7 + (isAlreadyClosed ? 0 : slice.length), (allRecords || []).length);
 
     const eps = Math.round(((cumNetIncome / elapsedDays) * 365) / newShares);
     const per = eps > 0 ? Number((latestClose / eps).toFixed(2)) : 0;

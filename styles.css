@@ -5783,3 +5783,173 @@ textarea {
     grid-template-columns: 1fr 1fr !important;
   }
 }
+
+/* ── 실적발표 51W 발행 준비 현황 스트립 & 이력 액션 ─────────────────────── */
+.rep-readiness-bar {
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rep-readiness-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rep-readiness-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rep-readiness-select-wrap label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.rep-readiness-select-wrap select {
+  width: auto;
+  min-width: 175px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.rep-week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rep-day-chip {
+  border: 1px dashed #cbd5e1;
+  background: #ffffff;
+  color: #64748b;
+  border-radius: 8px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.15s ease-out, border-color 0.15s ease-out;
+  white-space: nowrap;
+}
+
+.rep-day-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary);
+}
+
+.rep-day-chip.is-closed {
+  border-style: solid;
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.rep-day-chip.is-partial {
+  border-style: solid;
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.rep-day-chip.is-missing {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #64748b;
+}
+
+.rep-plan-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.rep-hist-card {
+  margin-bottom: 10px;
+}
+
+.rep-hist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.rep-hist-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.rep-hist-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fin-row-clickable {
+  cursor: pointer;
+  transition: background 0.12s ease-out;
+}
+
+.fin-row-clickable:hover td {
+  background: #f1f5f9;
+}
+
+.fin-row-clickable.is-selected td {
+  background: #eff6ff;
+}
+
+@media (max-width: 768px) {
+  .rep-readiness-head {
+    flex-direction: row !important;
+    align-items: center !important;
+  }
+  .rep-readiness-select-wrap {
+    flex-direction: row !important;
+    align-items: center !important;
+    flex: 1 1 auto;
+  }
+  .rep-readiness-select-wrap select {
+    width: 100% !important;
+    min-width: 0;
+  }
+  .rep-week-strip {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+  .rep-day-chip {
+    width: auto !important;
+    white-space: normal !important;
+  }
+  .rep-hist-head,
+  .rep-hist-actions {
+    flex-direction: row !important;
+    align-items: center !important;
+  }
+  .rep-hist-actions .btn {
+    width: auto !important;
+  }
+}

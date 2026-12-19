@@ -187,15 +187,56 @@ window.HSPC.Templates = (function () {
   }
 
   /**
-   * D-1 증권가 컨센서스 수치 계산 (실적발표 연동 및 예상치 리포트 공용)
+   * D-1 증권가 컨센서스 수치 계산 (가이던스 기대치 65% + 최근 확정 추세 35% 독립 산출)
+   * 기존의 확정치×1.04 순환 참조(영구 어닝 쇼크) 버그 완전 제거
    */
-  function computeConsensusData(latestClose, scopeFin, weeklyGuidance, periodType = "주간", inbodyInfo = null) {
+  function computeConsensusData(latestClose, scopeFin, weeklyGuidance, periodType = "주간", inbodyInfo = null, weeklyHistory = [], company = null) {
     const is = scopeFin.incomeStatement;
     const m = scopeFin.metrics;
-    const targetPrice = Math.round((latestClose * 1.12) / 10) * 10;
-    const estRev = Math.round(is.revenue * 1.04);
-    const estOp = Math.round(is.operatingProfit * 1.04);
-    const estNet = Math.round(is.netIncome * 1.05);
+    const C = window.HSPC.CONSTANTS;
+    const coef = C ? C.COEFFICIENTS : {
+      rndPerPage: 1625, rndPerStudyHour: 32500, hcPerVolumeKg: 10.5, hcInbodyBase: 315000,
+      infraSleepBase: 200000, weeklyDepreciation: 32500000, bondPrincipal: 1500000000
+    };
+    const wg = weeklyGuidance || {};
+    const gdPages = Number(wg.rnd?.targetPages || 180);
+    const gdStudyH = Number(wg.rnd?.targetStudyMinutes || 1200) / 60;
+    const gdVol = Number(wg.healthcare?.targetWeeklyVolumeKg || 54000);
+    const gdReg = Number(wg.infra?.minRegularity || 50);
+    const gdVarLimit = Number(wg.finance?.weeklyVariableLimit || 100000);
+
+    const gdRndRev = Math.round((gdPages * coef.rndPerPage + gdStudyH * coef.rndPerStudyHour) * 100);
+    const gdHcRev = Math.round((gdVol * coef.hcPerVolumeKg + coef.hcInbodyBase) * 100);
+    const gdInfraRev = Math.round((coef.infraSleepBase + 100) * (0.5 + gdReg / 100) * 100);
+    const gdRev = gdRndRev + gdHcRev + gdInfraRev;
+    const gdCogs = 24 * latestClose * 100;
+    const gdDep = coef.weeklyDepreciation;
+    const gdSga = gdVarLimit * 100;
+    const gdOp = gdRev - gdCogs - gdSga - gdDep;
+    const spread = (C && C.CREDIT_RATINGS && company?.bond?.creditRating && C.CREDIT_RATINGS[company.bond.creditRating]) || 0.009;
+    const baseRate = company?.bond?.baseRate || 0.0325;
+    const gdNonOp = -Math.round(((company?.bond?.principal || coef.bondPrincipal) * (baseRate + spread)) / 365 * 7);
+    const gdNet = gdOp + gdNonOp;
+
+    const recent4 = (weeklyHistory || []).filter((w) => w && w.incomeStatement).slice(-4);
+    const avgHist = (k, fallback) => recent4.length
+      ? recent4.reduce((s, w) => s + Number(w.incomeStatement[k] || 0), 0) / recent4.length
+      : fallback;
+
+    const wkRev = Math.round(gdRev * 0.65 + avgHist("revenue", gdRev) * 0.35);
+    const wkOp = Math.round(gdOp * 0.65 + avgHist("operatingProfit", gdOp) * 0.35);
+    const wkNet = Math.round(gdNet * 0.65 + avgHist("netIncome", gdNet) * 0.35);
+
+    const mult = (periodType === "월간" || periodType === "분기" || periodType === "연간")
+      ? Math.max(1, Number(scopeFin.weekCount || (periodType === "월간" ? 4 : periodType === "분기" ? 13 : 52)))
+      : 1;
+    const estRev = Math.round(wkRev * mult);
+    const estOp = Math.round(wkOp * mult);
+    const estNet = Math.round(wkNet * mult);
+    const surpriseRatio = estNet !== 0 ? (is.netIncome - estNet) / Math.abs(estNet) : 0;
+    const targetMult = Math.max(1.04, Math.min(1.22, 1.10 + surpriseRatio * 0.08));
+    const targetPrice = Math.round((latestClose * targetMult) / 10) * 10;
+
     return {
       periodType,
       targetPrice,
@@ -205,7 +246,8 @@ window.HSPC.Templates = (function () {
       estEps: m.eps,
       per: m.per,
       roe: m.roe,
-      inbodyInfo
+      inbodyInfo,
+      basisLabel: recent4.length ? `가이던스 65% · 최근 ${recent4.length}주 평균 35%` : "가이던스 기반 추정"
     };
   }
 
@@ -219,22 +261,23 @@ window.HSPC.Templates = (function () {
     const k = scopeFin.kpis;
     const fmt = (n) => `${n >= 0 ? "" : "-"}${Math.abs(n).toLocaleString()}원`;
 
+    const mediaActive = Boolean(nextGuidance?.media?.note && nextGuidance.media.note.trim());
     const cmtLines = [
       `  - R&D: ${divisionComments.rnd || "가이던스 기준 대비 점검 완료"}`,
       `  - 헬스케어: ${divisionComments.hc || "운동 볼륨·식단·체성분 추이 반영"}`,
       `  - 자산관리: ${divisionComments.fin || "지출 한도 및 변동현금흐름 관리"}`,
-      `  - 미디어: ${divisionComments.media || (nextGuidance?.media?.active ? "가동 유지" : "보류")}`,
+      `  - 미디어: ${divisionComments.media || (mediaActive ? nextGuidance.media.note : "보류")}`,
       `  - 경영지원: ${divisionComments.infra || "수면 시간 및 규칙성 50점 방어"}`
     ];
 
     const guidanceLines = nextGuidance
       ? [
-          `4. 차기 가이던스 제시`,
-          `  - R&D: 주간 ${nextGuidance.rnd.targetPages.toLocaleString()}p / 순공 ${formatDuration(nextGuidance.rnd.targetStudyMinutes)} (일일 ${nextGuidance.rnd.dailyTargetStudyMinutes}분)`,
+          `4. 차기 가이던스`,
+          `  - R&D: 주간 ${nextGuidance.rnd.targetPages.toLocaleString()}단위 / 순공 ${formatDuration(nextGuidance.rnd.targetStudyMinutes)} (일일 ${(nextGuidance.rnd.dailyTargetStudyMinutes / 60).toFixed(1)}h)`,
           `  - 헬스케어: 주간 볼륨 ${nextGuidance.healthcare.targetWeeklyVolumeKg.toLocaleString()}kg / ${nextGuidance.healthcare.targetKcal.toLocaleString()}kcal (단백질 ${nextGuidance.healthcare.targetProteinG}g)`,
-          `  - 자산관리: 주간 지출 한도 ${nextGuidance.finance.weeklyVariableLimit.toLocaleString()}원 / 자사주 일일 ${company.buyback.dailyPlannedShares}주`,
-          `  - 미디어: ${nextGuidance.media.active ? "O" : "X"} (${nextGuidance.media.note || "-"})`,
-          `  - 경영지원: 수면 ${nextGuidance.infra.minSleepMinutes}~${nextGuidance.infra.maxSleepMinutes}분 / 규칙성 ${nextGuidance.infra.minRegularity}점+`
+          `  - 자산관리: 주간 지출 한도 ${nextGuidance.finance.weeklyVariableLimit.toLocaleString()}원`,
+          `  - 미디어: ${mediaActive ? `O (${nextGuidance.media.note.trim()})` : "X (보류)"}`,
+          `  - 경영지원: 수면 ${(nextGuidance.infra.minSleepMinutes / 60).toFixed(1)}~${(nextGuidance.infra.maxSleepMinutes / 60).toFixed(1)}h / 규칙성 ${nextGuidance.infra.minRegularity}점+`
         ]
       : [];
 
@@ -290,7 +333,7 @@ window.HSPC.Templates = (function () {
   /**
    * 증권가 예상치(컨센서스) 리포트 생성 (D-1 발행용)
    */
-  function buildBrokerageConsensusReport(targetDate, eventTitle, latestClose, weeklyFin, weeklyGuidance, inbodyInfo = null) {
+  function buildBrokerageConsensusReport(targetDate, eventTitle, latestClose, weeklyFin, weeklyGuidance, inbodyInfo = null, weeklyHistory = [], company = null) {
     if (String(eventTitle).includes("인바디") && inbodyInfo && inbodyInfo.latest) {
       const avg = inbodyInfo.avg4w || inbodyInfo.latest;
       const cur = inbodyInfo.latest;
@@ -309,7 +352,8 @@ window.HSPC.Templates = (function () {
       ].join("\n");
     }
 
-    const c = computeConsensusData(latestClose, weeklyFin, weeklyGuidance, eventTitle);
+    const pType = String(eventTitle).includes("월간") ? "월간" : String(eventTitle).includes("분기") ? "분기" : String(eventTitle).includes("연간") ? "연간" : "주간";
+    const c = computeConsensusData(latestClose, weeklyFin, weeklyGuidance, pType, inbodyInfo, weeklyHistory, company);
     return [
       `[여의도 리서치 · HSPC Corp. Preview] ${targetDate} ${eventTitle} 예상치`,
       `투자의견: BUY (유지) | 목표주가: ${c.targetPrice.toLocaleString()}원 (현재가 ${latestClose.toLocaleString()}원)`,

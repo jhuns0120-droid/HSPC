@@ -71,6 +71,102 @@ window.HSPC.getTodayLocalStr = function getTodayLocalStr() {
   return `${y}-${m}-${d}`;
 };
 
+/**
+ * 공용 HSPC 주차 유틸리티 (일요일 시작 ~ 토요일 마감)
+ * Calendar.getHspcWeekInfo와 동일 기준: 2026-11-07=45W, 2026-12-12=50W, 2026-12-19=51W, 2026-12-26=52W
+ */
+window.HSPC.WeekUtils = (function () {
+  function fmtDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function addDaysStr(dateStr, delta) {
+    const d = new Date(dateStr + "T09:00:00");
+    d.setDate(d.getDate() + delta);
+    return fmtDate(d);
+  }
+
+  function fmtShortMd(dateStr) {
+    return dateStr.slice(5).replace("-", ".");
+  }
+
+  function getWeekMetaForDate(dateStr) {
+    const d = new Date(dateStr + "T09:00:00");
+    const dow = d.getDay(); // 0=일 ~ 6=토
+    const sun = new Date(d);
+    sun.setDate(d.getDate() - dow);
+    const sat = new Date(sun);
+    sat.setDate(sun.getDate() + 6);
+
+    const endYear = sat.getFullYear();
+    const jan1 = new Date(endYear, 0, 1, 9, 0, 0);
+    const firstSatOffset = (6 - jan1.getDay() + 7) % 7;
+    const firstSat = new Date(endYear, 0, 1 + firstSatOffset, 9, 0, 0);
+    const weekNum = Math.max(1, Math.floor((sat - firstSat) / (7 * 86400000)) + 1);
+    const weekCode = `${weekNum}W`;
+    const startDate = fmtDate(sun);
+    const endDate = fmtDate(sat);
+    const monthNum = sat.getMonth() + 1;
+    const monthKey = `${endYear}-${String(monthNum).padStart(2, "0")}`;
+    const nthInMonth = Math.ceil(sat.getDate() / 7);
+    const quarterNum = Math.ceil(monthNum / 3);
+    const quarterKey = `${quarterNum}Q`;
+
+    return {
+      year: endYear,
+      yy: String(endYear).slice(2),
+      weekNum,
+      weekCode,
+      startDate,
+      endDate,
+      weekLabel: `${weekCode} (${fmtShortMd(startDate)}~${fmtShortMd(endDate)})`,
+      fullLabel: `${endYear}년 ${monthNum}월 ${nthInMonth}주차 (${weekCode})`,
+      monthKey,
+      monthLabel: `${endYear}년 ${monthNum}월`,
+      quarterKey,
+      quarterLabel: `${endYear}년 ${quarterKey}`
+    };
+  }
+
+  function getNextWeekMeta(endDateStr) {
+    return getWeekMetaForDate(addDaysStr(endDateStr, 1));
+  }
+
+  function getWeekMetaByCode(weekCode, year) {
+    const clean = String(weekCode || "").replace(/[^0-9]/g, "");
+    const wNum = parseInt(clean, 10);
+    if (!Number.isFinite(wNum) || wNum < 1) return getWeekMetaForDate(window.HSPC.getTodayLocalStr());
+    const y = Number(year) || new Date().getFullYear();
+    const jan1 = new Date(y, 0, 1, 9, 0, 0);
+    const firstSatOffset = (6 - jan1.getDay() + 7) % 7;
+    const targetSat = new Date(y, 0, 1 + firstSatOffset + (wNum - 1) * 7, 9, 0, 0);
+    return getWeekMetaForDate(fmtDate(targetSat));
+  }
+
+  function getDatesInWeek(startDate) {
+    const out = [];
+    for (let i = 0; i < 7; i++) out.push(addDaysStr(startDate, i));
+    return out;
+  }
+
+  function parseWeekCode(labelOrCode) {
+    const m = String(labelOrCode || "").match(/(\d{1,2}W)/i);
+    return m ? m[1].toUpperCase() : "";
+  }
+
+  return {
+    addDaysStr,
+    getWeekMetaForDate,
+    getNextWeekMeta,
+    getWeekMetaByCode,
+    getDatesInWeek,
+    parseWeekCode
+  };
+})();
+
 window.HSPC.createInitialState = function createInitialState() {
   const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -329,9 +425,10 @@ window.HSPC.createInitialState = function createInitialState() {
     };
   });
 
-  // 엑셀 자본 시트 45W~50W 확정 재무제표 히스토리
+  // 엑셀 자본 시트 45W~49W 확정 재무제표 히스토리 (50W는 normalizeState에서 실측 dailyRecords 기반 자동 정산)
   const weeklyEarningsHistory = [
     {
+      weekCode: "45W", startDate: "2026-11-01", endDate: "2026-11-07",
       weekLabel: "45W (11.01~11.07)", closedAt: "2026-11-07",
       avgClose: 13514,
       balanceSheet: { assets: 15210667927, cash: 10124443427, tangible: 0, investment: 5086224500, equity: 15210667927, debt: 0 },
@@ -340,6 +437,7 @@ window.HSPC.createInitialState = function createInitialState() {
       irQuestions: [], ceoAnswers: {}
     },
     {
+      weekCode: "46W", startDate: "2026-11-08", endDate: "2026-11-14",
       weekLabel: "46W (11.08~11.14)", closedAt: "2026-11-14",
       avgClose: 15169,
       balanceSheet: { assets: 15476227094, cash: 10325531794, tangible: 0, investment: 5150695300, equity: 15476227094, debt: 0 },
@@ -348,6 +446,7 @@ window.HSPC.createInitialState = function createInitialState() {
       irQuestions: [], ceoAnswers: {}
     },
     {
+      weekCode: "47W", startDate: "2026-11-15", endDate: "2026-11-21",
       weekLabel: "47W (11.15~11.21)", closedAt: "2026-11-21",
       avgClose: 15197,
       balanceSheet: { assets: 16072827094, cash: 7784735794, tangible: 3250000000, investment: 5038091300, equity: 14572827094, debt: 1500000000 },
@@ -356,6 +455,7 @@ window.HSPC.createInitialState = function createInitialState() {
       irQuestions: [], ceoAnswers: {}
     },
     {
+      weekCode: "48W", startDate: "2026-11-22", endDate: "2026-11-28",
       weekLabel: "48W (11.22~11.28)", closedAt: "2026-11-28",
       avgClose: 15936,
       balanceSheet: { assets: 14960527094, cash: 6572964094, tangible: 3250000000, investment: 5137563000, equity: 13460527094, debt: 1500000000 },
@@ -364,6 +464,7 @@ window.HSPC.createInitialState = function createInitialState() {
       irQuestions: [], ceoAnswers: {}
     },
     {
+      weekCode: "49W", startDate: "2026-11-29", endDate: "2026-12-05",
       weekLabel: "49W (11.29~12.05)", closedAt: "2026-12-05",
       avgClose: 17709,
       balanceSheet: { assets: 13976227094, cash: 5550254394, tangible: 3250000000, investment: 5175972700, equity: 12476227094, debt: 1500000000 },

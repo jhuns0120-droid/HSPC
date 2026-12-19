@@ -17,6 +17,7 @@ window.HSPC.StudyController = (function () {
   let pastSearch = "";
   let dynChapterFilter = "ALL";
   let fcstChapterFilter = "ALL";
+  let physChapterFilter = "ALL";
   let showSubjectPastDb = false;
   let session = null;
   let modalCtx = null;
@@ -93,6 +94,10 @@ window.HSPC.StudyController = (function () {
     const fcstMap = window.HSPC.FCST_VERIFIED_EXAMS || {};
     if (Array.isArray(fcstMap[unit.id]) && fcstMap[unit.id].length) {
       return { kind: "dyn_verified", items: fcstMap[unit.id] };
+    }
+    const physMap = window.HSPC.PHYS_VERIFIED_EXAMS || {};
+    if (Array.isArray(physMap[unit.id]) && physMap[unit.id].length) {
+      return { kind: "dyn_verified", items: physMap[unit.id] };
     }
     if (unit.constDbFilter) {
       const db = window.HSPC.CONST_PAST_DB || [];
@@ -514,7 +519,9 @@ window.HSPC.StudyController = (function () {
       ? allTrackUnits.filter((u) => String(u.chapterNo || "") === dynChapterFilter)
       : (activeTrack === "fcst" && fcstChapterFilter !== "ALL")
         ? allTrackUnits.filter((u) => String(u.chapterNo || "") === fcstChapterFilter)
-        : allTrackUnits;
+        : (activeTrack === "phys" && physChapterFilter !== "ALL")
+          ? allTrackUnits.filter((u) => String(u.chapterNo || "") === physChapterFilter)
+          : allTrackUnits;
     const trackInfo = (window.HSPC.STUDY_TRACKS || []).find((t) => t.id === activeTrack) || { color: "#2563eb" };
     const Remedial = window.HSPC.StudyRemedial;
 
@@ -546,6 +553,20 @@ window.HSPC.StudyController = (function () {
       cardsHtml.push(`
         <div class="study-chapter-bar">
           ${chDefs.map((c) => `<button type="button" class="study-chapter-btn ${fcstChapterFilter === c.key ? "active" : ""}" data-fcst-ch="${c.key}">${c.label}</button>`).join("")}
+        </div>
+      `);
+    }
+    if (activeTrack === "phys" && allTrackUnits.length > 4) {
+      const chDefs = [
+        { key: "ALL", label: `전체 (${allTrackUnits.length})` },
+        { key: "1", label: `1장 열역학·단열선도 (${allTrackUnits.filter((u) => String(u.chapterNo) === "1").length})` },
+        { key: "2", label: `2장 구름·강수·악기상 (${allTrackUnits.filter((u) => String(u.chapterNo) === "2").length})` },
+        { key: "3", label: `3장 레이더·복사·위성 (${allTrackUnits.filter((u) => String(u.chapterNo) === "3").length})` },
+        { key: "4", label: `4장 환경·PBL·광학·기후 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` }
+      ];
+      cardsHtml.push(`
+        <div class="study-chapter-bar">
+          ${chDefs.map((c) => `<button type="button" class="study-chapter-btn ${physChapterFilter === c.key ? "active" : ""}" data-phys-ch="${c.key}">${c.label}</button>`).join("")}
         </div>
       `);
     }
@@ -624,6 +645,12 @@ window.HSPC.StudyController = (function () {
         renderUnitGrid(hooks.getState());
       });
     });
+    grid.querySelectorAll("[data-phys-ch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        physChapterFilter = btn.dataset.physCh;
+        renderUnitGrid(hooks.getState());
+      });
+    });
 
     grid.querySelectorAll("[data-start-unit]").forEach((btn) => {
       btn.addEventListener("click", () => startUnitSession(btn.dataset.startUnit, hooks.getState(), "study"));
@@ -689,6 +716,17 @@ window.HSPC.StudyController = (function () {
     (window.HSPC.STUDY_UNITS || []).forEach((u) => {
       getUnitQuestions(u, state).forEach((q) => {
         if (ids.has(q.id)) allQs.push(Object.assign({ _parentUnit: u }, q));
+      });
+    });
+    [window.HSPC.DYN_VERIFIED_EXAMS, window.HSPC.FCST_VERIFIED_EXAMS, window.HSPC.PHYS_VERIFIED_EXAMS].forEach((examMap) => {
+      if (!examMap) return;
+      Object.entries(examMap).forEach(([uid, arr]) => {
+        const parentUnit = (window.HSPC.STUDY_UNITS || []).find((u) => u.id === uid) || null;
+        (arr || []).forEach((it) => {
+          if (ids.has(it.id) && !allQs.some((x) => x.id === it.id)) {
+            allQs.push(Object.assign({ _parentUnit: parentUnit, isPastDb: true }, it));
+          }
+        });
       });
     });
     (window.HSPC.CONST_PAST_DB || []).forEach((it) => {

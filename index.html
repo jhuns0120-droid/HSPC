@@ -556,17 +556,14 @@
       <section class="view-section" id="view-finance">
         <div class="fin-period-bar">
           <span class="fin-period-label">조회 기간</span>
-          <div class="tf-pills" id="fin-scope-pills">
-            <button class="tf-btn active" data-fin-scope="50W">50W</button>
-            <button class="tf-btn" data-fin-scope="4Q">4Q</button>
-          </div>
+          <div class="tf-pills" id="fin-scope-pills"></div>
         </div>
 
         <div class="grid-2 finance-cards-grid" style="margin-bottom:14px;">
           <div class="card">
             <div class="card-header">
               <h2 class="card-title">손익계산서</h2>
-              <span class="badge badge-neutral" id="fin-scope-badge">50W</span>
+              <span class="badge badge-neutral" id="fin-scope-badge">-</span>
             </div>
             <div class="table-wrap"><table class="data-table tabular" id="weekly-is-table"><tbody></tbody></table></div>
           </div>
@@ -583,7 +580,7 @@
           <div class="card-header"><h2 class="card-title">주차별 확정 실적</h2></div>
           <div class="table-wrap">
             <table class="data-table tabular" id="weekly-history-table">
-              <thead><tr><th>주차</th><th>매출액</th><th>영업이익</th><th>당기순이익</th><th>기말 현금 잔고</th></tr></thead>
+              <thead><tr><th>주차</th><th>상태</th><th>매출액</th><th>영업이익</th><th>당기순이익</th><th>기말 현금 잔고</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -595,6 +592,17 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-header"><h2 class="card-title">실적발표 발행</h2></div>
+            <!-- 대상 주차 선택 & 7일 마감 체크 스트립 (51W 준비 현황) -->
+            <div class="rep-readiness-bar" id="rep-readiness-bar">
+              <div class="rep-readiness-head">
+                <div class="rep-readiness-select-wrap">
+                  <label for="rep-target-week">대상 주차</label>
+                  <select id="rep-target-week"></select>
+                </div>
+                <span class="badge badge-neutral" id="rep-target-status-badge">발행 대기</span>
+              </div>
+              <div class="rep-week-strip" id="rep-week-days-strip"></div>
+            </div>
             <div class="field-row">
               <div class="field">
                 <label>공시 구분</label>
@@ -606,7 +614,7 @@
                   <option value="연간">연간 실적발표</option>
                 </select>
               </div>
-              <div class="field"><label>공시 라벨</label><input type="text" id="rep-label" placeholder="예: 2026년 12월 2주차 (50W)" /></div>
+              <div class="field"><label>공시 라벨</label><input type="text" id="rep-label" placeholder="자동 설정" /></div>
             </div>
 
             <!-- 인바디 실적발표 선택 시 신규 측정치 입력란 -->
@@ -646,7 +654,10 @@
               <h3 id="rep-gd-section-title">차기 가이던스</h3>
               <div class="rep-guidance-groups">
                 <div class="rep-guidance-div" id="rep-gd-rnd">
-                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">1. R&D</span></div>
+                  <div class="rep-guidance-div-head">
+                    <span class="rep-guidance-div-title">1. R&D</span>
+                    <span class="rep-plan-hint tabular" id="rep-plan-next-hint"></span>
+                  </div>
                   <div class="rep-guidance-grid">
                     <div class="field"><label>주간 목표 (단위)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-rnd-pages" /></div>
                     <div class="field"><label>주간 순공 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-study-min" /></div>
@@ -1214,6 +1225,11 @@
   <script src="js/subnotesFcstCh4.js"></script>
   <script src="js/subnotesFcstCh5.js"></script>
   <script src="js/subnotesFcstExams.js"></script>
+  <script src="js/subnotesPhysCh1.js"></script>
+  <script src="js/subnotesPhysCh2.js"></script>
+  <script src="js/subnotesPhysCh3.js"></script>
+  <script src="js/subnotesPhysCh4.js"></script>
+  <script src="js/subnotesPhysExams.js"></script>
   <script src="js/subnotesMet.js"></script>
   <script src="js/studyData.js"></script>
   <script src="js/studyRemedial.js"></script>
