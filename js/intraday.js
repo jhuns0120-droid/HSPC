@@ -638,13 +638,18 @@ window.HSPC.IntradayEngine = (function () {
     const s = getSummary(state, prevClose);
     // 08:00 개장 전에는 금일 일봉 프리뷰를 만들지 않음
     if (s.sessionStatus === "PRE_MARKET" || s.barCount === 0) return null;
+    const dow = window.HSPC.Templates && typeof window.HSPC.Templates.getKoreanDayOfWeek === "function"
+      ? window.HSPC.Templates.getKoreanDayOfWeek(s.date)
+      : ["일", "월", "화", "수", "목", "금", "토"][new Date(s.date + "T09:00:00").getDay()];
     return {
       date: s.date,
+      dayOfWeek: dow,
       market: {
         open: s.open,
         high: s.high,
         low: s.low,
         close: s.close,
+        change: s.changeWon,
         changePct: s.changePct,
         volume: Math.max(1000, s.volume)
       }

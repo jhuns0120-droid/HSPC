@@ -146,20 +146,59 @@ window.HSPC.StudyController = (function () {
         items: [...verified, ...dbItems]
       };
     }
-    if (unit.constDbFilter) {
-      const db = window.HSPC.CONST_PAST_DB || [];
-      const f = unit.constDbFilter;
-      const kws = (f.keywords || []).map((k) => k.toLowerCase());
-      const items = db.filter((it) => {
-        if (f.topic && it.topic === f.topic && !kws.length) return true;
-        const hay = `${it.topic || ""} ${it.q || ""} ${(it.choices || []).join(" ")} ${it.exp || ""}`.toLowerCase();
-        if (f.topic && it.topic !== f.topic && !kws.some((k) => hay.includes(k))) return false;
-        return kws.length ? kws.some((k) => hay.includes(k)) : true;
-      });
+    if (Array.isArray(unit.constPastIds) || unit.constDbFilter) {
+      const items = matchConstPastQuestions(unit);
       return { kind: "const", verified: [], dbItems: items, items };
     }
     return { kind: null, verified: [], dbItems: [], items: [] };
   }
+
+  /**
+   * 공용 헌법 기출 매처 (study.js & studyRemedial.js 단일 원천)
+   * 1순위: unit.constPastIds (명시적 화이트리스트 — 빈 배열이면 0문항)
+   * 2순위: unit.constDbFilter 엄격 모드 (topic AND 강제 + excludeIds/excludeKeywords + 기본 it.q/it.topic 매칭)
+   */
+  function matchConstPastQuestions(unit) {
+    if (!unit) return [];
+    const db = Array.isArray(window.HSPC.CONST_PAST_DB) ? window.HSPC.CONST_PAST_DB : [];
+    if (!db.length) return [];
+
+    if (Array.isArray(unit.constPastIds)) {
+      const byId = new Map();
+      db.forEach((it) => { if (it && it.id) byId.set(it.id, it); });
+      const out = [];
+      const seen = new Set();
+      unit.constPastIds.forEach((id) => {
+        if (!id || seen.has(id)) return;
+        const found = byId.get(id);
+        if (found) {
+          seen.add(id);
+          out.push(found);
+        }
+      });
+      return out;
+    }
+
+    if (!unit.constDbFilter) return [];
+    const f = unit.constDbFilter;
+    const kws = (f.keywords || []).map((k) => String(k || "").toLowerCase()).filter(Boolean);
+    const exclIds = new Set(Array.isArray(f.excludeIds) ? f.excludeIds : []);
+    const exclKws = (f.excludeKeywords || []).map((k) => String(k || "").toLowerCase()).filter(Boolean);
+    const matchAllScope = f.matchScope === "all";
+
+    return db.filter((it) => {
+      if (!it) return false;
+      if (exclIds.has(it.id)) return false;
+      if (f.topic && it.topic !== f.topic) return false;
+      const hay = matchAllScope
+        ? `${it.topic || ""} ${it.q || ""} ${(it.choices || []).join(" ")} ${it.exp || ""}`.toLowerCase()
+        : `${it.topic || ""} ${it.q || ""}`.toLowerCase();
+      if (exclKws.length && exclKws.some((k) => hay.includes(k))) return false;
+      if (kws.length && !kws.some((k) => hay.includes(k))) return false;
+      return true;
+    });
+  }
+  window.HSPC.matchConstPastQuestions = matchConstPastQuestions;
 
   function renderHeader(state) {
     const st = ensureStudyState(state);

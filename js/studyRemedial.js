@@ -277,13 +277,10 @@ window.HSPC.StudyRemedial = (function () {
     // 미풀이 헌법/기상학 연관 기출 최대 3문항 추가
     const solvedConst = new Set((studyState && studyState.solvedConstIds) || []);
     const solvedPast = new Set((studyState && studyState.solvedPastIds) || []);
-    if (rootUnit.constDbFilter && Array.isArray(window.HSPC.CONST_PAST_DB)) {
-      const kws = (rootUnit.constDbFilter.keywords || []).map((k) => k.toLowerCase());
-      const extras = window.HSPC.CONST_PAST_DB.filter((it) => {
-        if (solvedConst.has(it.id)) return false;
-        const hay = `${it.topic || ""} ${it.q || ""} ${(it.choices || []).join(" ")}`.toLowerCase();
-        return kws.length ? kws.some((k) => hay.includes(k)) : true;
-      }).slice(0, 3);
+    if ((Array.isArray(rootUnit.constPastIds) || rootUnit.constDbFilter) && typeof window.HSPC.matchConstPastQuestions === "function") {
+      const extras = window.HSPC.matchConstPastQuestions(rootUnit)
+        .filter((it) => !solvedConst.has(it.id))
+        .slice(0, 3);
       extras.forEach((it) => {
         qs.push(Object.assign({ isConstDb: true, noteRef: items[0] ? items[0].id : "" }, it));
       });

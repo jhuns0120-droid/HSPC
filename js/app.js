@@ -2069,8 +2069,10 @@
           : "오늘도 좋은 성과를 만들어 보세요";
     }
 
+    const isDraftToday = appState.activeDraft.date === todayStr;
     const isPreMarketToday = !todayClosed && liveInfo && liveInfo.sessionStatus === "PRE_MARKET";
-    const isDraftPreMarket = isPreMarketToday && appState.activeDraft.date === todayStr;
+    const isDraftPreMarket = isPreMarketToday && isDraftToday;
+    const hasLiveIntradayToday = !todayClosed && Intraday && liveInfo && liveInfo.barCount > 0;
     const draftHasInput =
       (appState.activeDraft.actuals.rnd.completedPages || 0) > 0 ||
       (appState.activeDraft.actuals.rnd.studyMinutes || 0) > 0 ||
@@ -2079,10 +2081,12 @@
     if (isDraftPreMarket) {
       // 00:00~07:59 개장 전에는 금일 음봉/양봉 일봉 캔들을 생성하지 않음
       previewBar = null;
-    } else if (draftHasInput) {
-      previewBar = { date: appState.activeDraft.date, dayOfWeek: appState.activeDraft.dayOfWeek, market: sim.market };
-    } else if (!todayClosed && Intraday && liveInfo) {
+    } else if (hasLiveIntradayToday) {
+      // 오늘 개장 후~마감 전: draftHasInput 여부와 무관하게 무조건 분봉 엔진(Intraday) OHLC 사용
       previewBar = Intraday.buildPreviewBar(appState, liveInfo.prevClose);
+    } else if (!isDraftToday && draftHasInput) {
+      // 과거 미입력 날짜 소급 입력 중일 때만 일간 시뮬레이터(sim.market) 프리뷰 사용
+      previewBar = { date: appState.activeDraft.date, dayOfWeek: appState.activeDraft.dayOfWeek, market: sim.market };
     }
 
     Chart.setData(appState.dailyRecords, previewBar);
@@ -2094,10 +2098,23 @@
       $("live-preview-price").className = `tabular ${gapCls}`;
       $("live-preview-price").textContent = `장전 예상 시가 ${pm.expectedOpen.toLocaleString()}원 (${pm.gapPct >= 0 ? "+" : ""}${pm.gapPct}%)`;
       $("live-preview-ohlc").textContent = `08:00 개장 대기 · ${pm.earningsEvent ? "실적 서프라이즈 반영" : "장전 수면·지표 반영"}`;
+    } else if (isDraftToday && hasLiveIntradayToday) {
+      const liveCls = liveInfo.changeWon > 0 ? "text-up" : liveInfo.changeWon < 0 ? "text-down" : "";
+      $("live-preview-price").className = `tabular ${liveCls}`;
+      $("live-preview-price").textContent = `장중 시가 ${liveInfo.open.toLocaleString()}원 → 현재가 ${liveInfo.close.toLocaleString()}원 (${liveInfo.changePct > 0 ? "+" : ""}${liveInfo.changePct}%)`;
+      $("live-preview-ohlc").textContent = `고가 ${liveInfo.high.toLocaleString()} · 저가 ${liveInfo.low.toLocaleString()} · 5분봉 ${liveInfo.barCount}봉 동기화`;
+    } else if (isDraftToday && todayClosed) {
+      const closedToday = appState.dailyRecords.find((r) => r.date === todayStr) || latest;
+      const cm = closedToday.market;
+      const closedCls = cm.change > 0 ? "text-up" : cm.change < 0 ? "text-down" : "";
+      $("live-preview-price").className = `tabular ${closedCls}`;
+      $("live-preview-price").textContent = `마감 시가 ${cm.open.toLocaleString()}원 → 종가 ${cm.close.toLocaleString()}원 (${cm.changePct > 0 ? "+" : ""}${cm.changePct}%)`;
+      $("live-preview-ohlc").textContent = `고가 ${cm.high.toLocaleString()} · 저가 ${cm.low.toLocaleString()} (마감 확정)`;
     } else {
       const liveCls = sm.change > 0 ? "text-up" : sm.change < 0 ? "text-down" : "";
+      const prefix = isDraftToday ? "예상" : "소급";
       $("live-preview-price").className = `tabular ${liveCls}`;
-      $("live-preview-price").textContent = `예상 시가 ${pm.expectedOpen.toLocaleString()}원 → 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
+      $("live-preview-price").textContent = `${prefix} 시가 ${pm.expectedOpen.toLocaleString()}원 → 예상 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
       $("live-preview-ohlc").textContent = `고가 ${sm.high.toLocaleString()} · 저가 ${sm.low.toLocaleString()}`;
     }
     $("pm-shock-badge").innerHTML = pm.infraShock
@@ -4056,10 +4073,21 @@
         marketEvents: appState.marketEvents || []
       });
 
-      // 장중 5분봉 고가/저가와 마감 확정치 정합성 통합
-      if (appState.intraday && appState.intraday.date === draft.date) {
-        sim.market.high = Math.max(sim.market.high, appState.intraday.high || sim.market.high);
-        sim.market.low = Math.min(sim.market.low, appState.intraday.low || sim.market.low);
+      const todayStr = window.HSPC.getTodayLocalStr();
+      // 장 마감 확정: 오늘 날짜이며 금일 분봉이 존재하면 분봉 OHLC·등락·거래량을 100% 계승 (확정 순간 가격 점프 차단)
+      if (draft.date === todayStr && window.HSPC.IntradayEngine && appState.intraday && appState.intraday.date === draft.date && Array.isArray(appState.intraday.bars) && appState.intraday.bars.length > 0) {
+        window.HSPC.IntradayEngine.syncToNow(appState, prevClose);
+      }
+      const intra = appState.intraday;
+      if (draft.date === todayStr && intra && intra.date === draft.date && Array.isArray(intra.bars) && intra.bars.length > 0) {
+        sim.market.open = intra.open;
+        sim.market.close = intra.currentPrice;
+        sim.market.high = Math.max(intra.high || intra.currentPrice, sim.market.open, sim.market.close);
+        sim.market.low = Math.min(intra.low || intra.currentPrice, sim.market.open, sim.market.close);
+        sim.market.change = sim.market.close - prevClose;
+        sim.market.changePct = Number(((sim.market.change / Math.max(1, prevClose)) * 100).toFixed(2));
+        const intraVol = intra.bars.reduce((s, b) => s + (b.volume || 0), 0);
+        sim.market.volume = Math.max(sim.market.volume || 0, intraVol);
       }
 
       const newRecord = {
@@ -4078,7 +4106,6 @@
       if (appState.partialRecords && appState.partialRecords[draft.date]) delete appState.partialRecords[draft.date];
 
       selectedCloseDate = newRecord.date;
-      const todayStr = window.HSPC.getTodayLocalStr();
       appState.activeDraft = window.HSPC.createInitialState().activeDraft;
       appState.activeDraft.date = todayStr;
       appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
