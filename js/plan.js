@@ -428,17 +428,30 @@ window.HSPC.PlanController = (function () {
     return { pct, doneU: 0, totalU: 0, doneCnt, totalCnt: qList.length, hasUnits: false, text: `${pct}% (${doneCnt}/${qList.length})` };
   }
 
-  function computeNodeMetrics(qList, mList, wList) {
+  function computeNodeMetrics(qList, mList, wList, fullMonthsInQ, fullWeeksInQ) {
     const metrics = new Map();
-    wList.forEach((w) => {
+    const wPool = Array.isArray(fullWeeksInQ) && fullWeeksInQ.length ? fullWeeksInQ : wList;
+    const mPool = Array.isArray(fullMonthsInQ) && fullMonthsInQ.length ? fullMonthsInQ : mList;
+    const seenW = new Set();
+    const allW = [];
+    wPool.concat(wList).forEach((w) => {
+      if (w && w.id && !seenW.has(w.id)) { seenW.add(w.id); allW.push(w); }
+    });
+    const seenM = new Set();
+    const allM = [];
+    mPool.concat(mList).forEach((m) => {
+      if (m && m.id && !seenM.has(m.id)) { seenM.add(m.id); allM.push(m); }
+    });
+
+    allW.forEach((w) => {
       const hasKpi = Number(w.kpiTarget) > 0;
       const pct = hasKpi ? Math.min(100, Math.round(((Number(w.kpiCur) || 0) / Number(w.kpiTarget)) * 100)) : (w.done ? 100 : 0);
       const label = hasKpi ? `${Number(w.kpiCur) || 0}/${w.kpiTarget}${w.kpiUnit || ""} (${pct}%)` : (w.done ? "완료 100%" : "0%");
       metrics.set(w.id, { pct, label, childCount: 0, hasKpi });
     });
 
-    mList.forEach((m) => {
-      const children = wList.filter((w) => w.parentId === m.id);
+    allM.forEach((m) => {
+      const children = allW.filter((w) => w.parentId === m.id);
       if (children.length > 0) {
         const totalP = children.reduce((s, c) => s + getNodeEstPages(c), 0);
         if (totalP > 0) {
@@ -459,23 +472,23 @@ window.HSPC.PlanController = (function () {
     });
 
     qList.forEach((q) => {
-      const children = mList.filter((m) => m.parentId === q.id);
+      const children = allM.filter((m) => m.parentId === q.id);
       if (children.length > 0) {
         const totalP = children.reduce((s, c) => s + (metrics.get(c.id)?.totalP || 0), 0);
         if (totalP > 0) {
           const doneP = children.reduce((s, c) => s + (metrics.get(c.id)?.doneP || 0), 0);
           const pct = Math.min(100, Math.round((doneP / totalP) * 100));
-          metrics.set(q.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false });
+          metrics.set(q.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false, doneP, totalP });
         } else {
           const avg = Math.round(children.reduce((s, c) => s + (metrics.get(c.id)?.pct || 0), 0) / children.length);
           const doneCnt = children.filter((c) => (metrics.get(c.id)?.pct || 0) >= 100).length;
-          metrics.set(q.id, { pct: avg, label: `${doneCnt}/${children.length} · ${avg}%`, childCount: children.length, hasKpi: false });
+          metrics.set(q.id, { pct: avg, label: `${doneCnt}/${children.length} · ${avg}%`, childCount: children.length, hasKpi: false, doneP: 0, totalP: 0 });
         }
       } else {
         const hasKpi = Number(q.kpiTarget) > 0;
         const pct = hasKpi ? Math.min(100, Math.round(((Number(q.kpiCur) || 0) / Number(q.kpiTarget)) * 100)) : (q.done ? 100 : 0);
         const label = hasKpi ? `${Number(q.kpiCur) || 0}/${q.kpiTarget}${q.kpiUnit || ""} (${pct}%)` : (q.done ? "완료 100%" : "0%");
-        metrics.set(q.id, { pct, label, childCount: 0, hasKpi });
+        metrics.set(q.id, { pct, label, childCount: 0, hasKpi, doneP: 0, totalP: 0 });
       }
     });
     return metrics;
@@ -621,14 +634,17 @@ window.HSPC.PlanController = (function () {
     if (!grid) return;
 
     const rowMap = computeTreeRowLayout(qList, mList, wList);
-    const totalEstP = wList.reduce((s, w) => s + getNodeEstPages(w), 0);
-    const estBadge = totalEstP > 0
-      ? `<span class="badge badge-neutral tabular">${totalEstP.toLocaleString()}단위</span>`
-      : "";
+    const plan = getPlan(state);
+    const qKpi = computeQuarterUnitKpi(plan, activeQ);
+    const mKpi = computeMonthUnitKpi(plan, activeM);
+    const wKpi = computeWeekUnitKpi(wList);
+    const qBadge = qKpi.totalU > 0 ? `<span class="badge badge-neutral tabular">${qKpi.doneU.toLocaleString()}/${qKpi.totalU.toLocaleString()}단위</span>` : "";
+    const mBadge = mKpi.totalU > 0 ? `<span class="badge badge-neutral tabular">${mKpi.doneU.toLocaleString()}/${mKpi.totalU.toLocaleString()}단위</span>` : "";
+    const wBadge = wKpi.totalU > 0 ? `<span class="badge badge-neutral tabular">${wKpi.doneU.toLocaleString()}/${wKpi.totalU.toLocaleString()}단위</span>` : "";
     const headersHtml = `
-      <div class="plan-tree-col-head" style="grid-column:1;grid-row:1;">분기 <span class="badge badge-neutral" id="plan-cnt-q">${qList.length}</span></div>
-      <div class="plan-tree-col-head" style="grid-column:2;grid-row:1;">월간 <span class="badge badge-neutral" id="plan-cnt-m">${mList.length}</span></div>
-      <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 <span class="badge badge-neutral" id="plan-cnt-w">${wList.length}</span>${estBadge}</div>
+      <div class="plan-tree-col-head" style="grid-column:1;grid-row:1;">분기 <span class="badge badge-neutral" id="plan-cnt-q">${qList.length}</span>${qBadge}</div>
+      <div class="plan-tree-col-head" style="grid-column:2;grid-row:1;">월간 <span class="badge badge-neutral" id="plan-cnt-m">${mList.length}</span>${mBadge}</div>
+      <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 <span class="badge badge-neutral" id="plan-cnt-w">${wList.length}</span>${wBadge}</div>
     `;
 
     const wGroupHtml = [];
@@ -854,8 +870,22 @@ window.HSPC.PlanController = (function () {
     let mList = activePillarFilter === "all" ? allM : allM.filter((n) => String(getNodePillar(n).id) === activePillarFilter);
     let wList = activePillarFilter === "all" ? allW : allW.filter((n) => String(getNodePillar(n).id) === activePillarFilter);
 
-    // 2) 전체 데이터 기준 KPI 계산 (접기/필터 전 정확한 집계 유지)
-    const metrics = computeNodeMetrics(allQ, allM, allW);
+    // 2) 분기·월간 전체 하위 단위 집계 (단일 선택 주간이 아닌 전체 확장)
+    const qMonths = getMonthsForQuarter(plan.year || activeYear, activeQ);
+    const fullMonthsInQ = [];
+    const fullWeeksInQ = [];
+    const weeksDict = (plan.cascade && plan.cascade.weeks) || {};
+    const monthsDict = (plan.cascade && plan.cascade.months) || {};
+    qMonths.forEach((mk) => {
+      (monthsDict[mk] || []).forEach((it) => fullMonthsInQ.push(it));
+      const prefix = `${mk}-`;
+      Object.entries(weeksDict).forEach(([wk, arr]) => {
+        if (wk.startsWith(prefix) && Array.isArray(arr)) {
+          arr.forEach((it) => fullWeeksInQ.push(it));
+        }
+      });
+    });
+    const metrics = computeNodeMetrics(allQ, allM, allW, fullMonthsInQ, fullWeeksInQ);
 
     // 3) '이번 주 연결만 보기' 필터 적용
     if (activeWeekOnly) {
@@ -1567,7 +1597,7 @@ window.HSPC.PlanController = (function () {
     $("btn-pe-save").addEventListener("click", () => {
       if (!selectedCell) return;
       const state = hooks.getState();
-      const plan = getPlan(state);
+    const plan = getPlan(state);
       const pillar = plan.pillars.find((p) => p.id === selectedCell.pillarId);
       if (!pillar) return;
       const item = pillar.items[selectedCell.itemIdx];
@@ -1584,7 +1614,7 @@ window.HSPC.PlanController = (function () {
     $("btn-pe-send-cascade").addEventListener("click", () => {
       if (!selectedCell) return;
       const state = hooks.getState();
-      const plan = getPlan(state);
+    const plan = getPlan(state);
       const pillar = plan.pillars.find((p) => p.id === selectedCell.pillarId);
       const item = pillar?.items[selectedCell.itemIdx];
       if (!item || !item.text) return;
@@ -1672,7 +1702,7 @@ window.HSPC.PlanController = (function () {
 
     function carryOverUnfinishedTasks() {
       const state = hooks.getState();
-      const plan = getPlan(state);
+    const plan = getPlan(state);
       plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       const fromWKey = `${activeM}-${activeW}`;
       const fromList = plan.cascade.weeks[fromWKey] || [];
@@ -1743,7 +1773,7 @@ window.HSPC.PlanController = (function () {
           return alert("2027년 마스터 플랜 보충만 지원됩니다.");
         }
         const state = hooks.getState();
-        const plan = getPlan(state);
+    const plan = getPlan(state);
         plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
         const master = window.HSPC.create2027MasterCascade();
         let added = 0;
@@ -1814,7 +1844,7 @@ window.HSPC.PlanController = (function () {
       };
 
       const state = hooks.getState();
-      const plan = getPlan(state);
+    const plan = getPlan(state);
       plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       if (lvl === "Q") {
         plan.cascade.quarters[activeQ] = plan.cascade.quarters[activeQ] || [];
@@ -1872,17 +1902,20 @@ window.HSPC.PlanController = (function () {
   function getCurrentPlanWeekKey(dateStr) {
     const dt = dateStr || window.HSPC.getTodayLocalStr();
     const d = new Date(dt + "T09:00:00");
-    const y = d.getFullYear();
-    const m = d.getMonth() + 1;
-    const day = d.getDate();
-    if (y === 2026 && m === 12) {
-      if (day <= 19) return "2026-12-W51";
-      if (day <= 26) return "2026-12-W52";
-      return "2026-12-W53";
+    const sun = new Date(d);
+    sun.setDate(d.getDate() - d.getDay());
+    const wed = new Date(sun);
+    wed.setDate(sun.getDate() + 3);
+    const majY = wed.getFullYear();
+    const majM = wed.getMonth() + 1;
+    if (majY === 2026 && majM === 12) {
+      if (dt <= "2026-12-19") return "2026-12-W51";
+      if (dt <= "2026-12-26") return "2026-12-W52";
+      return "2026-12-W53"; // 2026-12-27 ~ 2027-01-02 (과반수 12월 = 53W)
     }
-    const mm = String(m).padStart(2, "0");
-    const wNum = Math.min(5, Math.floor((day - 1) / 7) + 1);
-    return `${y}-${mm}-W${wNum}`;
+    const mm = String(majM).padStart(2, "0");
+    const wNum = Math.min(5, Math.floor((wed.getDate() - 1) / 7) + 1);
+    return `${majY}-${mm}-W${wNum}`;
   }
 
   function applyProgressToCurrentWeek(state, opts) {

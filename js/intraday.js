@@ -175,7 +175,9 @@ window.HSPC.IntradayEngine = (function () {
 
     if (Engine && Engine.evaluatePreMarket && state.activeDraft && state.company) {
       try {
-        const pre = Engine.evaluatePreMarket(state.activeDraft, baseClose, state.weeklyGuidance, state.company);
+        const pre = Engine.evaluatePreMarket(state.activeDraft, baseClose, state.weeklyGuidance, state.company, {
+          marketEvents: state.marketEvents || []
+        });
         if (pre && typeof pre.expectedOpen === "number" && pre.expectedOpen > 0) {
           openPrice = roundTick10(pre.expectedOpen);
         }

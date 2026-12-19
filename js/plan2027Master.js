@@ -10,7 +10,7 @@
  * - 습관 트래커: 일간 자동 연동 7개 + 주간 단위(주1회/횟수) 체크 4개만 정예화
  */
 window.HSPC = window.HSPC || {};
-window.HSPC.PLAN_MASTER_VERSION = 7;
+window.HSPC.PLAN_MASTER_VERSION = 8;
 
 window.HSPC.HABIT_TRACKER_DEFS = [
   // 자동 연동 습관 (7개 — dailyRecords에서 최근 7일 자동 집계)
@@ -39,16 +39,20 @@ window.HSPC.create2027MasterCascade = function () {
     dayHint: dayHint || ""
   });
 
-  // 주간 5분할 운동 카드 생성 헬퍼 (월 Pull / 화 Push / 수 Legs / 금 Upper / 토 Lower — 간결 네이밍)
+  // 주간 5분할 운동 카드 생성 헬퍼 (월 Pull / 화 Push / 수 Legs / 금 Upper / 토 Lower — 각 10단위 = 10,000kg)
   const makeWorkoutWeek = (prefix, parentId, tag) => {
     const isDeload = tag && String(tag).includes("디로딩");
     const suf = isDeload ? " (디로딩)" : "";
+    const mkWo = (id, label, day) => ({
+      id, pillarId: 3, div: "hc", text: label, done: false, parentId,
+      estPages: 10, targetVolumeKg: 10000, dayHint: day
+    });
     return [
-      w(`${prefix}-wo1`, 3, `Pull${suf}`, parentId, 0, "월"),
-      w(`${prefix}-wo2`, 3, `Push${suf}`, parentId, 0, "화"),
-      w(`${prefix}-wo3`, 3, `Legs${suf}`, parentId, 0, "수"),
-      w(`${prefix}-wo4`, 3, `Upper${suf}`, parentId, 0, "금"),
-      w(`${prefix}-wo5`, 3, `Lower${suf}`, parentId, 0, "토")
+      mkWo(`${prefix}-wo1`, `Pull${suf}`, "월"),
+      mkWo(`${prefix}-wo2`, `Push${suf}`, "화"),
+      mkWo(`${prefix}-wo3`, `Legs${suf}`, "수"),
+      mkWo(`${prefix}-wo4`, `Upper${suf}`, "금"),
+      mkWo(`${prefix}-wo5`, `Lower${suf}`, "토")
     ];
   };
 

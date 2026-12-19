@@ -72,8 +72,10 @@ window.HSPC.getTodayLocalStr = function getTodayLocalStr() {
 };
 
 /**
- * 공용 HSPC 주차 유틸리티 (일요일 시작 ~ 토요일 마감)
- * Calendar.getHspcWeekInfo와 동일 기준: 2026-11-07=45W, 2026-12-12=50W, 2026-12-19=51W, 2026-12-26=52W
+ * 공용 HSPC 주차 유틸리티 (일요일 시작 ~ 토요일 마감 · 과반수 4일 이상 = 정중앙 수요일 기준)
+ * - 2026-11-01~11-07 = 45W, 2026-12-13~12-19 = 51W, 2026-12-20~12-26 = 52W
+ * - 2026-12-27~2027-01-02 (12월 5일 포함) = 2026년 12월 5주차 (53W)
+ * - 2027-01-03~2027-01-09 = 2027년 1월 1주차 (1W)
  */
 window.HSPC.WeekUtils = (function () {
   function fmtDate(d) {
@@ -93,41 +95,51 @@ window.HSPC.WeekUtils = (function () {
     return dateStr.slice(5).replace("-", ".");
   }
 
+  function getFirstWedOfYear(y) {
+    // 2026년은 기존 엑셀 확정(45W=11/01~11/07, 51W=12/13~12/19, 52W=12/20~12/26) 연속성 유지
+    if (Number(y) === 2026) {
+      return new Date(2025, 11, 31, 9, 0, 0); // 1W(2025-12-28~2026-01-03)의 수요일
+    }
+    const jan1 = new Date(Number(y), 0, 1, 9, 0, 0);
+    const wedOffset = (3 - jan1.getDay() + 7) % 7;
+    return new Date(Number(y), 0, 1 + wedOffset, 9, 0, 0);
+  }
+
   function getWeekMetaForDate(dateStr) {
     const d = new Date(dateStr + "T09:00:00");
     const dow = d.getDay(); // 0=일 ~ 6=토
     const sun = new Date(d);
     sun.setDate(d.getDate() - dow);
+    const wed = new Date(sun);
+    wed.setDate(sun.getDate() + 3);
     const sat = new Date(sun);
     sat.setDate(sun.getDate() + 6);
 
-    const endYear = sat.getFullYear();
-    const jan1 = new Date(endYear, 0, 1, 9, 0, 0);
-    const firstSatOffset = (6 - jan1.getDay() + 7) % 7;
-    const firstSat = new Date(endYear, 0, 1 + firstSatOffset, 9, 0, 0);
-    const weekNum = Math.max(1, Math.floor((sat - firstSat) / (7 * 86400000)) + 1);
+    const majYear = wed.getFullYear();
+    const monthNum = wed.getMonth() + 1;
+    const firstWed = getFirstWedOfYear(majYear);
+    const weekNum = Math.max(1, Math.round((wed - firstWed) / (7 * 86400000)) + 1);
     const weekCode = `${weekNum}W`;
     const startDate = fmtDate(sun);
     const endDate = fmtDate(sat);
-    const monthNum = sat.getMonth() + 1;
-    const monthKey = `${endYear}-${String(monthNum).padStart(2, "0")}`;
-    const nthInMonth = Math.ceil(sat.getDate() / 7);
+    const monthKey = `${majYear}-${String(monthNum).padStart(2, "0")}`;
+    const nthInMonth = Math.floor((wed.getDate() - 1) / 7) + 1;
     const quarterNum = Math.ceil(monthNum / 3);
     const quarterKey = `${quarterNum}Q`;
 
     return {
-      year: endYear,
-      yy: String(endYear).slice(2),
+      year: majYear,
+      yy: String(majYear).slice(2),
       weekNum,
       weekCode,
       startDate,
       endDate,
       weekLabel: `${weekCode} (${fmtShortMd(startDate)}~${fmtShortMd(endDate)})`,
-      fullLabel: `${endYear}년 ${monthNum}월 ${nthInMonth}주차 (${weekCode})`,
+      fullLabel: `${majYear}년 ${monthNum}월 ${nthInMonth}주차 (${weekCode})`,
       monthKey,
-      monthLabel: `${endYear}년 ${monthNum}월`,
+      monthLabel: `${majYear}년 ${monthNum}월`,
       quarterKey,
-      quarterLabel: `${endYear}년 ${quarterKey}`
+      quarterLabel: `${majYear}년 ${quarterKey}`
     };
   }
 
@@ -140,10 +152,9 @@ window.HSPC.WeekUtils = (function () {
     const wNum = parseInt(clean, 10);
     if (!Number.isFinite(wNum) || wNum < 1) return getWeekMetaForDate(window.HSPC.getTodayLocalStr());
     const y = Number(year) || new Date().getFullYear();
-    const jan1 = new Date(y, 0, 1, 9, 0, 0);
-    const firstSatOffset = (6 - jan1.getDay() + 7) % 7;
-    const targetSat = new Date(y, 0, 1 + firstSatOffset + (wNum - 1) * 7, 9, 0, 0);
-    return getWeekMetaForDate(fmtDate(targetSat));
+    const firstWed = getFirstWedOfYear(y);
+    const targetWed = new Date(firstWed.getTime() + (wNum - 1) * 7 * 86400000);
+    return getWeekMetaForDate(fmtDate(targetWed));
   }
 
   function getDatesInWeek(startDate) {

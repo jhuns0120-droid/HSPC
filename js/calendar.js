@@ -53,13 +53,24 @@ window.HSPC.Calendar = (function () {
   }
 
   function getHspcWeekInfo(dateObj) {
-    const y = dateObj.getFullYear();
-    // HSPC 주차 기준: 토요일 마감 (2026-11-07 = 45W -> 2026-01-03 = 1W)
-    const jan1 = new Date(y, 0, 1, 9, 0, 0);
-    const firstSatOffset = (6 - jan1.getDay() + 7) % 7;
-    const firstSat = new Date(y, 0, 1 + firstSatOffset, 9, 0, 0);
-    const weekNum = Math.floor((dateObj - firstSat) / (7 * 86400000)) + 1;
-    return { yy: String(y).slice(2), weekNum: Math.max(1, weekNum) };
+    if (window.HSPC && window.HSPC.WeekUtils && window.HSPC.WeekUtils.getWeekMetaForDate) {
+      const meta = window.HSPC.WeekUtils.getWeekMetaForDate(toDateStr(dateObj));
+      return { yy: meta.yy, weekNum: meta.weekNum };
+    }
+    const sun = new Date(dateObj);
+    sun.setDate(dateObj.getDate() - dateObj.getDay());
+    const wed = new Date(sun);
+    wed.setDate(sun.getDate() + 3);
+    const y = wed.getFullYear();
+    const firstWed = y === 2026
+      ? new Date(2025, 11, 31, 9, 0, 0)
+      : (() => {
+          const jan1 = new Date(y, 0, 1, 9, 0, 0);
+          const off = (3 - jan1.getDay() + 7) % 7;
+          return new Date(y, 0, 1 + off, 9, 0, 0);
+        })();
+    const weekNum = Math.max(1, Math.round((wed - firstWed) / (7 * 86400000)) + 1);
+    return { yy: String(y).slice(2), weekNum };
   }
 
   function getEarningsForDate(dateStr) {

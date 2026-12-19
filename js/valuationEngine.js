@@ -137,8 +137,16 @@ window.HSPC.Engine = (function () {
     return "NONE";
   }
 
+  function findEffectiveEarningsEvent(marketEvents, targetDate) {
+    if (!Array.isArray(marketEvents) || !targetDate) return null;
+    const d = new Date(targetDate + "T09:00:00");
+    d.setDate(d.getDate() - 1);
+    const prevDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return marketEvents.find((ev) => ev && ev.type === "EARNINGS" && (ev.effectiveDate === targetDate || (!ev.effectiveDate && ev.date === prevDate))) || null;
+  }
+
   // 1. 장전 시황 (Pre-Market) 시뮬레이션
-  function evaluatePreMarket(draft, prevClose, weeklyGuidance, company) {
+  function evaluatePreMarket(draft, prevClose, weeklyGuidance, company, opts = {}) {
     const infra = draft.actuals.infra;
     const totalSleep = Number(infra.totalSleepMinutes || 0);
     const infraShock = totalSleep > 0 && totalSleep < C.SLEEP_SHOCK_THRESHOLD_MIN;
@@ -173,16 +181,31 @@ window.HSPC.Engine = (function () {
         : "DAILY_FROZEN";
 
     const modeCfg = C.SENSITIVITY_MODES[modeKey] || C.SENSITIVITY_MODES.DAILY_FROZEN;
+    const earnEv = findEffectiveEarningsEvent(opts.marketEvents || [], draft.date);
     let reRatingGapPct = 0;
-    if (modeKey === "WEEKLY_RERATING") reRatingGapPct = 0.012;
-    if (modeKey === "MONTHLY_RERATING") reRatingGapPct = 0.032;
-    if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = 0.055;
-    if (modeKey === "CONSENSUS_PREVIEW") reRatingGapPct = 0.002;
+    if (earnEv && Number.isFinite(Number(earnEv.surprisePct))) {
+      const s = Number(earnEv.surprisePct);
+      if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = clamp((s / 100) * 0.18, -0.085, 0.085);
+      else if (modeKey === "MONTHLY_RERATING") reRatingGapPct = clamp((s / 100) * 0.14, -0.055, 0.055);
+      else reRatingGapPct = clamp((s / 100) * 0.09, -0.028, 0.028);
+      if (Math.abs(s) >= 2 && Math.abs(reRatingGapPct) < 0.004) {
+        reRatingGapPct = Math.sign(s) * 0.004;
+      }
+    } else {
+      if (modeKey === "WEEKLY_RERATING") reRatingGapPct = 0.012;
+      if (modeKey === "MONTHLY_RERATING") reRatingGapPct = 0.032;
+      if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = 0.055;
+      if (modeKey === "CONSENSUS_PREVIEW") reRatingGapPct = 0.002;
+    }
 
     const totalGapPct = clamp(sleepGapPct + buybackGapPct + reRatingGapPct, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     const expectedOpen = roundTick10(prevClose * (1 + totalGapPct));
 
     const watchPoints = [];
+    if (earnEv && Number.isFinite(Number(earnEv.surprisePct))) {
+      const s = Number(earnEv.surprisePct);
+      watchPoints.push(`전일 실적 서프라이즈 (${s >= 0 ? "+" : ""}${s}%) 장전 시가 선반영`);
+    }
     if (infraShock) {
       watchPoints.push(`인프라 쇼크 경보: 수면 ${(totalSleep / 60).toFixed(1)}h (4시간 미만) → 장전 갭하락 압력`);
     } else if (totalSleep >= C.SLEEP_OPTIMAL_MIN_MIN && totalSleep <= C.SLEEP_OPTIMAL_MAX_MIN) {
@@ -202,12 +225,14 @@ window.HSPC.Engine = (function () {
       infraShock,
       modeKey,
       modeCfg,
+      earningsEvent: earnEv || null,
       watchPoints
     };
   }
 
-  // 2. 5대 사업부 일일 스코어링
-  function scoreDivisions(actuals, weeklyGuidance) {
+  // 2. 5대 사업부 일일 스코어링 (isPreview=true 시 아직 미입력(null)인 항목은 낙제 대신 중립 0점 처리)
+  function scoreDivisions(actuals, weeklyGuidance, opts = {}) {
+    const isPreview = Boolean(opts && opts.isPreview);
     const rnd = actuals.rnd;
     const hc = actuals.healthcare;
     const fin = actuals.finance;
@@ -222,7 +247,9 @@ window.HSPC.Engine = (function () {
     const pageRatio = guidancePages > 0 ? completedPages / guidancePages : completedPages > 0 ? 1.2 : 0.7;
 
     let rndScore = 0;
-    if (guidancePages === 0 && studyMin === 0) {
+    if (isPreview && rnd.studyMinutes == null && rnd.completedPages == null) {
+      rndScore = 0;
+    } else if (guidancePages === 0 && studyMin === 0) {
       rndScore = -0.05;
     } else {
       const studyComp = clamp((studyRatio - 0.85) * 1.1, -1, 1);
@@ -236,23 +263,31 @@ window.HSPC.Engine = (function () {
     const dailyVolTarget = (weeklyGuidance.healthcare.targetWeeklyVolumeKg || 55000) / 5;
     const kcalErr = targetKcal > 0 ? Math.abs((hc.kcal || 0) - targetKcal) / targetKcal : 0;
     const proteinRatio = targetProtein > 0 ? clamp((hc.proteinG || 0) / targetProtein, 0, 1.3) : 1;
-    const dietScore = clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
+    const dietScore = (isPreview && hc.kcal == null && hc.proteinG == null)
+      ? 0
+      : clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
 
     let workoutScore = 0;
-    if (hc.workedOut) {
+    if (isPreview && !hc.workedOut && hc.kcal == null && hc.proteinG == null) {
+      workoutScore = 0;
+    } else if (hc.workedOut) {
       const volRatio = dailyVolTarget > 0 ? (hc.volumeKg || 0) / dailyVolTarget : 1;
       workoutScore = clamp((volRatio - 0.75) * 0.9 + 0.25, -0.5, 1);
     } else {
       workoutScore = hc.routineName && hc.routineName.includes("휴식") ? 0.05 : -0.45;
     }
-    const hcScore = clamp(workoutScore * 0.6 + dietScore * 0.4, -1, 1);
+    const hcScore = (isPreview && !hc.workedOut && hc.kcal == null && hc.proteinG == null)
+      ? 0
+      : clamp(workoutScore * 0.6 + dietScore * 0.4, -1, 1);
 
     const dailyVarLimit = (weeklyGuidance.finance.weeklyVariableLimit || 100000) / 7;
     const varExpense = Math.max(0, (fin.expense || 0) - (fin.fixedExpense || 0));
     const expenseScore = clamp((dailyVarLimit - varExpense) / dailyVarLimit, -1, 0.7);
     const incomeBonus = (fin.income || 0) > 0 ? 0.35 : 0;
     const laborBonus = (fin.partTimeMinutes || 0) > 0 ? clamp(fin.partTimeMinutes / 360, 0, 0.4) : 0;
-    const finScore = clamp(expenseScore * 0.65 + incomeBonus + laborBonus, -1, 1);
+    const finScore = (isPreview && fin.income == null && fin.expense == null)
+      ? 0
+      : clamp(expenseScore * 0.65 + incomeBonus + laborBonus, -1, 1);
 
     let mediaScore = 0;
     const rndTargetMet = studyMin >= dailyStudyTarget * 0.85;
@@ -263,15 +298,19 @@ window.HSPC.Engine = (function () {
     const sleepMin = infra.totalSleepMinutes || 0;
     const infraShock = sleepMin > 0 && sleepMin < C.SLEEP_SHOCK_THRESHOLD_MIN;
     let infraScore = 0;
-    if (infraShock) {
-      infraScore = -1.0;
-    } else if (sleepMin >= C.SLEEP_OPTIMAL_MIN_MIN && sleepMin <= C.SLEEP_OPTIMAL_MAX_MIN) {
-      infraScore = 0.6;
-    } else if (sleepMin > 0) {
-      infraScore = -0.25;
+    if (isPreview && infra.totalSleepMinutes == null && infra.regularityScore == null) {
+      infraScore = 0;
+    } else {
+      if (infraShock) {
+        infraScore = -1.0;
+      } else if (sleepMin >= C.SLEEP_OPTIMAL_MIN_MIN && sleepMin <= C.SLEEP_OPTIMAL_MAX_MIN) {
+        infraScore = 0.6;
+      } else if (sleepMin > 0) {
+        infraScore = -0.25;
+      }
+      infraScore += (infra.regularityScore || 0) >= C.SLEEP_REGULARITY_MIN ? 0.25 : -0.25;
+      infraScore = clamp(infraScore, -1, 1);
     }
-    infraScore += (infra.regularityScore || 0) >= C.SLEEP_REGULARITY_MIN ? 0.25 : -0.25;
-    infraScore = clamp(infraScore, -1, 1);
 
     const weightedCore =
       rndScore * C.DIVISION_WEIGHTS.rnd +
@@ -538,8 +577,8 @@ window.HSPC.Engine = (function () {
   // 4. 일간 OHLCV 시뮬레이션 (일간 장중 활동 공시 + 기술적 추세추종 + 공식 실적발표 서프라이즈 + 독립 D-1 컨센서스)
   // 주의: 미공시 내부 재무제표(매출·영업이익·당기순이익)는 절대 참조하지 않음
   function simulateDailyMarket(draft, prevClose, weeklyGuidance, company, priorRecords = [], opts = {}) {
-    const pre = evaluatePreMarket(draft, prevClose, weeklyGuidance, company);
-    const divEval = scoreDivisions(draft.actuals, weeklyGuidance);
+    const pre = evaluatePreMarket(draft, prevClose, weeklyGuidance, company, opts);
+    const divEval = scoreDivisions(draft.actuals, weeklyGuidance, opts);
     const modeCfg = pre.modeCfg;
 
     const techSignal = Array.isArray(priorRecords) && priorRecords.length >= 6
@@ -558,9 +597,10 @@ window.HSPC.Engine = (function () {
       targetReturnPct = clamp(targetReturnPct + previewDelta, -modeCfg.maxMovePct, modeCfg.maxMovePct);
     }
 
-    // 공식 확정된 실적발표 서프라이즈 이벤트 반영 (확정 버튼 클릭 시 marketEvents에 등록됨)
+    // 공식 확정된 실적발표 서프라이즈 이벤트 반영 (당일 또는 effectiveDate 익일 반영)
     const marketEvents = Array.isArray(opts.marketEvents) ? opts.marketEvents : [];
-    const activeEarningsEv = marketEvents.find((ev) => ev && ev.date === draft.date && ev.type === "EARNINGS");
+    const activeEarningsEv = findEffectiveEarningsEvent(marketEvents, draft.date)
+      || marketEvents.find((ev) => ev && ev.date === draft.date && ev.type === "EARNINGS");
     if (activeEarningsEv && Number.isFinite(Number(activeEarningsEv.surprisePct))) {
       const sMult = clamp(Number(activeEarningsEv.surprisePct) / 100, -0.6, 0.6);
       targetReturnPct = clamp(targetReturnPct + sMult * modeCfg.maxMovePct * 0.85, -modeCfg.maxMovePct, modeCfg.maxMovePct);

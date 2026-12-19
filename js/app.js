@@ -438,6 +438,65 @@
       parsed.migrations.v20261219_seedHistoryConsensusAndMonthly = true;
     }
 
+    // [마이그레이션 4] 운동 루틴(Pull/Push/Legs/Upper/Lower) 각 카드 10단위(10,000kg) 부여 (51W 포함 전 주차)
+    if (!parsed.migrations.v20261220_workout10Units) {
+      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
+      if (weeksObj) {
+        const woRe = /^(Pull|Push|Legs|Upper|Lower)\b/i;
+        Object.values(weeksObj).forEach((arr) => {
+          (arr || []).forEach((it) => {
+            if (!it) return;
+            if (Number(it.pillarId) === 3 && woRe.test(String(it.text || "").trim()) && (!it.estPages || Number(it.estPages) === 0)) {
+              it.estPages = 10;
+              it.targetVolumeKg = 10000;
+              if (it.done && (!it.doneUnits || Number(it.doneUnits) === 0)) {
+                it.doneUnits = 10;
+              }
+            }
+          });
+        });
+      }
+      parsed.migrations.v20261220_workout10Units = true;
+    }
+
+    // [마이그레이션 5] 기발행 51W 실적 뉴스의 R&D 순공시간 오비교(25.0h 대비 미달 → 20.0h 달성) 1회 교정
+    if (!parsed.migrations.v20261220_fix51wNewsGuidance && Array.isArray(parsed.news)) {
+      parsed.news.forEach((n) => {
+        if (!n || n.category !== "earnings") return;
+        const is51 = String(n.headline || "").includes("51W") || String(n.date || "") === "2026-12-19";
+        if (!is51) return;
+        const wks = Array.isArray(n.weaknesses) ? n.weaknesses : [];
+        const badIdx = wks.findIndex((w) => String(w || "").includes("R&D 순공시간") && String(w || "").includes("미달") && String(w || "").includes("25.0h"));
+        if (badIdx >= 0) {
+          const mH = String(wks[badIdx]).match(/(\d+(?:\.\d+)?)h/);
+          const actualH = mH ? mH[1] : "21.4";
+          wks.splice(badIdx, 1);
+          n.weaknesses = wks;
+          n.strengths = Array.isArray(n.strengths) ? n.strengths : [];
+          const fixMsg = `R&D 순공시간 ${actualH}h 목표(20.0h) 달성`;
+          if (!n.strengths.some((s) => String(s || "").includes("R&D 순공시간"))) {
+            n.strengths.push(fixMsg);
+          }
+        }
+      });
+      parsed.migrations.v20261220_fix51wNewsGuidance = true;
+    }
+
+    // [마이그레이션 6] 기존 EARNINGS 이벤트에 익일 반영일(effectiveDate) 부여 + 장외 중복 대기열 정리
+    if (!parsed.migrations.v20261220_fixEarningsEffectiveDate) {
+      if (Array.isArray(parsed.marketEvents) && WeekUtils) {
+        parsed.marketEvents.forEach((ev) => {
+          if (ev && ev.type === "EARNINGS" && !ev.effectiveDate && ev.date) {
+            ev.effectiveDate = WeekUtils.addDaysStr(ev.date, 1);
+          }
+        });
+      }
+      if (Array.isArray(parsed.intradayAfterHoursQueue)) {
+        parsed.intradayAfterHoursQueue = parsed.intradayAfterHoursQueue.filter((q) => q && q.type !== "EARNINGS");
+      }
+      parsed.migrations.v20261220_fixEarningsEffectiveDate = true;
+    }
+
     parsed.company = parsed.company || seed.company;
     if (!Array.isArray(parsed.company.bondHistory)) {
       parsed.company.bondHistory = JSON.parse(JSON.stringify(seed.company.bondHistory || []));
@@ -1509,7 +1568,8 @@
     const prevClose = priorRecords.length ? priorRecords[priorRecords.length - 1].market.close : latest.market.close;
     const sim = Engine.simulateDailyMarket(appState.activeDraft, prevClose, appState.weeklyGuidance, appState.company, priorRecords, {
       weeklyHistory: appState.weeklyEarningsHistory || [],
-      marketEvents: appState.marketEvents || []
+      marketEvents: appState.marketEvents || [],
+      isPreview: true
     });
 
     const curMeta = getCurrentWeekMeta();
@@ -1582,12 +1642,17 @@
           : "오늘도 좋은 성과를 만들어 보세요";
     }
 
+    const isPreMarketToday = !todayClosed && liveInfo && liveInfo.sessionStatus === "PRE_MARKET";
+    const isDraftPreMarket = isPreMarketToday && appState.activeDraft.date === todayStr;
     const draftHasInput =
       (appState.activeDraft.actuals.rnd.completedPages || 0) > 0 ||
       (appState.activeDraft.actuals.rnd.studyMinutes || 0) > 0 ||
       appState.activeDraft.actuals.healthcare.workedOut;
     let previewBar = null;
-    if (draftHasInput) {
+    if (isDraftPreMarket) {
+      // 00:00~07:59 개장 전에는 금일 음봉/양봉 일봉 캔들을 생성하지 않음
+      previewBar = null;
+    } else if (draftHasInput) {
       previewBar = { date: appState.activeDraft.date, dayOfWeek: appState.activeDraft.dayOfWeek, market: sim.market };
     } else if (!todayClosed && Intraday && liveInfo) {
       previewBar = Intraday.buildPreviewBar(appState, liveInfo.prevClose);
@@ -1597,10 +1662,17 @@
 
     const pm = sim.preMarket;
     const sm = sim.market;
-    const liveCls = sm.change > 0 ? "text-up" : sm.change < 0 ? "text-down" : "";
-    $("live-preview-price").className = `tabular ${liveCls}`;
-    $("live-preview-price").textContent = `예상 시가 ${pm.expectedOpen.toLocaleString()}원 → 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
-    $("live-preview-ohlc").textContent = `고가 ${sm.high.toLocaleString()} · 저가 ${sm.low.toLocaleString()}`;
+    if (isDraftPreMarket) {
+      const gapCls = pm.gapPct > 0 ? "text-up" : pm.gapPct < 0 ? "text-down" : "";
+      $("live-preview-price").className = `tabular ${gapCls}`;
+      $("live-preview-price").textContent = `장전 예상 시가 ${pm.expectedOpen.toLocaleString()}원 (${pm.gapPct >= 0 ? "+" : ""}${pm.gapPct}%)`;
+      $("live-preview-ohlc").textContent = `08:00 개장 대기 · ${pm.earningsEvent ? "실적 서프라이즈 반영" : "장전 수면·지표 반영"}`;
+    } else {
+      const liveCls = sm.change > 0 ? "text-up" : sm.change < 0 ? "text-down" : "";
+      $("live-preview-price").className = `tabular ${liveCls}`;
+      $("live-preview-price").textContent = `예상 시가 ${pm.expectedOpen.toLocaleString()}원 → 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
+      $("live-preview-ohlc").textContent = `고가 ${sm.high.toLocaleString()} · 저가 ${sm.low.toLocaleString()}`;
+    }
     $("pm-shock-badge").innerHTML = pm.infraShock
       ? `<span class="badge badge-shock">수면 4h 미만 쇼크</span>`
       : `<span class="badge ${pm.modeCfg.badgeClass}">자동 판정: ${pm.modeCfg.label}</span>`;
@@ -3665,7 +3737,8 @@
       const inbodyInfo = getLatestInbodySummary();
       const consensus = Templates.computeConsensusData(latest.market.close, scopeFin, appState.weeklyGuidance, periodType, inbodyInfo, appState.weeklyEarningsHistory, appState.company);
 
-      // 공시 구분별 가이던스 격리 반영 (비주간 공시 시 주간 가이던스 훼손 방지)
+      // 공시 구분별 가이던스 덮어쓰기 직전에 당기 가이던스 스냅샷 보존 (뉴스 오비교 방지)
+      const currentWeekGuidance = JSON.parse(JSON.stringify(appState.weeklyGuidance));
       const wg = appState.weeklyGuidance;
       const hToMin = (el, fallback) => {
         const v = parseNum(el);
@@ -3742,6 +3815,7 @@
           closedAt: targetMeta.endDate,
           avgClose: scopeFin.metrics.avgClose,
           kpis: scopeFin.kpis,
+          guidanceSnapshot: currentWeekGuidance,
           incomeStatement: scopeFin.incomeStatement,
           cashFlow: {
             endingCash: appState.company.cashBalance,
@@ -3808,7 +3882,15 @@
         else { appState.monthlyEarningsHistory.push(mEntry); appState.monthlyEarningsHistory.sort((a, b) => a.monthKey.localeCompare(b.monthKey)); }
       }
 
-      // 공식 실적발표 서프라이즈 기록 → 컨센서스 스냅샷 + 시황 이벤트 + 장중 카탈리스트 + 뉴스 발행
+      // 공식 실적발표 서프라이즈 기록 → 컨센서스 스냅샷 + 시황 이벤트(effectiveDate 익일 반영) + 뉴스 발행
+      const todayNowStr = window.HSPC.getTodayLocalStr();
+      const marketOpenNow = window.HSPC.IntradayEngine
+        && window.HSPC.IntradayEngine.getMarketSessionStatus(todayNowStr, Date.now()) === "OPEN"
+        && !appState.dailyRecords.some((r) => r.date === todayNowStr);
+      const effectiveDate = (pubDate === todayNowStr && marketOpenNow)
+        ? pubDate
+        : (WeekUtils ? WeekUtils.addDaysStr(pubDate, 1) : pubDate);
+
       if (!isInbody) {
         appState.consensusHistory = appState.consensusHistory || {};
         const cPrefix = isWeekly ? `W:${targetMeta.weekCode}` : isMonthly ? `M:${targetMeta.monthKey}` : periodType === "분기" ? `Q:${targetMeta.year}-${targetMeta.quarterKey}` : `Y:${targetMeta.year}`;
@@ -3826,16 +3908,17 @@
         const surprisePct = Number((revS * 0.4 + netS * 0.6).toFixed(1));
         appState.marketEvents = Array.isArray(appState.marketEvents) ? appState.marketEvents : [];
         const evIdx = appState.marketEvents.findIndex((ev) => ev && ev.date === pubDate && ev.type === "EARNINGS" && ev.periodKey === pubPeriodKey);
-        const evObj = { id: `me-${Date.now()}`, date: pubDate, type: "EARNINGS", periodType, periodKey: pubPeriodKey, label, surprisePct };
+        const evObj = { id: `me-${Date.now()}`, date: pubDate, effectiveDate, type: "EARNINGS", periodType, periodKey: pubPeriodKey, label, surprisePct };
         if (evIdx >= 0) appState.marketEvents[evIdx] = evObj;
         else appState.marketEvents.push(evObj);
-        if (window.HSPC.IntradayEngine) {
+        // 장중(OPEN) 당일 공시일 때만 즉시 틱 반영, 장외·마감 후 공시는 effectiveDate 익일 evaluatePreMarket 단일 경로로 시가 갭 반영
+        if (effectiveDate === todayNowStr && marketOpenNow) {
           window.HSPC.IntradayEngine.pushCatalyst(appState, "EARNINGS", surprisePct, `${periodType} 실적 ${surprisePct >= 0 ? "+" : ""}${surprisePct}%`);
         }
       }
 
       if (NewsEngine && NewsEngine.publishFromEarnings) {
-        NewsEngine.publishFromEarnings(appState, { periodType, label, date: pubDate, scopeFin, consensus, inbodyInfo, weeklyGuidance: wg });
+        NewsEngine.publishFromEarnings(appState, { periodType, label, date: pubDate, scopeFin, consensus, inbodyInfo, weeklyGuidance: currentWeekGuidance });
       }
 
       appState.publishedReports.push({
@@ -3849,6 +3932,7 @@
           incomeStatement: isInbody ? null : JSON.parse(JSON.stringify(scopeFin.incomeStatement)),
           metrics: isInbody ? null : JSON.parse(JSON.stringify(scopeFin.metrics)),
           kpis: JSON.parse(JSON.stringify(scopeFin.kpis || {})),
+          guidanceSnapshot: currentWeekGuidance,
           consensus: isInbody ? null : { estRev: consensus.estRev, estOp: consensus.estOp, estNet: consensus.estNet, targetPrice: consensus.targetPrice },
           inbody: isInbody && inbodyInfo.latest ? JSON.parse(JSON.stringify(inbodyInfo.latest)) : null,
           divisionComments,
