@@ -281,6 +281,31 @@ window.HSPC.NewsEngine = (function () {
       }
     }
 
+    // 1-B) 일요일 D-1 인바디 컨센서스 프리뷰 (월요일 인바디 공시 전 주 1회)
+    if (dow === 0 && window.HSPC.WeekUtils && typeof window.HSPC.computeInbodyForecast === "function") {
+      const meta = window.HSPC.WeekUtils.getWeekMetaForDate(todayStr);
+      const ibKey = `cons-ib-${meta.weekCode}`;
+      if (!state.news.some((n) => n && n.eventKey === ibKey)) {
+        const monD = new Date(`${todayStr}T09:00:00`);
+        monD.setDate(monD.getDate() + 1);
+        const monStr = `${monD.getFullYear()}-${String(monD.getMonth() + 1).padStart(2, "0")}-${String(monD.getDate()).padStart(2, "0")}`;
+        const fc = window.HSPC.computeInbodyForecast(state, monStr);
+        if (fc && fc.forecast && fc.prevIb) {
+          pushArticle(state, {
+            eventKey: ibKey,
+            date: todayStr,
+            category: "consensus",
+            outlet: "여의도 리서치",
+            impact: "neutral",
+            headline: `[D-1 인바디 프리뷰] 골격근 ${fc.forecast.muscleKg.toFixed(2)}kg · 체지방률 ${fc.forecast.fatPct.toFixed(2)}%`,
+            summary: `${fc.basisLabel} (예상 체지방량 ${fc.forecast.fatKg.toFixed(2)}kg · 체중 Δ${fc.deltaW >= 0 ? "+" : ""}${fc.deltaW}kg · 운동 ${fc.workouts}회)`,
+            strengths: ["직전 인바디 실측치 및 최근 체중·운동 추세 동적 반영"],
+            weaknesses: ["월요일 공복 실측치와의 수분·글리코겐 편차 유의"]
+          });
+        }
+      }
+    }
+
     // 2) 중대 기술적 변곡점 (쿨다운 적용 — 동일 일자·이벤트 1회)
     if (recs.length >= 22 && window.HSPC.Engine && window.HSPC.Engine.evaluateTechnicalSignal) {
       const last = recs[recs.length - 1];

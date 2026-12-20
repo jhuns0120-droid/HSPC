@@ -905,14 +905,15 @@ input.is-invalid + .field-error,
 /* KRDS Standalone Top Setting Bar + 5x2 Matrix */
 .top-control-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-end;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
   background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 10px 14px;
+  min-height: auto;
   margin-bottom: 10px;
 }
 
@@ -925,7 +926,16 @@ input.is-invalid + .field-error,
 
 .top-control-fields .field {
   margin-bottom: 0;
-  min-width: 170px;
+  min-width: 140px;
+}
+.top-control-fields .field input[type="date"] {
+  max-width: 155px;
+}
+.top-control-fields .field select#pm-rerating-trigger {
+  max-width: 190px;
+}
+.top-control-fields .field.field-compact {
+  flex: 0 0 auto;
 }
 
 .matrix-section-head {
@@ -2747,6 +2757,31 @@ textarea {
 }
 .daily-task-row.is-dragging {
   opacity: 0.45;
+}
+.daily-task-row.is-drop-before {
+  border-top: 2px solid #2563eb;
+}
+.daily-task-row.is-drop-after {
+  border-bottom: 2px solid #2563eb;
+}
+.hc-diet-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.hc-diet-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 768px) {
+  .hc-diet-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hc-diet-charts-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .daily-empty-drop {
   font-size: 11.5px;

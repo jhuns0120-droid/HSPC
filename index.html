@@ -249,11 +249,11 @@
       <section class="view-section" id="view-input">
         <div class="top-control-bar">
           <div class="top-control-fields">
-            <div class="field">
+            <div class="field field-compact">
               <label>대상 일자</label>
               <input type="date" id="pm-date" />
             </div>
-            <div class="field field-grow">
+            <div class="field field-compact">
               <label>민감도 설정</label>
               <select id="pm-rerating-trigger">
                 <option value="AUTO">자동감지</option>
@@ -264,13 +264,6 @@
               </select>
             </div>
             <div id="pm-shock-badge" style="padding-bottom:6px;"></div>
-          </div>
-
-          <div class="btn-row">
-            <div style="text-align:right;margin-right:8px;">
-              <div class="tabular" style="font-size:14.5px;font-weight:900;" id="live-preview-price">예상 종가 17,470원</div>
-              <div class="page-subtitle tabular" id="live-preview-ohlc"></div>
-            </div>
           </div>
         </div>
 
@@ -486,9 +479,24 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="card" style="margin-bottom:14px;">
             <div class="card-header"><h2 class="card-title">운동 볼륨 (kg)</h2></div>
             <div class="chart-frame"><canvas id="perf-hc-volume"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">식단 · 영양 통계</h2></div>
+            <div class="hc-diet-kpi-grid" id="perf-hc-diet-kpis"></div>
+            <div class="hc-diet-charts-grid">
+              <div>
+                <div class="page-subtitle" style="margin-bottom:6px;">일별 칼로리 추이 (kcal)</div>
+                <div class="chart-frame"><canvas id="perf-hc-kcal"></canvas></div>
+              </div>
+              <div>
+                <div class="page-subtitle" style="margin-bottom:6px;">일별 탄·단·지 누적 (g)</div>
+                <div class="chart-frame"><canvas id="perf-hc-macros"></canvas></div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1230,9 +1238,9 @@
   <script src="js/constPastDb2.js"></script>
   <script src="js/meteorologyPastDb.js"></script>
   <script src="js/studySubnoteRenderer.js"></script>
-  <script src="js/subnotesConstW51.js"></script>
-  <script src="js/subnotesConstW52.js"></script>
-  <script src="js/subnotesConst.js"></script>
+  <script src="js/subnotesConstPart1.js"></script>
+  <script src="js/subnotesConstPart2.js"></script>
+  <script src="js/subnotesConstPart3.js"></script>
   <script src="js/subnotesDynCh1.js"></script>
   <script src="js/subnotesDynCh2.js"></script>
   <script src="js/subnotesDynCh3.js"></script>

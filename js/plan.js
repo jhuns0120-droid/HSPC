@@ -1308,12 +1308,37 @@ window.HSPC.PlanController = (function () {
     bindPartial(hero);
     bindPartial(grid);
 
-    // 요일 간 지능형 드래그앤드랍 이동 (기수행 기록 보존 + 잔여만 이월)
+    // 요일 간 & 같은 요일 내 위/아래 드래그앤드랍 이동·정렬 (기수행 기록 보존 + 삽입 위치 Y좌표 판정)
     let dragTaskId = null;
     let dragFromDay = null;
+    let dropTargetTaskId = null;
+    let dropPlaceBefore = true;
+
+    const clearDropIndicators = () => {
+      grid.querySelectorAll(".daily-task-row.is-drop-before, .daily-task-row.is-drop-after").forEach((r) => {
+        r.classList.remove("is-drop-before", "is-drop-after");
+      });
+      grid.querySelectorAll(".daily-day-card.is-drop-target").forEach((c) => c.classList.remove("is-drop-target"));
+    };
+
+    const reorderInWeekList = (movedTask, refTaskId, insertBefore) => {
+      if (!movedTask || !refTaskId || movedTask.id === refTaskId) return;
+      const fromIdx = wList.findIndex((x) => x && x.id === movedTask.id);
+      const refIdxInit = wList.findIndex((x) => x && x.id === refTaskId);
+      if (fromIdx < 0 || refIdxInit < 0) return;
+      const [item] = wList.splice(fromIdx, 1);
+      const refIdxAfter = wList.findIndex((x) => x && x.id === refTaskId);
+      if (refIdxAfter < 0) {
+        wList.push(item);
+        return;
+      }
+      const destIdx = insertBefore ? refIdxAfter : refIdxAfter + 1;
+      wList.splice(destIdx, 0, item);
+    };
+
     grid.querySelectorAll(".daily-task-row[draggable='true']").forEach((row) => {
       row.addEventListener("dragstart", (e) => {
-        if (e.target.closest("input, [data-partial-trigger]")) { e.preventDefault(); return; }
+        if (e.target.closest("input, [data-partial-trigger], [data-move-trigger]")) { e.preventDefault(); return; }
         dragTaskId = row.dataset.dragTaskId;
         dragFromDay = row.dataset.fromDay;
         row.classList.add("is-dragging");
@@ -1322,17 +1347,85 @@ window.HSPC.PlanController = (function () {
           e.dataTransfer.setData("text/plain", `${dragTaskId}|${dragFromDay}`);
         }
       });
-      row.addEventListener("dragend", () => {
-        row.classList.remove("is-dragging");
-        grid.querySelectorAll(".daily-day-card.is-drop-target").forEach((c) => c.classList.remove("is-drop-target"));
+      row.addEventListener("dragover", (e) => {
+        if (!dragTaskId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const tid = row.dataset.dragTaskId;
+        const card = row.closest(".daily-day-card[data-drop-day]");
+        clearDropIndicators();
+        if (card) card.classList.add("is-drop-target");
+        if (tid === dragTaskId) {
+          dropTargetTaskId = null;
+          return;
+        }
+        const rect = row.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        const before = e.clientY < midY;
+        dropTargetTaskId = tid;
+        dropPlaceBefore = before;
+        row.classList.add(before ? "is-drop-before" : "is-drop-after");
+      });
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const raw = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+        const parts = raw ? raw.split("|") : [];
+        const tid = dragTaskId || parts[0];
+        const fromD = dragFromDay || parts[1];
+        const refTid = row.dataset.dragTaskId;
+        const card = row.closest(".daily-day-card[data-drop-day]");
+        const targetDay = card ? card.dataset.dropDay : null;
+        const rect = row.getBoundingClientRect();
+        const insertBefore = dropTargetTaskId === refTid ? dropPlaceBefore : (e.clientY < rect.top + rect.height / 2);
+        clearDropIndicators();
+        if (!tid || !targetDay) return;
+        const target = wList.find((x) => x.id === tid);
+        if (!target) return;
+
+        if (targetDay === fromD) {
+          if (refTid && refTid !== tid) {
+            reorderInWeekList(target, refTid, insertBefore);
+          } else {
+            return;
+          }
+        } else {
+          const loggedAtFrom = Math.max(0, Number(target.dailyLogs && target.dailyLogs[fromD]) || 0);
+          const days = new Set(parseDayHint(target.dayHint));
+          if (loggedAtFrom > 0) {
+            days.add(fromD);
+            days.add(targetDay);
+          } else {
+            days.delete(fromD);
+            days.add(targetDay);
+          }
+          target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+          if (refTid && refTid !== tid) {
+            reorderInWeekList(target, refTid, insertBefore);
+          }
+        }
         dragTaskId = null;
         dragFromDay = null;
+        dropTargetTaskId = null;
+        hooks.onMutate();
+        render(state);
+      });
+      row.addEventListener("dragend", () => {
+        row.classList.remove("is-dragging");
+        clearDropIndicators();
+        dragTaskId = null;
+        dragFromDay = null;
+        dropTargetTaskId = null;
       });
     });
     grid.querySelectorAll(".daily-day-card[data-drop-day]").forEach((card) => {
       card.addEventListener("dragover", (e) => {
         if (!dragTaskId) return;
         e.preventDefault();
+        dropTargetTaskId = null;
+        grid.querySelectorAll(".daily-task-row.is-drop-before, .daily-task-row.is-drop-after").forEach((r) => {
+          r.classList.remove("is-drop-before", "is-drop-after");
+        });
         card.classList.add("is-drop-target");
       });
       card.addEventListener("dragleave", () => {
@@ -1340,32 +1433,40 @@ window.HSPC.PlanController = (function () {
       });
       card.addEventListener("drop", (e) => {
         e.preventDefault();
-        card.classList.remove("is-drop-target");
+        clearDropIndicators();
         const raw = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
         const parts = raw ? raw.split("|") : [];
         const tid = dragTaskId || parts[0];
         const fromD = dragFromDay || parts[1];
         const targetDay = card.dataset.dropDay;
-        if (!tid || !targetDay || targetDay === fromD) return;
+        if (!tid || !targetDay) return;
         const target = wList.find((x) => x.id === tid);
         if (!target) return;
 
-        const loggedAtFrom = Math.max(0, Number(target.dailyLogs && target.dailyLogs[fromD]) || 0);
-        if (loggedAtFrom > 0) {
-          // 금요일 등 기수행 기록이 있으면 보존하고 잔여분만 대상 요일에 추가 배정
-          const days = new Set(parseDayHint(target.dayHint));
-          days.add(fromD);
-          days.add(targetDay);
-          target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
+        if (targetDay === fromD) {
+          // 카드 빈 공간 드롭 시 해당 요일의 맨 뒤(wList 끝)로 이동
+          const fromIdx = wList.findIndex((x) => x && x.id === tid);
+          if (fromIdx >= 0 && fromIdx < wList.length - 1) {
+            const [item] = wList.splice(fromIdx, 1);
+            wList.push(item);
+          } else {
+            return;
+          }
         } else {
-          // 미수행 과제는 기존처럼 통째 이동
+          const loggedAtFrom = Math.max(0, Number(target.dailyLogs && target.dailyLogs[fromD]) || 0);
           const days = new Set(parseDayHint(target.dayHint));
-          days.delete(fromD);
-          days.add(targetDay);
+          if (loggedAtFrom > 0) {
+            days.add(fromD);
+            days.add(targetDay);
+          } else {
+            days.delete(fromD);
+            days.add(targetDay);
+          }
           target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
         }
         dragTaskId = null;
         dragFromDay = null;
+        dropTargetTaskId = null;
         hooks.onMutate();
         render(state);
       });
@@ -2084,36 +2185,77 @@ window.HSPC.PlanController = (function () {
     if (!plan || !plan.cascade || !plan.cascade.weeks) return null;
     const todayStr = window.HSPC.getTodayLocalStr();
     const wKey = getCurrentPlanWeekKey(todayStr);
+    if (!Array.isArray(plan.cascade.weeks[wKey])) {
+      plan.cascade.weeks[wKey] = [];
+    }
     const wList = plan.cascade.weeks[wKey];
-    if (!Array.isArray(wList) || !wList.length) return null;
 
     const keywords = (opts.keywords || []).map((k) => String(k).toLowerCase()).filter(Boolean);
     const pillarFilter = opts.pillarIds || null;
     const todayDow = ["일", "월", "화", "수", "목", "금", "토"][new Date(todayStr + "T09:00:00").getDay()];
+    const studyKey = opts.sourceStudyKey || (opts.unitId ? `${opts.unitId}${opts.subStepId ? "#" + opts.subStepId : ""}` : "");
 
-    // 가장 잘 맞는 미완료 과제 우선 탐색
-    let matched = null;
-    let bestScore = -1;
-    wList.forEach((task) => {
-      if (pillarFilter && !pillarFilter.includes(task.pillarId)) return;
-      const txt = String(task.text || "").toLowerCase();
-      let score = 0;
-      keywords.forEach((kw) => {
-        if (txt.includes(kw)) score += kw.length >= 4 ? 10 : 5;
+    // 1순위: sourceStudyKey 정확 일치 (중복 자동 과제 생성 방지)
+    let matched = studyKey ? wList.find((t) => t && t.sourceStudyKey === studyKey) : null;
+    if (!matched) {
+      let bestScore = -1;
+      wList.forEach((task) => {
+        if (pillarFilter && !pillarFilter.includes(task.pillarId)) return;
+        const txt = String(task.text || "").toLowerCase();
+        let score = 0;
+        keywords.forEach((kw) => {
+          if (txt.includes(kw)) score += kw.length >= 4 ? 10 : 5;
+        });
+        if (score === 0) return;
+        if (!task.done) score += 3;
+        if (task.dayHint && String(task.dayHint).includes(todayDow)) score += 2;
+        if (score > bestScore) {
+          bestScore = score;
+          matched = task;
+        }
       });
-      if (score === 0) return;
-      if (!task.done) score += 3;
-      if (task.dayHint && String(task.dayHint).includes(todayDow)) score += 2;
-      if (score > bestScore) {
-        bestScore = score;
-        matched = task;
-      }
-    });
-    if (!matched) return null;
+    }
+
+    // 미매칭 시: 오늘 일간 가이드에 자동 과제 생성 (sourceStudyKey 멱등성 보장)
+    if (!matched) {
+      if (!opts.title && !keywords.length) return null;
+      const addU = Math.max(0, Math.round(Number(opts.units) || 0));
+      const newId = `pw-study-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const taskUnits = addU > 0 ? addU : 1;
+      const newTask = {
+        id: newId,
+        pillarId: (Array.isArray(pillarFilter) && pillarFilter[0]) || 1,
+        div: (Array.isArray(pillarFilter) && pillarFilter[0] === 3) ? "hc" : "rnd",
+        text: opts.forceComplete ? `${opts.title || keywords[0]}` : `[학습] ${opts.title || keywords[0]}`,
+        parentId: null,
+        estPages: taskUnits,
+        doneUnits: taskUnits,
+        done: true,
+        dayHint: todayDow,
+        dailyLogs: { [todayDow]: taskUnits },
+        sourceStudyKey: studyKey || undefined
+      };
+      wList.push(newTask);
+      return {
+        wKey,
+        taskId: newId,
+        created: true,
+        createdTaskId: newId,
+        matchedTaskText: newTask.text,
+        matchedTaskDone: true,
+        doneUnits: newTask.doneUnits,
+        estPages: newTask.estPages,
+        prevDone: false,
+        prevDoneUnits: 0,
+        prevDailyLogs: null,
+        prevDayHint: ""
+      };
+    }
 
     const prevDone = !!matched.done;
     const prevDoneUnits = getTaskDoneUnits(matched);
     const prevDailyLogs = matched.dailyLogs ? JSON.parse(JSON.stringify(matched.dailyLogs)) : null;
+    const prevDayHint = matched.dayHint || "";
     const est = getNodeEstPages(matched);
     matched.dailyLogs = matched.dailyLogs || {};
     if (opts.forceComplete || est <= 0) {
@@ -2131,16 +2273,23 @@ window.HSPC.PlanController = (function () {
       syncTaskDoneFlag(matched);
     }
 
+    // 오늘 요일이 dayHint에 없으면 자동 추가해 일간 가이드(오늘)에 즉시 노출
+    const dSet = new Set(parseDayHint(matched.dayHint));
+    dSet.add(todayDow);
+    matched.dayHint = DAY_ORDER.filter((d) => dSet.has(d)).join(",");
+
     return {
       wKey,
       taskId: matched.id,
+      created: false,
       matchedTaskText: matched.text,
       matchedTaskDone: !!matched.done,
       doneUnits: matched.doneUnits || 0,
       estPages: est,
       prevDone,
       prevDoneUnits,
-      prevDailyLogs
+      prevDailyLogs,
+      prevDayHint
     };
   }
 
@@ -2148,12 +2297,17 @@ window.HSPC.PlanController = (function () {
     if (!rec || !rec.wKey || !rec.taskId) return;
     const wList = state?.plans?.["2027"]?.cascade?.weeks?.[rec.wKey];
     if (!Array.isArray(wList)) return;
+    if (rec.created && rec.createdTaskId) {
+      state.plans["2027"].cascade.weeks[rec.wKey] = wList.filter((t) => t && t.id !== rec.createdTaskId);
+      return;
+    }
     const task = wList.find((t) => t.id === rec.taskId);
     if (!task) return;
     task.done = !!rec.prevDone;
     task.doneUnits = rec.prevDoneUnits || 0;
     if (rec.prevDailyLogs) task.dailyLogs = rec.prevDailyLogs;
     else delete task.dailyLogs;
+    if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
   return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress };

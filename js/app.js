@@ -417,6 +417,76 @@
     parsed.weeklyGuidance = parsed.weeklyGuidance || seed.weeklyGuidance;
     parsed.company = parsed.company || seed.company;
     parsed.savingsAccounts = parsed.savingsAccounts || seed.savingsAccounts;
+    // [무손실 마이그레이션] 헌법 15+1 중단원 통합 — 기존 소주제(sn-c25-1 등) 완료 이력·점수·solvedConstIds 100% 보존
+    const LEGACY_CONST_UNIT_MAP = {
+      "sn-c25-1": { target: "sn-c25", label: "2.5.1" },
+      "sn-c25-2": { target: "sn-c25", label: "2.5.2" },
+      "sn-c25-3": { target: "sn-c25", label: "2.5.3" },
+      "sn-c25-4": { target: "sn-c25", label: "2.5.4" },
+      "sn-c25-5": { target: "sn-c25", label: "2.5.5" },
+      "sn-c25-6": { target: "sn-c25", label: "2.5.6" },
+      "sn-c26-1": { target: "sn-c26", label: "2.6.1" },
+      "sn-c26-2": { target: "sn-c26", label: "2.6.2" },
+      "sn-c26-3": { target: "sn-c26", label: "2.6.3" },
+      "sn-c26-4": { target: "sn-c26", label: "2.6.4" },
+      "sn-c26-5": { target: "sn-c26", label: "2.6.5" },
+      "sn-c26-6": { target: "sn-c26", label: "2.6.6" },
+      "sn-c27-1": { target: "sn-c27", label: "2.7" },
+      "sn-c31-1": { target: "sn-c31", label: "3.1.1" },
+      "sn-c31-2": { target: "sn-c31", label: "3.1.2" },
+      "sn-c31-3": { target: "sn-c31", label: "3.1.3" },
+      "sn-c32-1": { target: "sn-c32", label: "3.2.1" },
+      "sn-c32-2": { target: "sn-c32", label: "3.2.2" },
+      "sn-c32-3": { target: "sn-c32", label: "3.2.3" },
+      "sn-c33-1": { target: "sn-c33", label: "3.3.1" },
+      "sn-c33-2": { target: "sn-c33", label: "3.3.2" },
+      "sn-c33-3": { target: "sn-c33", label: "3.3.3" },
+      "sn-c-r2-1": { target: "sn-c21", label: "2회독①" },
+      "sn-c-r2-2": { target: "sn-c23", label: "2회독②" }
+    };
+    if (parsed.study && typeof parsed.study === "object") {
+      parsed.study.completedUnits = parsed.study.completedUnits || {};
+      parsed.study.legacyCompletedSubSteps = parsed.study.legacyCompletedSubSteps || {};
+      parsed.study.solvedConstIds = Array.isArray(parsed.study.solvedConstIds) ? parsed.study.solvedConstIds : [];
+      parsed.study.priorityReviewUnits = parsed.study.priorityReviewUnits || {};
+      Object.entries(LEGACY_CONST_UNIT_MAP).forEach(([legacyId, info]) => {
+        const lRec = parsed.study.completedUnits[legacyId];
+        if (lRec && (lRec.rounds > 0 || lRec.attempts > 0 || lRec.bestAcc > 0 || lRec.lastDate)) {
+          const arr = Array.isArray(parsed.study.legacyCompletedSubSteps[info.target])
+            ? parsed.study.legacyCompletedSubSteps[info.target]
+            : [];
+          const existingIdx = arr.findIndex((x) => x && x.legacyId === legacyId);
+          const entry = {
+            legacyId,
+            label: info.label,
+            record: JSON.parse(JSON.stringify(lRec))
+          };
+          if (existingIdx >= 0) arr[existingIdx] = entry;
+          else arr.push(entry);
+          parsed.study.legacyCompletedSubSteps[info.target] = arr;
+        }
+        if (parsed.study.priorityReviewUnits[legacyId]) {
+          parsed.study.priorityReviewUnits[info.target] = true;
+        }
+      });
+      if (Array.isArray(parsed.study.wrongBank)) {
+        parsed.study.wrongBank.forEach((w) => {
+          if (w && w.unitId && LEGACY_CONST_UNIT_MAP[w.unitId] && !w.legacyUnitId) {
+            w.legacyUnitId = w.unitId;
+            w.unitId = LEGACY_CONST_UNIT_MAP[w.unitId].target;
+          }
+        });
+      }
+      if (Array.isArray(parsed.study.remedialSteps)) {
+        parsed.study.remedialSteps.forEach((rem) => {
+          if (rem && rem.rootUnitId && LEGACY_CONST_UNIT_MAP[rem.rootUnitId] && !rem.legacyRootUnitId) {
+            rem.legacyRootUnitId = rem.rootUnitId;
+            rem.rootUnitId = LEGACY_CONST_UNIT_MAP[rem.rootUnitId].target;
+          }
+        });
+      }
+    }
+
     parsed.studyTimer = parsed.studyTimer || seed.studyTimer;
 
     // 자정이 지난 과거 날짜의 타이머 누적 순공시간을 해당 날짜의 R&D 순공시간(partialRecords)에 자동 반영
@@ -1681,6 +1751,14 @@
     };
   }
 
+  function getInbodyForecast(targetDateStr) {
+    if (window.HSPC && typeof window.HSPC.computeInbodyForecast === "function") {
+      return window.HSPC.computeInbodyForecast(appState, targetDateStr);
+    }
+    const base = getLatestInbodySummary();
+    return Object.assign({ prevIb: base.latest, forecast: base.avg4w || base.latest, deltaW: 0, workouts: 0, avgProt: 0, leanRatio: 0.5, basisLabel: "직전 4주 평균" }, base);
+  }
+
   function getCurrentWeekMeta() {
     return WeekUtils.getWeekMetaForDate(window.HSPC.getTodayLocalStr());
   }
@@ -2093,29 +2171,31 @@
 
     const pm = sim.preMarket;
     const sm = sim.market;
-    if (isDraftPreMarket) {
-      const gapCls = pm.gapPct > 0 ? "text-up" : pm.gapPct < 0 ? "text-down" : "";
-      $("live-preview-price").className = `tabular ${gapCls}`;
-      $("live-preview-price").textContent = `장전 예상 시가 ${pm.expectedOpen.toLocaleString()}원 (${pm.gapPct >= 0 ? "+" : ""}${pm.gapPct}%)`;
-      $("live-preview-ohlc").textContent = `08:00 개장 대기 · ${pm.earningsEvent ? "실적 서프라이즈 반영" : "장전 수면·지표 반영"}`;
-    } else if (isDraftToday && hasLiveIntradayToday) {
-      const liveCls = liveInfo.changeWon > 0 ? "text-up" : liveInfo.changeWon < 0 ? "text-down" : "";
-      $("live-preview-price").className = `tabular ${liveCls}`;
-      $("live-preview-price").textContent = `장중 시가 ${liveInfo.open.toLocaleString()}원 → 현재가 ${liveInfo.close.toLocaleString()}원 (${liveInfo.changePct > 0 ? "+" : ""}${liveInfo.changePct}%)`;
-      $("live-preview-ohlc").textContent = `고가 ${liveInfo.high.toLocaleString()} · 저가 ${liveInfo.low.toLocaleString()} · 5분봉 ${liveInfo.barCount}봉 동기화`;
-    } else if (isDraftToday && todayClosed) {
-      const closedToday = appState.dailyRecords.find((r) => r.date === todayStr) || latest;
-      const cm = closedToday.market;
-      const closedCls = cm.change > 0 ? "text-up" : cm.change < 0 ? "text-down" : "";
-      $("live-preview-price").className = `tabular ${closedCls}`;
-      $("live-preview-price").textContent = `마감 시가 ${cm.open.toLocaleString()}원 → 종가 ${cm.close.toLocaleString()}원 (${cm.changePct > 0 ? "+" : ""}${cm.changePct}%)`;
-      $("live-preview-ohlc").textContent = `고가 ${cm.high.toLocaleString()} · 저가 ${cm.low.toLocaleString()} (마감 확정)`;
-    } else {
-      const liveCls = sm.change > 0 ? "text-up" : sm.change < 0 ? "text-down" : "";
-      const prefix = isDraftToday ? "예상" : "소급";
-      $("live-preview-price").className = `tabular ${liveCls}`;
-      $("live-preview-price").textContent = `${prefix} 시가 ${pm.expectedOpen.toLocaleString()}원 → 예상 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
-      $("live-preview-ohlc").textContent = `고가 ${sm.high.toLocaleString()} · 저가 ${sm.low.toLocaleString()}`;
+    if ($("live-preview-price") && $("live-preview-ohlc")) {
+      if (isDraftPreMarket) {
+        const gapCls = pm.gapPct > 0 ? "text-up" : pm.gapPct < 0 ? "text-down" : "";
+        $("live-preview-price").className = `tabular ${gapCls}`;
+        $("live-preview-price").textContent = `장전 예상 시가 ${pm.expectedOpen.toLocaleString()}원 (${pm.gapPct >= 0 ? "+" : ""}${pm.gapPct}%)`;
+        $("live-preview-ohlc").textContent = `08:00 개장 대기 · ${pm.earningsEvent ? "실적 서프라이즈 반영" : "장전 수면·지표 반영"}`;
+      } else if (isDraftToday && hasLiveIntradayToday) {
+        const liveCls = liveInfo.changeWon > 0 ? "text-up" : liveInfo.changeWon < 0 ? "text-down" : "";
+        $("live-preview-price").className = `tabular ${liveCls}`;
+        $("live-preview-price").textContent = `장중 시가 ${liveInfo.open.toLocaleString()}원 → 현재가 ${liveInfo.close.toLocaleString()}원 (${liveInfo.changePct > 0 ? "+" : ""}${liveInfo.changePct}%)`;
+        $("live-preview-ohlc").textContent = `고가 ${liveInfo.high.toLocaleString()} · 저가 ${liveInfo.low.toLocaleString()} · 5분봉 ${liveInfo.barCount}봉 동기화`;
+      } else if (isDraftToday && todayClosed) {
+        const closedToday = appState.dailyRecords.find((r) => r.date === todayStr) || latest;
+        const cm = closedToday.market;
+        const closedCls = cm.change > 0 ? "text-up" : cm.change < 0 ? "text-down" : "";
+        $("live-preview-price").className = `tabular ${closedCls}`;
+        $("live-preview-price").textContent = `마감 시가 ${cm.open.toLocaleString()}원 → 종가 ${cm.close.toLocaleString()}원 (${cm.changePct > 0 ? "+" : ""}${cm.changePct}%)`;
+        $("live-preview-ohlc").textContent = `고가 ${cm.high.toLocaleString()} · 저가 ${cm.low.toLocaleString()} (마감 확정)`;
+      } else {
+        const liveCls = sm.change > 0 ? "text-up" : sm.change < 0 ? "text-down" : "";
+        const prefix = isDraftToday ? "예상" : "소급";
+        $("live-preview-price").className = `tabular ${liveCls}`;
+        $("live-preview-price").textContent = `${prefix} 시가 ${pm.expectedOpen.toLocaleString()}원 → 예상 종가 ${sm.close.toLocaleString()}원 (${sm.changePct > 0 ? "+" : ""}${sm.changePct}%)`;
+        $("live-preview-ohlc").textContent = `고가 ${sm.high.toLocaleString()} · 저가 ${sm.low.toLocaleString()}`;
+      }
     }
     $("pm-shock-badge").innerHTML = pm.infraShock
       ? `<span class="badge badge-shock">수면 4h 미만 쇼크</span>`
@@ -2441,6 +2521,66 @@
       PerfCharts.drawInbodyLineChart($("perf-ib-fatkg"), appState.inbodySeries, "fatKg", "체지방량", "kg", "#059669");
       const volSeries = recs.map((r) => ({ date: r.date, value: Number(r.actuals.healthcare.volumeKg || 0) }));
       PerfCharts.drawBarLineChart($("perf-hc-volume"), volSeries, { tf: perfTf, unit: "kg", decimals: 0, height: 380, barColor: "#6ee7b7", lineColor: "#059669" });
+
+      // 헬스케어 식단·영양 통계 (kcal > 0 유효 기록일만 집계)
+      const dietKpiEl = $("perf-hc-diet-kpis");
+      const targetKcal = Math.max(1000, Number(appState.weeklyGuidance?.healthcare?.targetKcal || 2600));
+      const targetProt = Math.max(50, Number(appState.weeklyGuidance?.healthcare?.targetProteinG || 138));
+      const validDiet = recs.filter((r) => Number(r.actuals?.healthcare?.kcal || 0) > 0);
+      const recent7 = validDiet.slice(-7);
+      const recent30 = validDiet.slice(-30);
+      const recent14All = recs.slice(-14);
+      const recent14Valid = recent14All.filter((r) => Number(r.actuals?.healthcare?.kcal || 0) > 0);
+      const hit14 = recent14Valid.filter((r) => {
+        const k = Number(r.actuals.healthcare.kcal || 0);
+        return Math.abs(k - targetKcal) <= targetKcal * 0.1;
+      }).length;
+      const avgField = (arr, fn) => arr.length ? arr.reduce((s, r) => s + fn(r), 0) / arr.length : 0;
+      const avgKcal7 = avgField(recent7, (r) => Number(r.actuals.healthcare.kcal || 0));
+      const avgKcal30 = avgField(recent30, (r) => Number(r.actuals.healthcare.kcal || 0));
+      const avgProt7 = avgField(recent7, (r) => Number(r.actuals.healthcare.proteinG || 0));
+      const avgCarb7 = avgField(recent7, (r) => Number(r.actuals.healthcare.carbG || 0));
+      const avgFat7 = avgField(recent7, (r) => Number(r.actuals.healthcare.fatG || 0));
+      const latestW = weightSeries.length ? Number(weightSeries[weightSeries.length - 1].value || 70) : 70;
+      const macroCalTotal = Math.max(1, avgCarb7 * 4 + avgProt7 * 4 + avgFat7 * 9);
+      const cPct = recent7.length ? Math.round((avgCarb7 * 4 / macroCalTotal) * 100) : 0;
+      const pPct = recent7.length ? Math.round((avgProt7 * 4 / macroCalTotal) * 100) : 0;
+      const fPct = recent7.length ? Math.max(0, 100 - cPct - pPct) : 0;
+      if (dietKpiEl) {
+        dietKpiEl.innerHTML = `
+          <div class="plan-stat-card">
+            <div class="plan-stat-label">평균 칼로리 (최근 7일)</div>
+            <div class="plan-stat-val tabular">${Math.round(avgKcal7).toLocaleString()} kcal</div>
+            <div class="page-subtitle tabular">목표 ${targetKcal.toLocaleString()} · ${Math.round((avgKcal7 / targetKcal) * 100)}% (30일 ${Math.round(avgKcal30).toLocaleString()})</div>
+          </div>
+          <div class="plan-stat-card">
+            <div class="plan-stat-label">평균 단백질 (최근 7일)</div>
+            <div class="plan-stat-val tabular">${avgProt7.toFixed(1)} g</div>
+            <div class="page-subtitle tabular">체중당 ${(avgProt7 / Math.max(40, latestW)).toFixed(2)}g/kg · ${Math.round((avgProt7 / targetProt) * 100)}%</div>
+          </div>
+          <div class="plan-stat-card">
+            <div class="plan-stat-label">탄 · 단 · 지 비율</div>
+            <div class="plan-stat-val tabular" style="font-size:15px;">${cPct}% · ${pPct}% · ${fPct}%</div>
+            <div class="page-subtitle tabular">일평균 ${Math.round(avgCarb7)} / ${Math.round(avgProt7)} / ${Math.round(avgFat7)} g</div>
+          </div>
+          <div class="plan-stat-card">
+            <div class="plan-stat-label">식단 기록률 · 목표 적중</div>
+            <div class="plan-stat-val tabular">${recent14Valid.length}/${recent14All.length || 14}일</div>
+            <div class="page-subtitle tabular">±10% 적중 ${hit14}일 (최근 14일)</div>
+          </div>
+        `;
+      }
+      const kcalSeries = validDiet.map((r) => ({ date: r.date, value: Number(r.actuals.healthcare.kcal || 0) }));
+      PerfCharts.drawBarLineChart($("perf-hc-kcal"), kcalSeries, { tf: perfTf, unit: "kcal", decimals: 0, goalLine: targetKcal, height: 380, barColor: "#fdba74", lineColor: "#ea580c" });
+      if (PerfCharts.drawMacroStackedChart) {
+        const macroSeries = validDiet.map((r) => ({
+          date: r.date,
+          carbG: Number(r.actuals.healthcare.carbG || 0),
+          proteinG: Number(r.actuals.healthcare.proteinG || 0),
+          fatG: Number(r.actuals.healthcare.fatG || 0)
+        }));
+        PerfCharts.drawMacroStackedChart($("perf-hc-macros"), macroSeries, { tf: perfTf, height: 340 });
+      }
     } else if (activeDivPane === "div-fin") {
       renderSavingsCards();
       let cumNet = 0;
@@ -3406,20 +3546,22 @@
     const linkedPanel = $("rep-linked-panel");
 
     if (isInbody && inbodyInfo.latest) {
-      const avg = inbodyInfo.avg4w || inbodyInfo.latest;
+      const ibDate = $("rep-ib-date").value || window.HSPC.getTodayLocalStr();
+      const ibFc = getInbodyForecast(ibDate);
+      const est = ibFc.forecast || inbodyInfo.avg4w || inbodyInfo.latest;
       const inM = parseFloat($("rep-ib-muscle").value);
       const inP = parseFloat($("rep-ib-fatpct").value);
       const inF = parseFloat($("rep-ib-fatkg").value);
-      const ibDate = $("rep-ib-date").value || window.HSPC.getTodayLocalStr();
       linkedPanel.innerHTML = `
         <div class="rep-linked-box">
-          <div class="rep-linked-title">D-1 예상치 (직전 4주 평균 컨센서스)</div>
-          <div class="rep-linked-row"><span>골격근량</span><strong class="tabular">${avg.muscleKg.toFixed(2)}kg</strong></div>
-          <div class="rep-linked-row"><span>체지방률</span><strong class="tabular">${avg.fatPct.toFixed(2)}%</strong></div>
-          <div class="rep-linked-row"><span>체지방량</span><strong class="tabular">${avg.fatKg.toFixed(2)}kg</strong></div>
+          <div class="rep-linked-title">D-1 예상치 (${escapeHtmlSafe(ibFc.basisLabel || "직전 실측 + 추세")})</div>
+          <div class="rep-linked-row"><span>골격근량</span><strong class="tabular">${est.muscleKg.toFixed(2)}kg</strong></div>
+          <div class="rep-linked-row"><span>체지방률</span><strong class="tabular">${est.fatPct.toFixed(2)}%</strong></div>
+          <div class="rep-linked-row"><span>체지방량</span><strong class="tabular">${est.fatKg.toFixed(2)}kg</strong></div>
+          <div class="page-subtitle tabular" style="margin-top:4px;font-size:11px;">체중 Δ${ibFc.deltaW >= 0 ? "+" : ""}${ibFc.deltaW}kg · 운동 ${ibFc.workouts}회 · 단백질 평균 ${ibFc.avgProt}g</div>
         </div>
         <div class="rep-linked-box is-actual">
-          <div class="rep-linked-title">이번 인바디 입력치 (${ibDate})</div>
+          <div class="rep-linked-title">이번 인바디 입력치 (${escapeHtmlSafe(ibDate)})</div>
           <div class="rep-linked-row"><span>골격근량</span><strong class="tabular">${Number.isFinite(inM) ? inM.toFixed(1) + "kg" : "미입력"}</strong></div>
           <div class="rep-linked-row"><span>체지방률</span><strong class="tabular">${Number.isFinite(inP) ? inP.toFixed(1) + "%" : "미입력"}</strong></div>
           <div class="rep-linked-row"><span>체지방량</span><strong class="tabular">${Number.isFinite(inF) ? inF.toFixed(1) + "kg" : "미입력"}</strong></div>
@@ -4155,6 +4297,7 @@
     ["rep-ib-date", "rep-ib-muscle", "rep-ib-fatpct", "rep-ib-fatkg"].forEach((id) => {
       $(id).addEventListener("input", renderAll);
     });
+    $("rep-ib-date").addEventListener("change", renderAll);
     $("rep-broker-mode").addEventListener("change", renderAll);
     $("btn-copy-close-report").addEventListener("click", () => {
       copyTextSafe($("close-report-text").textContent, "리포트가 복사되었습니다.");
@@ -4540,6 +4683,10 @@
         const planRec = PlanController && PlanController.applyProgressToCurrentWeek
           ? PlanController.applyProgressToCurrentWeek(appState, {
               keywords: payload.planMatchKeywords || [payload.title],
+              title: payload.title,
+              unitId: payload.unitId,
+              subStepId: payload.subStepId,
+              sourceStudyKey: payload.sourceStudyKey || (payload.unitId ? `${payload.unitId}${payload.subStepId ? "#" + payload.subStepId : ""}` : payload.title),
               pillarIds: [1, 2],
               units
             })

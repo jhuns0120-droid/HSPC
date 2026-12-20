@@ -1284,11 +1284,165 @@ window.HSPC.PerfCharts = (function () {
     }
   }
 
+  /**
+   * 탄·단·지 누적 막대 차트 (탄수화물/단백질/지방 g + 호버/터치 툴팁 kcal 비율 표시)
+   */
+  function drawMacroStackedChart(canvas, series, opts = {}) {
+    if (!canvas) return;
+    const render = () => drawMacroStackedChart(canvas, series, opts);
+    attachPanHandlers(canvas, render);
+
+    const tf = opts.tf || "D";
+    const height = opts.height || 340;
+    const prep = setupCanvas(canvas, height);
+    if (!prep) return;
+    const { ctx, width } = prep;
+
+    let grouped = (series || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    if (tf !== "D" && grouped.length) {
+      const m = new Map();
+      grouped.forEach((pt) => {
+        let key = String(pt.date).slice(0, 7);
+        if (tf === "W") {
+          const d = new Date(pt.date + "T09:00:00");
+          const sun = new Date(d);
+          sun.setDate(d.getDate() - d.getDay());
+          key = fmtLocalDate(sun);
+        }
+        if (!m.has(key)) m.set(key, { date: key, carbG: 0, proteinG: 0, fatG: 0, n: 0 });
+        const acc = m.get(key);
+        acc.carbG += Number(pt.carbG || 0);
+        acc.proteinG += Number(pt.proteinG || 0);
+        acc.fatG += Number(pt.fatG || 0);
+        acc.n += 1;
+      });
+      grouped = Array.from(m.values()).map((a) => ({
+        date: a.date,
+        carbG: a.carbG / Math.max(1, a.n),
+        proteinG: a.proteinG / Math.max(1, a.n),
+        fatG: a.fatG / Math.max(1, a.n)
+      }));
+    }
+
+    const pst = panRegistry.get(canvas.id) || {};
+    if (!grouped.length) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("유효한 식단 기록이 없습니다.", width / 2, height / 2);
+      pst.tooltipFn = null;
+      return;
+    }
+
+    const maxVis = Math.min(grouped.length, tf === "D" ? 30 : 20);
+    const totalLen = grouped.length;
+    pst.totalLen = totalLen;
+    pst.viewCount = pst.viewCount ? Math.min(totalLen, Math.max(5, pst.viewCount)) : maxVis;
+    const endIdx = pst.viewEnd ? Math.min(totalLen, Math.max(pst.viewCount, pst.viewEnd)) : totalLen;
+    const startIdx = Math.max(0, endIdx - pst.viewCount);
+    const vis = grouped.slice(startIdx, endIdx);
+    pst.viewEnd = endIdx;
+    panRegistry.set(canvas.id, pst);
+
+    const pad = { l: 44, r: 16, t: 30, b: 36 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+    const maxSum = Math.max(100, ...vis.map((p) => (p.carbG || 0) + (p.proteinG || 0) + (p.fatG || 0))) * 1.12;
+    const yAt = (v) => pad.t + plotH - (v / maxSum) * plotH;
+    const step = plotW / Math.max(1, vis.length);
+    const barW = Math.max(4, Math.min(28, step * 0.68));
+
+    // 범례
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "left";
+    const items = [
+      { label: "탄수화물", col: "#3b82f6" },
+      { label: "단백질", col: "#10b981" },
+      { label: "지방", col: "#f59e0b" }
+    ];
+    let lx = pad.l;
+    items.forEach((it) => {
+      ctx.fillStyle = it.col;
+      ctx.fillRect(lx, 8, 9, 9);
+      ctx.fillStyle = "#334155";
+      ctx.fillText(it.label, lx + 13, 16);
+      lx += ctx.measureText(it.label).width + 26;
+    });
+
+    // 가로 눈금
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1;
+    ctx.font = "10px sans-serif";
+    ctx.textAlign = "right";
+    for (let k = 0; k <= 4; k++) {
+      const val = (maxSum * k) / 4;
+      const y = yAt(val);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(width - pad.r, y);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(`${Math.round(val)}g`, pad.l - 6, y + 3);
+    }
+
+    // 누적 막대
+    const xLabelStep = Math.max(1, Math.ceil(vis.length / 8));
+    vis.forEach((pt, i) => {
+      const cx = pad.l + step * i + step / 2;
+      const x = cx - barW / 2;
+      const c = Math.max(0, Number(pt.carbG || 0));
+      const p = Math.max(0, Number(pt.proteinG || 0));
+      const f = Math.max(0, Number(pt.fatG || 0));
+      const y0 = yAt(0);
+      const yC = yAt(c);
+      const yCP = yAt(c + p);
+      const yCPF = yAt(c + p + f);
+
+      ctx.fillStyle = "#3b82f6";
+      ctx.fillRect(x, yC, barW, Math.max(0, y0 - yC));
+      ctx.fillStyle = "#10b981";
+      ctx.fillRect(x, yCP, barW, Math.max(0, yC - yCP));
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(x, yCPF, barW, Math.max(0, yCP - yCPF));
+
+      if (i % xLabelStep === 0 || i === vis.length - 1) {
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.font = "10px sans-serif";
+        const lbl = tf === "M" ? pt.date.slice(2) : pt.date.slice(5);
+        ctx.fillText(lbl, cx, height - 14);
+      }
+    });
+
+    pst.tooltipFn = (x) => {
+      if (x < pad.l || x > pad.l + plotW) return null;
+      const li = Math.floor((x - pad.l) / step);
+      if (li < 0 || li >= vis.length) return null;
+      const pt = vis[li];
+      const c = Number(pt.carbG || 0);
+      const p = Number(pt.proteinG || 0);
+      const f = Number(pt.fatG || 0);
+      const cal = Math.max(1, c * 4 + p * 4 + f * 9);
+      const cp = Math.round(((c * 4) / cal) * 100);
+      const pp = Math.round(((p * 4) / cal) * 100);
+      const fp = Math.max(0, 100 - cp - pp);
+      return {
+        key: `mac-${pt.date}`,
+        html: `<div class="tt-title">${pt.date}${tf === "W" ? " 주 평균" : tf === "M" ? " 월 평균" : ""}</div>
+          <div class="tt-row"><span style="color:#3b82f6;">탄수화물</span><strong>${Math.round(c)}g (${cp}%)</strong></div>
+          <div class="tt-row"><span style="color:#10b981;">단백질</span><strong>${Math.round(p)}g (${pp}%)</strong></div>
+          <div class="tt-row"><span style="color:#f59e0b;">지방</span><strong>${Math.round(f)}g (${fp}%)</strong></div>
+          <div class="tt-row"><span>환산 열량</span><strong>${Math.round(cal).toLocaleString()} kcal</strong></div>`
+      };
+    };
+  }
+
   return {
     parseWeightImportText,
     buildCombinedWeightSeries,
     drawIndicatorChart,
     drawBarLineChart,
+    drawMacroStackedChart,
     drawInbodyLineChart,
     drawMonthlySleepHeatmap,
     drawInfraEarningsChart,

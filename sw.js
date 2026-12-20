@@ -4,7 +4,7 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261220-085828";
+const CACHE_NAME = "hspc-shell-20261220-093905";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
 const NET_TIMEOUT_MS = 3000;
@@ -40,9 +40,9 @@ const OPTIONAL_DATA_URLS = [
   "./js/constPastDb1.js",
   "./js/constPastDb2.js",
   "./js/meteorologyPastDb.js",
-  "./js/subnotesConstW51.js",
-  "./js/subnotesConstW52.js",
-  "./js/subnotesConst.js",
+  "./js/subnotesConstPart1.js",
+  "./js/subnotesConstPart2.js",
+  "./js/subnotesConstPart3.js",
   "./js/subnotesDynCh1.js",
   "./js/subnotesDynCh2.js",
   "./js/subnotesDynCh3.js",

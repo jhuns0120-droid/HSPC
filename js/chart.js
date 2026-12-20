@@ -365,7 +365,7 @@ window.HSPC.Chart = (function () {
     return { span1, span2 };
   }
 
-  function calcRSI(closes, period = 20, signalPeriod = 14) {
+  function calcRSI(closes, period = 14, signalPeriod = 9) {
     const rsi = new Array(closes.length).fill(null);
     const signal = new Array(closes.length).fill(null);
     if (closes.length < 3) return { rsi, signal };
@@ -432,7 +432,7 @@ window.HSPC.Chart = (function () {
         ma120: calcSMA(closes, 120),
         bb: calcBollinger(closes, 20, 2.0),
         ichimoku: calcIchimoku(bars5m, 26),
-        rsiData: calcRSI(closes, 20, 14)
+        rsiData: calcRSI(closes, 14, 9)
       };
       return;
     }
@@ -470,7 +470,7 @@ window.HSPC.Chart = (function () {
       ma120: calcSMA(closes, 120),
       bb: calcBollinger(closes, 20, 2.0),
       ichimoku: calcIchimoku(bars, 26),
-      rsiData: calcRSI(closes, 20, 14)
+      rsiData: calcRSI(closes, 14, 9)
     };
   }
 
@@ -496,7 +496,7 @@ window.HSPC.Chart = (function () {
       <div class="tt-row"><span>저가</span><span class="text-down">${bar.low.toLocaleString()}</span></div>
       <div class="tt-row"><span>종가</span><span class="${colorClass}">${bar.close.toLocaleString()} (${sign}${bar.changePct}%)</span></div>
       <div class="tt-row"><span>거래량</span><span>${bar.volume.toLocaleString()}주</span></div>
-      ${rsiVal !== null ? `<div class="tt-row"><span>RSI(20) / Sig</span><span>${rsiVal.toFixed(1)} / ${sigVal ? sigVal.toFixed(1) : "-"}</span></div>` : ""}
+      ${rsiVal !== null ? `<div class="tt-row"><span>RSI(14) / Sig(9)</span><span>${rsiVal.toFixed(1)} / ${sigVal ? sigVal.toFixed(1) : "-"}</span></div>` : ""}
     `;
     state.tooltip.style.display = "block";
     const leftPos = mx + 16 + 190 > containerW ? mx - 196 : mx + 16;
@@ -805,10 +805,10 @@ window.HSPC.Chart = (function () {
 
     ctx.textAlign = "left";
     ctx.fillStyle = COLORS.rsi;
-    ctx.fillText("- RSI(20)", padLeft, rsiTop + 9);
-    const rw = ctx.measureText("- RSI(20)").width;
+    ctx.fillText("- RSI(14)", padLeft, rsiTop + 9);
+    const rw = ctx.measureText("- RSI(14)").width;
     ctx.fillStyle = COLORS.rsiSignal;
-    ctx.fillText(" - Signal(14)", padLeft + rw, rsiTop + 9);
+    ctx.fillText(" - Signal(9)", padLeft + rw, rsiTop + 9);
 
     const rsiPlotTop = rsiTop + 20;
     const rsiPlotH = rsiH - 26;

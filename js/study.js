@@ -49,6 +49,7 @@ window.HSPC.StudyController = (function () {
       lastStudyDate: "",
       streakDays: 0,
       completedUnits: {},
+      legacyCompletedSubSteps: {},
       wrongBank: [],
       solvedConstIds: [],
       solvedPastIds: [],
@@ -60,6 +61,7 @@ window.HSPC.StudyController = (function () {
     state.study.solvedConstIds = state.study.solvedConstIds || [];
     state.study.solvedPastIds = state.study.solvedPastIds || [];
     state.study.completedUnits = state.study.completedUnits || {};
+    state.study.legacyCompletedSubSteps = state.study.legacyCompletedSubSteps || {};
     state.study.remedialSteps = Array.isArray(state.study.remedialSteps) ? state.study.remedialSteps : [];
     state.study.priorityReviewUnits = state.study.priorityReviewUnits || {};
     const today = window.HSPC.getTodayLocalStr();
@@ -654,6 +656,13 @@ window.HSPC.StudyController = (function () {
       const isDue = !!(rec.nextReviewDate && rec.nextReviewDate <= today);
       const isOrbitLocked = Boolean(rec.orbitLocked);
       const isPriority = Boolean(st.priorityReviewUnits && st.priorityReviewUnits[u.id]);
+      const legacySubs = st.legacyCompletedSubSteps && Array.isArray(st.legacyCompletedSubSteps[u.id])
+        ? st.legacyCompletedSubSteps[u.id]
+        : [];
+      const legacyTotal = Array.isArray(u.legacyUnitIds) ? u.legacyUnitIds.length : 0;
+      const legacyBadge = legacySubs.length > 0
+        ? `<span class="badge badge-info">${legacySubs.map((x) => x.label || x.legacyId).join(", ")} 완료됨 (${legacySubs.length}/${legacyTotal || legacySubs.length} 소주제)</span>`
+        : "";
       const pastCntText = linked.items.length ? `기출 ${linked.items.length}문항` : `확인 ${qs.length}문항`;
 
       cardsHtml.push(`
@@ -662,6 +671,7 @@ window.HSPC.StudyController = (function () {
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span class="badge ${rounds > 0 ? "badge-up" : "badge-neutral"}">STEP ${idx + 1}</span>
               ${rounds > 0 ? `<span class="badge badge-up">${rounds}회독</span>` : ""}
+              ${legacyBadge}
               ${isOrbitLocked ? `<span class="badge badge-good">궤도 안착</span>` : ""}
               ${isPriority ? `<span class="badge badge-weekly">2회독 집중</span>` : ""}
               ${isDue ? `<span class="badge badge-warn">SRS 복습</span>` : ""}
@@ -1007,6 +1017,7 @@ window.HSPC.StudyController = (function () {
           session.synced = true;
           session.syncResult = hooks.onLessonComplete({
             unitId: session.unitId,
+            sourceStudyKey: session.unitId,
             title: session.title,
             units: session.unitWeight,
             planMatchKeywords: session.planMatchKeywords || []

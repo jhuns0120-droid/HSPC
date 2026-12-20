@@ -80,6 +80,68 @@ window.HSPC.escapeHtml = function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 };
 
+window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, targetDateStr) {
+  const list = ((state && state.inbodySeries) || [])
+    .filter((r) => r && r.date)
+    .slice()
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (!list.length) return { prevIb: null, latest: null, avg4w: null, forecast: null, deltaW: 0, workouts: 0, avgProt: 0, leanRatio: 0.5, basisLabel: "인바디 실측 없음" };
+  const target = targetDateStr || (window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : list[list.length - 1].date);
+  const priorList = list.filter((r) => r.date < target);
+  const prevIb = priorList.length ? priorList[priorList.length - 1] : list[0];
+  const uptoList = priorList.length ? priorList : list;
+  const recent4 = uptoList.slice(-4);
+  const avg = (key) => recent4.reduce((s, r) => s + Number(r[key] || 0), 0) / recent4.length;
+  const avg4w = { muscleKg: avg("muscleKg"), fatPct: avg("fatPct"), fatKg: avg("fatKg") };
+
+  const wRaw = (window.HSPC.PerfCharts && typeof window.HSPC.PerfCharts.buildCombinedWeightSeries === "function")
+    ? window.HSPC.PerfCharts.buildCombinedWeightSeries(state)
+    : ((state && state.dailyRecords) || [])
+        .filter((r) => r && r.actuals?.healthcare?.weightKg > 0)
+        .map((r) => ({ date: r.date, value: Number(r.actuals.healthcare.weightKg) }));
+  const wSorted = (wRaw || []).filter((w) => w && w.date && Number(w.value) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const fallbackWeight = Number(prevIb.fatKg || 0) / Math.max(0.05, Number(prevIb.fatPct || 15) / 100);
+  const atPrevWeights = wSorted.filter((w) => w.date <= prevIb.date);
+  const baseWeight = atPrevWeights.length ? Number(atPrevWeights[atPrevWeights.length - 1].value) : fallbackWeight;
+  const uptoTargetWeights = wSorted.filter((w) => w.date <= target);
+  const latestWeight = uptoTargetWeights.length ? Number(uptoTargetWeights[uptoTargetWeights.length - 1].value) : baseWeight;
+  const deltaW = latestWeight - baseWeight;
+
+  const spanRecs = ((state && state.dailyRecords) || []).filter((r) => r && r.date > prevIb.date && r.date <= target);
+  const daysSpan = Math.max(1, Math.round((new Date(target + "T09:00:00") - new Date(prevIb.date + "T09:00:00")) / 86400000));
+  const workouts = spanRecs.filter((r) => r.actuals?.healthcare?.workedOut).length;
+  const protVals = spanRecs.map((r) => Number(r.actuals?.healthcare?.proteinG || 0)).filter((v) => v > 0);
+  const avgProt = protVals.length ? (protVals.reduce((s, v) => s + v, 0) / protVals.length) : 0;
+  const protTarget = Math.max(60, Number(state?.weeklyGuidance?.healthcare?.targetProteinG || 138));
+  const expectedWorkouts = Math.max(1, (daysSpan / 7) * Number(state?.weeklyGuidance?.healthcare?.targetWorkouts || 5));
+
+  const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const woBonus = clampVal((workouts / expectedWorkouts) * 0.12, 0, 0.12);
+  const protBonus = avgProt > 0 ? clampVal(((avgProt / protTarget) - 0.75) * 0.16, -0.06, 0.08) : 0;
+  const leanRatio = clampVal(0.45 + woBonus + protBonus, 0.35, 0.65);
+
+  const estMuscleKg = Number(prevIb.muscleKg || 0) + clampVal(deltaW * leanRatio * 0.55, -0.6, 0.6);
+  const estFatKg = Number(prevIb.fatKg || 0) + clampVal(deltaW * (1 - leanRatio), -1.2, 1.2);
+  const estWeight = Math.max(40, latestWeight || fallbackWeight);
+  const estFatPct = (estFatKg / estWeight) * 100;
+
+  return {
+    prevIb,
+    latest: list[list.length - 1],
+    avg4w,
+    forecast: {
+      muscleKg: Number(estMuscleKg.toFixed(2)),
+      fatKg: Number(estFatKg.toFixed(2)),
+      fatPct: Number(estFatPct.toFixed(2))
+    },
+    deltaW: Number(deltaW.toFixed(2)),
+    workouts,
+    avgProt: Math.round(avgProt),
+    leanRatio: Number(leanRatio.toFixed(2)),
+    basisLabel: `직전 실측(${prevIb.date}) + 최근 체중/운동 추세 반영`
+  };
+};
+
 window.HSPC.safeStorageSet = function safeStorageSet(key, valStr, onPrune) {
   try {
     localStorage.setItem(key, valStr);
