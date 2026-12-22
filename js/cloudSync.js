@@ -164,6 +164,66 @@ window.HSPC.CloudSync = (function () {
     return true;
   }
 
+  async function pushHandoffsFile(payloadObj) {
+    const { token, gistId } = loadConfig();
+    if (!token || !gistId || !payloadObj) return false;
+    // Fetch latest remote handoffs first to prevent dropping existing tickets
+    let mergedList = [];
+    const incomingList = Array.isArray(payloadObj)
+      ? payloadObj
+      : (Array.isArray(payloadObj.handoffs) ? payloadObj.handoffs : []);
+    try {
+      const getRes = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+        method: "GET",
+        headers: authHeaders(token),
+        cache: "no-store"
+      });
+      if (getRes.ok) {
+        const gData = await getRes.json();
+        const remoteH = await readGistFileJson(gData?.files || {}, HANDOFFS_FILENAME);
+        const remoteList = Array.isArray(remoteH?.handoffs)
+          ? remoteH.handoffs
+          : (Array.isArray(remoteH) ? remoteH : []);
+        const byId = new Map();
+        remoteList.forEach((h) => { if (h && h.id) byId.set(String(h.id), h); });
+        incomingList.forEach((h) => {
+          if (!h || !h.id) return;
+          const id = String(h.id);
+          const prev = byId.get(id);
+          if (!prev) {
+            byId.set(id, h);
+          } else {
+            const pTs = String(prev.updatedAt || prev.createdAt || "");
+            const nTs = String(h.updatedAt || h.createdAt || "");
+            byId.set(id, nTs >= pTs ? Object.assign({}, prev, h) : prev);
+          }
+        });
+        mergedList = Array.from(byId.values());
+      } else {
+        mergedList = incomingList;
+      }
+    } catch (_) {
+      mergedList = incomingList;
+    }
+
+    const outPayload = {
+      updatedAt: new Date().toISOString(),
+      handoffs: mergedList
+    };
+    const bodyStr = JSON.stringify({
+      files: {
+        [HANDOFFS_FILENAME]: { content: JSON.stringify(outPayload, null, 2) }
+      }
+    });
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: bodyStr
+    });
+    if (!res.ok) throw new Error(`Handoff Gist 저장 실패 (HTTP ${res.status})`);
+    return outPayload;
+  }
+
   async function testConnection() {
     const { token, gistId } = loadConfig();
     if (!token || !gistId) throw new Error("토큰과 Gist ID를 모두 입력하세요.");
@@ -191,6 +251,7 @@ window.HSPC.CloudSync = (function () {
     pullState,
     pushState,
     pushApprovalsFile,
+    pushHandoffsFile,
     testConnection
   };
 })();

@@ -25,6 +25,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
             </span>
             <div class="brand-title">HSPC</div>
+            <span class="brand-version" id="app-version-badge">v9.7</span>
           </div>
         </div>
         <nav class="nav-list" id="main-nav">
@@ -58,6 +59,10 @@
             <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
             결재
             <span class="nav-badge" id="nav-approval-badge" style="display:none;background:#e11d48;color:#ffffff;">0</span>
+          </button>
+          <button type="button" class="nav-item" id="btn-open-secretary-chat">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            비서 채팅
           </button>
 
           <div class="nav-group-label">ANALYTICS · IR</div>
@@ -1130,6 +1135,25 @@
             </div>
             <div class="page-subtitle" id="cloud-sync-msg"></div>
           </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">비서 채팅 (Gemini API 키)</h2>
+              <span class="badge badge-neutral" id="sec-api-badge">로컬 전용</span>
+            </div>
+            <div class="page-subtitle" style="margin-bottom:10px;">
+              무료 Gemini API 키는 이 기기의 브라우저 <code>localStorage</code>(<code>hspc_gemini_api_key</code>)에만 저장되며 Gist나 JSON 백업으로 절대 전송되지 않습니다.
+            </div>
+            <div class="field is-wrap-label">
+              <label>Gemini API Key (<code>x-goog-api-key</code> 헤더 전용 전송)</label>
+              <input type="text" id="sec-gemini-api-key" class="masked-secret-input" placeholder="AIzaSy..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" />
+            </div>
+            <div class="btn-row" style="flex-wrap:wrap;margin-bottom:8px;">
+              <button class="btn btn-primary btn-sm" id="btn-sec-save-key">키 저장</button>
+              <button class="btn btn-sm" id="btn-sec-clear-key">키 삭제</button>
+            </div>
+            <div class="page-subtitle" id="sec-api-msg"></div>
+          </div>
         </div>
       </section>
     </main>
@@ -1240,6 +1264,26 @@
         </div>
       </div>
     </div>
+
+    <!-- v9.7 Phase 2: 앱 내 비서 채팅 드로어 -->
+    <aside class="sec-chat-drawer" id="secretary-chat-drawer" aria-label="비서 채팅">
+      <div class="sec-chat-head">
+        <div class="sec-chat-title-wrap">
+          <h2 class="card-title" style="margin:0;">비서 채팅</h2>
+          <span class="badge badge-info" style="font-size:10px;">Gemini 2.5 Flash</span>
+        </div>
+        <div class="btn-row" style="gap:6px;">
+          <button class="btn btn-sm" id="btn-sec-clear-history" type="button">대화 비우기</button>
+          <button class="btn btn-sm" id="btn-close-secretary-chat" type="button">닫기</button>
+        </div>
+      </div>
+      <div class="sec-chat-status" id="sec-chat-status"></div>
+      <div class="sec-chat-messages" id="sec-chat-messages"></div>
+      <form class="sec-chat-input-bar" id="sec-chat-form" autocomplete="off">
+        <textarea id="sec-chat-input" rows="2" placeholder="비서에게 지시하거나 현황을 물어보세요 (예: 오늘 결재 대기 요약, R&amp;D 티켓 발행)"></textarea>
+        <button class="btn btn-primary btn-sm" id="btn-sec-send" type="submit">전송</button>
+      </form>
+    </aside>
   </div>
 
   <script src="js/weightSeed.js"></script>
@@ -1285,6 +1329,7 @@
   <script src="js/workoutData.js"></script>
   <script src="js/workout.js"></script>
   <script src="js/approvals.js"></script>
+  <script src="js/secretaryChat.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

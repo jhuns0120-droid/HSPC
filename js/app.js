@@ -2,6 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
+  const APP_VERSION = "v9.7";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
   const LEGACY_STORAGE_KEYS = [
     "HSPC_TERMINAL_STATE_V5",
@@ -729,10 +730,13 @@
     }
 
     // [마이그레이션 10] v9.5.1 긴급 핫픽스 — 2026-12-20~22 연쇄 정정 + 전 일자 5분봉↔일봉 OHLCV 완전 일치
+    // [v9.7 Phase 0-A] 진행 중인 당일 장중 세션(date === todayStr)은 덮어쓰기 금지 가드
     if (!parsed.migrations.v951ChainRepair20261220_22) {
       const IE = window.HSPC.IntradayEngine;
       if (IE && typeof IE.replayDateSession === "function") {
+        const activeToday = parsed.intraday && parsed.intraday.date === todayStr && Array.isArray(parsed.intraday.bars) && parsed.intraday.bars.length > 0;
         ["2026-12-20", "2026-12-21", "2026-12-22"].forEach((dStr) => {
+          if (activeToday && dStr === todayStr) return;
           const priors = (parsed.dailyRecords || []).filter((r) => r && r.date < dStr);
           const forcePrev = priors.length ? Number(priors[priors.length - 1].market?.close || 0) : 0;
           IE.replayDateSession(parsed, dStr, forcePrev > 0 ? { forcePrevClose: forcePrev } : undefined);
@@ -742,7 +746,7 @@
         });
         if (typeof IE.syncDailyRecordFromIntraday === "function") {
           (parsed.dailyRecords || []).forEach((r) => {
-            if (r && r.date) IE.syncDailyRecordFromIntraday(parsed, r.date);
+            if (r && r.date && !(activeToday && r.date === todayStr)) IE.syncDailyRecordFromIntraday(parsed, r.date);
           });
         }
       }
@@ -889,7 +893,7 @@
     if (msgEl && msg) msgEl.textContent = msg;
   }
 
-  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "orchestration", "settings"];
+  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "orchestration", "intraday", "settings"];
   const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals"];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
   const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
@@ -1079,6 +1083,75 @@
     merged.deletedIds = mergedDeleted;
     merged.sectionUpdatedAt = secOut;
     merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
+
+    // v9.7 Phase 0-A: intraday / intradayHistory 무손실 병합 가드
+    // 타 기기 결재 클릭 등 무관한 변경으로 진행 중인 당일 5분봉이 덮어써지는 현상 방지
+    const scoreIntradaySession = (s) => {
+      if (!s || typeof s !== "object") return { date: "", catalysts: 0, bars: 0, ts: 0 };
+      const bars = Array.isArray(s.bars) ? s.bars : [];
+      const catalysts = bars.filter((b) => b && b.type && b.type !== "OPEN").length;
+      const evtCount = Array.isArray(s.events) ? s.events.filter((e) => e && e.type && e.type !== "OPEN").length : 0;
+      return {
+        date: String(s.date || ""),
+        catalysts: Math.max(catalysts, evtCount),
+        bars: bars.length,
+        ts: Number(s.updatedAt || 0)
+      };
+    };
+    const pickBetterIntraday = (a, b, aSecTs, bSecTs) => {
+      if (!a && !b) return null;
+      if (!a) return b;
+      if (!b) return a;
+      const sa = scoreIntradaySession(a);
+      const sb = scoreIntradaySession(b);
+      if (sa.date && sb.date && sa.date !== sb.date) {
+        return sa.date > sb.date ? a : b;
+      }
+      if (sa.catalysts !== sb.catalysts) return sa.catalysts > sb.catalysts ? a : b;
+      if (sa.bars !== sb.bars) return sa.bars > sb.bars ? a : b;
+      const tsA = Math.max(sa.ts, aSecTs || 0);
+      const tsB = Math.max(sb.ts, bSecTs || 0);
+      return tsB >= tsA ? b : a;
+    };
+    const lIntraTs = getSecTs(localState, "intraday");
+    const rIntraTs = getSecTs(remoteState, "intraday");
+    const chosenIntra = pickBetterIntraday(localState.intraday, remoteState.intraday, lIntraTs, rIntraTs);
+    if (chosenIntra) {
+      merged.intraday = JSON.parse(JSON.stringify(chosenIntra));
+      if (localState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(localState.intraday)) changedLocal = true;
+      if (remoteState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(remoteState.intraday)) needPush = true;
+    }
+
+    // intradayHistory 날짜 키 합집합 무손실 병합 (배열 또는 객체 모두 지원)
+    const toHistMap = (h) => {
+      const m = {};
+      if (Array.isArray(h)) {
+        h.forEach((item) => { if (item && item.date) m[String(item.date)] = item; });
+      } else if (h && typeof h === "object") {
+        Object.keys(h).forEach((k) => { if (h[k]) m[k] = h[k]; });
+      }
+      return m;
+    };
+    const lHist = toHistMap(localState.intradayHistory);
+    const rHist = toHistMap(remoteState.intradayHistory);
+    const allDates = Array.from(new Set([...Object.keys(lHist), ...Object.keys(rHist)])).sort();
+    if (allDates.length > 0) {
+      const mergedHistArr = [];
+      const mergedHistObj = {};
+      allDates.forEach((d) => {
+        const best = pickBetterIntraday(lHist[d], rHist[d], lIntraTs, rIntraTs);
+        if (best) {
+          const clone = JSON.parse(JSON.stringify(best));
+          if (!clone.date) clone.date = d;
+          mergedHistArr.push(clone);
+          mergedHistObj[d] = clone;
+        }
+      });
+      merged.intradayHistory = Array.isArray(localState.intradayHistory) || Array.isArray(remoteState.intradayHistory)
+        ? mergedHistArr
+        : mergedHistObj;
+    }
+
     return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
   }
 
@@ -5074,4 +5147,23 @@
     syncApprovalsFromLocalServer(true);
     syncBusFromLocalServer(true);
   });
+
+  // v9.7 Phase 0-B: APP_VERSION 단일 상수 배지 연동
+  const verBadgeEl = $("app-version-badge");
+  if (verBadgeEl && typeof APP_VERSION === "string") {
+    verBadgeEl.textContent = APP_VERSION;
+  }
+
+  // v9.7 Phase 2: 앱 내 비서 채팅 드로어 초기화
+  if (window.HSPC && window.HSPC.SecretaryChat && typeof window.HSPC.SecretaryChat.init === "function") {
+    window.HSPC.SecretaryChat.init({
+      getState: () => appState,
+      onReloadApprovals: () => {
+        if (window.HSPC.Approvals && typeof window.HSPC.Approvals.render === "function") {
+          window.HSPC.Approvals.render(appState);
+        }
+        if (typeof renderAll === "function") renderAll();
+      }
+    });
+  }
 })();

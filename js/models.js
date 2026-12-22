@@ -667,6 +667,7 @@ window.HSPC.createInitialState = function createInitialState() {
       news: 0,
       approvals: 0,
       orchestration: 0,
+      intraday: 0,
       settings: 0
     },
     deletedIds: {

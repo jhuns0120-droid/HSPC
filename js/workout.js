@@ -722,6 +722,79 @@ window.HSPC.WorkoutController = (function () {
       </div>
     ` : "";
 
+    // v9.7 Phase 4-1 (ho-20261222-005): 2027 3대 중량 e1RM · 주기화 · 휴식일 단백질 조기 경보 배너
+    const computeBestE1rm = (keywords) => {
+      let best = 0;
+      let bestSet = "";
+      (wo.history || []).forEach((rec) => {
+        (rec.exercises || []).forEach((ex) => {
+          const nm = String(ex.name || "").toLowerCase().replace(/\s+/g, "");
+          const hit = keywords.some((kw) => nm.includes(kw));
+          if (!hit) return;
+          (ex.sets || []).forEach((s) => {
+            if (s && s.done !== false && Number(s.weight) > 0 && Number(s.reps) > 0) {
+              const w = Number(s.weight);
+              const r = Number(s.reps);
+              const e1 = r === 1 ? w : w * (1 + r / 30);
+              if (e1 > best) {
+                best = e1;
+                bestSet = `${w}kg × ${r}`;
+              }
+            }
+          });
+        });
+      });
+      return { e1rm: best > 0 ? Math.round(best * 10) / 10 : 0, bestSet };
+    };
+    const latBest = computeBestE1rm(["랫풀다운", "latpulldown", "latpull"]);
+    const benchBest = computeBestE1rm(["벤치프레스", "benchpress", "벤치"]);
+    const squatBest = computeBestE1rm(["스쿼트", "squat"]);
+    const calcPct = (val, target) => (val > 0 ? Math.min(999, Math.round((val / target) * 100)) : 0);
+
+    const monthNum = new Date().getMonth() + 1;
+    let phaseLabel = "Hold";
+    let phaseClass = "is-hold";
+    if (monthNum >= 4 && monthNum <= 6) { phaseLabel = "Push"; phaseClass = "is-push"; }
+    else if (monthNum === 2 || monthNum === 3 || monthNum === 7 || monthNum === 8) { phaseLabel = "Recovery"; phaseClass = "is-recovery"; }
+    else if (monthNum === 9) { phaseLabel = "Push"; phaseClass = "is-push"; }
+    else if (monthNum >= 11) { phaseLabel = "Recovery"; phaseClass = "is-recovery"; }
+
+    const todayRec = (state && state.dailyRecords && state.dailyRecords[ui.selectedDate]) || (state && state.activeDraft && state.activeDraft.date === ui.selectedDate ? state.activeDraft : null);
+    const protG = Number(
+      todayRec?.actuals?.healthcare?.proteinG ??
+      todayRec?.actuals?.healthcare?.protein ??
+      todayRec?.healthcare?.proteinG ??
+      0
+    );
+    const showProtWarn = isSelRest && protG < 120;
+
+    const kpi2027Html = `
+      <div class="wo-kpi-banner">
+        <div class="wo-kpi-head">
+          <span class="wo-kpi-title">2027 3대 중량 KPI (Epley e1RM)</span>
+          <span class="wo-phase-pill ${phaseClass}">${phaseLabel} 주기</span>
+        </div>
+        <div class="wo-kpi-grid tabular">
+          <div class="wo-kpi-item">
+            <span>랫풀다운</span>
+            <strong>${latBest.e1rm > 0 ? `${latBest.e1rm} kg` : "-"}</strong>
+            <small>목표 120kg · ${calcPct(latBest.e1rm, 120)}%</small>
+          </div>
+          <div class="wo-kpi-item">
+            <span>벤치프레스</span>
+            <strong>${benchBest.e1rm > 0 ? `${benchBest.e1rm} kg` : "-"}</strong>
+            <small>목표 90kg · ${calcPct(benchBest.e1rm, 90)}%</small>
+          </div>
+          <div class="wo-kpi-item">
+            <span>스쿼트</span>
+            <strong>${squatBest.e1rm > 0 ? `${squatBest.e1rm} kg` : "-"}</strong>
+            <small>목표 130kg · ${calcPct(squatBest.e1rm, 130)}%</small>
+          </div>
+        </div>
+        ${showProtWarn ? `<div class="wo-prot-warn">휴식일 단백질 조기 경보: 현재 ${protG}g / 최소 권고 120g (부족 ${Math.max(0, 120 - protG)}g)</div>` : ""}
+      </div>
+    `;
+
     return `
       <div class="wo-stage">
         <div class="wo-topbar">
@@ -735,6 +808,7 @@ window.HSPC.WorkoutController = (function () {
         </div>
         ${settingsPanelHtml}
         <div class="wo-cal-strip">${daysHtml.join("")}</div>
+        ${kpi2027Html}
         <div class="wo-home-body">${centerHtml}</div>
         ${recentHtml ? `
           <div class="wo-section-head">최근 완료 기록</div>
