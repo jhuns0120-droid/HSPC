@@ -60,10 +60,6 @@
             결재
             <span class="nav-badge" id="nav-approval-badge" style="display:none;background:#e11d48;color:#ffffff;">0</span>
           </button>
-          <button type="button" class="nav-item" id="btn-open-secretary-chat">
-            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            비서 채팅
-          </button>
 
           <div class="nav-group-label">ANALYTICS · IR</div>
           <button class="nav-item" data-view="view-analytics">
@@ -112,6 +108,10 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span>타이머</span>
             <strong id="timer-mini-clock">00:00:00</strong>
+          </button>
+          <button type="button" class="timer-toggle-btn" id="btn-open-secretary-chat" title="비서 채팅 열기/닫기">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>비서</span>
           </button>
         </div>
       </header>
@@ -1270,7 +1270,7 @@
       <div class="sec-chat-head">
         <div class="sec-chat-title-wrap">
           <h2 class="card-title" style="margin:0;">비서 채팅</h2>
-          <span class="badge badge-info" style="font-size:10px;">Gemini 2.5 Flash</span>
+          <span class="badge badge-info" style="font-size:10px;">Helium</span>
         </div>
         <div class="btn-row" style="gap:6px;">
           <button class="btn btn-sm" id="btn-sec-clear-history" type="button">대화 비우기</button>

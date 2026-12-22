@@ -343,10 +343,10 @@ window.HSPC.ApprovalsController = (function () {
         return `<span class="cc-step-chip ${cls}">${esc(st)}</span>`;
       }).join("");
       return `
-        <div class="cc-div-card ${isActive ? "is-active" : ""} ${hasP0 ? "is-p0" : ""}">
+        <div class="cc-div-card ${isActive ? "is-active" : "is-idle"} ${hasP0 ? "is-p0" : ""}">
           <div class="cc-div-top">
             <span class="cc-div-name">${esc(d.name || CC_DIV_LABELS[key])}</span>
-            <span class="cc-state-dot ${isActive ? "is-active" : ""}">${isActive ? "ACTIVE" : "IDLE"}</span>
+            <span class="cc-state-dot ${isActive ? "is-active" : "is-idle"}">${isActive ? "ACTIVE" : "IDLE"}</span>
           </div>
           <div class="cc-stepper">${stepsHtml}</div>
           <div class="cc-div-task">${esc(d.currentTask || "작업 대기")}</div>
@@ -359,7 +359,7 @@ window.HSPC.ApprovalsController = (function () {
     const approvedCnt = list.filter((i) => i.status === "APPROVED").length;
     const rejectedCnt = list.filter((i) => i.status === "REJECTED").length;
     const topL3 = list.find((i) => i.status === "PENDING" && i.level === "L3") || list.find((i) => i.status === "PENDING") || null;
-    const hubSpeedCls = activeDivCnt >= 2 ? "is-fast" : (openHoCnt > 0 ? "is-slow" : "is-idle");
+    const hubSpeedCls = activeDivCnt >= 2 ? "is-fast" : (activeDivCnt === 1 || openHoCnt > 0 ? "is-slow" : "is-idle");
     const aprSpeedCls = pendingCnt > 0 ? "is-fast is-l3" : "is-idle";
 
     const hoHtml = handoffs.length
@@ -403,49 +403,43 @@ window.HSPC.ApprovalsController = (function () {
           <div class="cc-body">
             <div class="cc-topo">
               <div class="cc-topo-col cc-topo-left">
-                <div class="cc-subhead"><span>5대 사업부 (04_Bus/agent_status.json)</span></div>
+                <div class="cc-subhead"><span>5대 사업부</span></div>
                 <div class="cc-div-stack">${divCardsHtml}</div>
               </div>
               <div class="cc-bus-rail ${hubSpeedCls}" aria-hidden="true">
                 <span class="cc-bus-line"></span>
+                <span class="cc-bus-spur"></span>
                 <span class="cc-dot cc-dot-v1"></span>
                 <span class="cc-dot cc-dot-v2"></span>
               </div>
               <div class="cc-topo-col cc-topo-mid">
                 <div class="cc-hub-card">
-                  <div class="cc-hub-label">ORCHESTRATOR</div>
-                  <div class="cc-hub-title">비서 허브</div>
-                  <div class="cc-hub-stats tabular">
-                    <span>활성 사업부 <strong>${activeDivCnt}/5</strong></span>
-                    <span>오픈 인계 <strong>${openHoCnt}건</strong></span>
-                    <span>상태 <strong>${openHoCnt > 0 ? "라우팅 중" : "대기"}</strong></span>
-                  </div>
+                  <div class="cc-hub-title">비서</div>
                 </div>
-                <div class="cc-h-link ${aprSpeedCls}" aria-hidden="true">
-                  <span class="cc-h-line"></span>
-                  <span class="cc-h-dot"></span>
-                </div>
+              </div>
+              <div class="cc-h-link ${aprSpeedCls}" aria-hidden="true">
+                <span class="cc-h-line"></span>
+                <span class="cc-h-dot"></span>
               </div>
               <div class="cc-topo-col cc-topo-right">
                 <div class="cc-sum-card ${pendingCnt > 0 ? "is-alert" : ""}">
-                  <div class="cc-hub-label">DECISION GATE</div>
-                  <div class="cc-hub-title">결재사항 요약</div>
+                  <div class="cc-sum-title">결재사항 요약</div>
                   <div class="cc-sum-kpis tabular">
-                    <button type="button" class="cc-sum-kpi is-pending" data-apr-status="PENDING"><span>대기</span><strong>${pendingCnt}</strong></button>
+                    <button type="button" class="cc-sum-kpi is-pending ${pendingCnt > 0 ? "is-alert" : ""}" data-apr-status="PENDING"><span>대기</span><strong>${pendingCnt}</strong></button>
                     <button type="button" class="cc-sum-kpi is-approved" data-apr-status="APPROVED"><span>승인</span><strong>${approvedCnt}</strong></button>
                     <button type="button" class="cc-sum-kpi is-rejected" data-apr-status="REJECTED"><span>반려</span><strong>${rejectedCnt}</strong></button>
                   </div>
                   ${topL3 ? `
                     <button type="button" class="cc-l3-preview" data-apr-status="PENDING">
-                      <span class="apr-pill apr-lvl-l3">최우선 ${esc(topL3.level)}</span>
+                      <span class="apr-pill apr-lvl-l3">${esc(topL3.level)}</span>
                       <span class="cc-l3-title">${esc(topL3.title)}</span>
                     </button>
-                  ` : `<div class="apr-muted" style="font-size:11.5px;">대기 중인 Level 3 안건이 없습니다.</div>`}
+                  ` : `<div class="apr-muted" style="font-size:11.5px;">대기 중인 결재 안건 없음</div>`}
                 </div>
               </div>
             </div>
             <div>
-              <div class="cc-subhead"><span>부서 간 Handoff 흐름 (04_Bus/handoffs.json)</span><span class="apr-time tabular">${handoffs.length}건</span></div>
+              <div class="cc-subhead"><span>부서 간 Handoff 흐름</span><span class="apr-time tabular">${handoffs.length}건</span></div>
               <div class="cc-handoff-list">${hoHtml}</div>
             </div>
           </div>

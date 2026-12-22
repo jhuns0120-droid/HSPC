@@ -10,7 +10,7 @@ window.HSPC = window.HSPC || {};
 
 window.HSPC.SecretaryChat = (function () {
   const GEMINI_KEY_STORAGE = "hspc_gemini_api_key";
-  const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent";
 
   const TIER3_BLOCK_PATTERNS = [
     /매수|매도|주문|송금|이체|체결|주식\s*거래/i,
@@ -62,10 +62,10 @@ window.HSPC.SecretaryChat = (function () {
 
   function updateKeyStatusUi() {
     const hasKey = Boolean(getApiKey());
-    const badge = $("sec-key-status-badge");
+    const badge = $("sec-api-badge") || $("sec-key-status-badge");
     if (badge) {
       badge.textContent = hasKey ? "설정됨 (로컬 전용)" : "미설정";
-      badge.className = `badge ${hasKey ? "badge-up" : "badge-info"}`;
+      badge.className = `badge ${hasKey ? "badge-up" : "badge-neutral"}`;
     }
     const input = $("sec-gemini-api-key");
     if (input && document.activeElement !== input) {
@@ -305,7 +305,7 @@ window.HSPC.SecretaryChat = (function () {
     const listEl = $("sec-chat-messages");
     if (listEl) {
       listEl.innerHTML = messages.map((m, idx) => {
-        const roleCls = m.role === "user" ? "is-user" : "is-bot";
+        const roleCls = m.role === "user" ? "is-user" : "is-assistant";
         let actionHtml = "";
         if (m.action && !m.actionDone) {
           const isHo = m.action.type === "create_handoff";
@@ -314,12 +314,12 @@ window.HSPC.SecretaryChat = (function () {
             : `결재 처리: ${m.action.id || ""} → ${m.action.decision || ""}`;
           actionHtml = `
             <div class="sec-action-card">
-              <div class="sec-action-label">${esc(label)}</div>
+              <div class="sec-action-title">${esc(label)}</div>
               <button type="button" class="btn btn-primary btn-sm" data-sec-exec="${idx}">1-Tap 실행 확인</button>
             </div>
           `;
         } else if (m.action && m.actionDone) {
-          actionHtml = `<div class="sec-action-done">실행 완료</div>`;
+          actionHtml = `<div class="sec-action-body">실행 완료</div>`;
         }
         return `
           <div class="sec-msg ${roleCls}">
@@ -339,7 +339,7 @@ window.HSPC.SecretaryChat = (function () {
         });
       });
     }
-    const sendBtn = $("sec-chat-send");
+    const sendBtn = $("btn-sec-send") || $("sec-chat-send");
     if (sendBtn) {
       sendBtn.disabled = isSending;
       sendBtn.textContent = isSending ? "응답 중..." : "전송";
@@ -355,30 +355,43 @@ window.HSPC.SecretaryChat = (function () {
     hooks = config;
     updateKeyStatusUi();
 
-    const saveKeyBtn = $("btn-sec-key-save");
+    const saveKeyBtn = $("btn-sec-save-key") || $("btn-sec-key-save");
     if (saveKeyBtn) {
       saveKeyBtn.addEventListener("click", () => {
         const val = $("sec-gemini-api-key")?.value || "";
         const ok = saveApiKey(val);
-        const msg = $("sec-key-msg");
+        const msg = $("sec-api-msg") || $("sec-key-msg");
         if (msg) msg.textContent = ok ? "저장 완료 (이 브라우저 localStorage 전용, Gist/백업 제외)" : "API 키가 삭제되었습니다.";
       });
     }
-    const clearKeyBtn = $("btn-sec-key-clear");
+    const clearKeyBtn = $("btn-sec-clear-key") || $("btn-sec-key-clear");
     if (clearKeyBtn) {
       clearKeyBtn.addEventListener("click", () => {
         saveApiKey("");
-        const msg = $("sec-key-msg");
+        const msg = $("sec-api-msg") || $("sec-key-msg");
         if (msg) msg.textContent = "API 키가 삭제되었습니다.";
       });
     }
 
     const openBtn = $("btn-open-secretary-chat");
-    if (openBtn) openBtn.addEventListener("click", () => toggle(true));
+    if (openBtn) openBtn.addEventListener("click", () => toggle());
     const closeBtn = $("btn-close-secretary-chat");
     if (closeBtn) closeBtn.addEventListener("click", () => toggle(false));
 
-    const sendBtn = $("sec-chat-send");
+    const clearHistBtn = $("btn-sec-clear-history");
+    if (clearHistBtn) {
+      clearHistBtn.addEventListener("click", () => {
+        messages = [
+          {
+            role: "assistant",
+            text: "대화를 비웠습니다. 결재 현황 조회, 사업부 인계 티켓 발행, 승인/반려 결정을 지시할 수 있습니다."
+          }
+        ];
+        render();
+      });
+    }
+
+    const form = $("sec-chat-form");
     const input = $("sec-chat-input");
     const submit = () => {
       if (!input) return;
@@ -386,7 +399,12 @@ window.HSPC.SecretaryChat = (function () {
       input.value = "";
       sendMessage(val);
     };
-    if (sendBtn) sendBtn.addEventListener("click", submit);
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submit();
+      });
+    }
     if (input) {
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
