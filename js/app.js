@@ -20,6 +20,7 @@
   const PlanController = window.HSPC.PlanController;
   const StudyController = window.HSPC.StudyController;
   const WorkoutController = window.HSPC.WorkoutController;
+  const ApprovalsController = window.HSPC.ApprovalsController;
   const NewsEngine = window.HSPC.NewsEngine;
   const WeekUtils = window.HSPC.WeekUtils;
   const C = window.HSPC.CONSTANTS;
@@ -36,6 +37,7 @@
     "view-plan": "계획",
     "view-study": "학습",
     "view-workout": "운동",
+    "view-approvals": "결재",
     "view-settings": "설정"
   };
 
@@ -175,6 +177,7 @@
       workout: baseTs,
       studyTimer: baseTs,
       news: baseTs,
+      approvals: baseTs,
       settings: baseTs
     };
     parsed.sectionUpdatedAt = Object.assign({}, defaultSecTs, parsed.sectionUpdatedAt || {});
@@ -229,8 +232,10 @@
     parsed.deletedIds = {
       customEvents: Object.assign({}, rawDel.customEvents && typeof rawDel.customEvents === "object" ? rawDel.customEvents : {}),
       timerLogs: Object.assign({}, rawDel.timerLogs && typeof rawDel.timerLogs === "object" ? rawDel.timerLogs : {}),
-      reports: Object.assign({}, rawDel.reports && typeof rawDel.reports === "object" ? rawDel.reports : {})
+      reports: Object.assign({}, rawDel.reports && typeof rawDel.reports === "object" ? rawDel.reports : {}),
+      approvals: Object.assign({}, rawDel.approvals && typeof rawDel.approvals === "object" ? rawDel.approvals : {})
     };
+    parsed.approvals = Array.isArray(parsed.approvals) ? parsed.approvals : [];
     parsed.monthlyEarningsHistory = Array.isArray(parsed.monthlyEarningsHistory)
       ? parsed.monthlyEarningsHistory
       : JSON.parse(JSON.stringify(seed.monthlyEarningsHistory || []));
@@ -714,6 +719,14 @@
       parsed.company.bondHistory = JSON.parse(JSON.stringify(seed.company.bondHistory || []));
     }
 
+    // [마이그레이션 9] v9.5 민감도 개편 — 2026-12-20 5분봉·일봉 1회성 재구성
+    if (!parsed.migrations.v95Replay20261220) {
+      if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.replayDateSession === "function") {
+        window.HSPC.IntradayEngine.replayDateSession(parsed, "2026-12-20");
+      }
+      parsed.migrations.v95Replay20261220 = true;
+    }
+
     ensureClosedPastWeeks(parsed, todayStr);
     if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
       parsed.workout = window.HSPC.createDefaultWorkoutState();
@@ -824,8 +837,9 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
+          const needsV95Persist = !(parsed.migrations && parsed.migrations.v95Replay20261220);
           const normalized = normalizeState(parsed);
-          if (migratedFrom) {
+          if (migratedFrom || needsV95Persist) {
             window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
@@ -852,17 +866,18 @@
     if (msgEl && msg) msgEl.textContent = msg;
   }
 
-  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "settings"];
-  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports"];
+  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "settings"];
+  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals"];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
   const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
   const reportKeyFn = (r) => (r && (r.id || `${r.periodType}|${r.periodKey}|${r.date}`)) || "";
   const customEventKeyFn = (e) => (e && (e.id || `${e.date}|${e.title}`)) || "";
+  const approvalKeyFn = (a) => (a && a.id) || "";
 
   function recordDeletedId(st, bucket, key) {
     if (!st || !key || !TOMBSTONE_BUCKETS.includes(bucket)) return;
     if (!st.deletedIds || typeof st.deletedIds !== "object") {
-      st.deletedIds = { customEvents: {}, timerLogs: {}, reports: {} };
+      st.deletedIds = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {} };
     }
     if (!st.deletedIds[bucket] || typeof st.deletedIds[bucket] !== "object") {
       st.deletedIds[bucket] = {};
@@ -932,7 +947,7 @@
 
     // 삭제 툼스톤 병합 + 90일 경과 항목 자동 GC
     const nowGcMs = Date.now();
-    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {} };
+    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {} };
     TOMBSTONE_BUCKETS.forEach((bucket) => {
       const lMap = (localState.deletedIds && typeof localState.deletedIds[bucket] === "object") ? localState.deletedIds[bucket] : {};
       const rMap = (remoteState.deletedIds && typeof remoteState.deletedIds[bucket] === "object") ? remoteState.deletedIds[bucket] : {};
@@ -1003,6 +1018,15 @@
       remoteState.customEvents
     );
     merged.marketEvents = mergeByKey(localState.marketEvents, remoteState.marketEvents, (e) => e.id || `${e.type}|${e.date}|${e.periodKey}`, remoteNewerGlobal);
+
+    const approvalsRemoteNewer = getSecTs(remoteState, "approvals") >= getSecTs(localState, "approvals");
+    merged.approvals = filterDeleted(
+      mergeByKey(localState.approvals, remoteState.approvals, approvalKeyFn, approvalsRemoteNewer),
+      "approvals",
+      approvalKeyFn,
+      localState.approvals,
+      remoteState.approvals
+    );
 
     // 섹션 단위 최신 타임스탬프 채택
     const pickSec = (secKey, prop) => {
@@ -1198,6 +1222,7 @@
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
+              if (ApprovalsController) ApprovalsController.render(appState);
             }
             if (needPush || hasPending) {
               await _doPushNow();
@@ -1232,6 +1257,7 @@
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
+              if (ApprovalsController) ApprovalsController.render(appState);
             }
             if (needPush || hasPending) {
               await _doPushNow();
@@ -1454,6 +1480,7 @@
     else if (viewId === "view-plan" && PlanController) PlanController.render(appState);
     else if (viewId === "view-study" && StudyController) StudyController.render(appState);
     else if (viewId === "view-workout" && WorkoutController) WorkoutController.render(appState);
+    else if (viewId === "view-approvals" && ApprovalsController) ApprovalsController.render(appState);
     else if (viewId === "view-timer") renderTimerView();
   }
 
@@ -2210,7 +2237,9 @@
       NewsEngine.checkAndPublishAutoEvents(appState);
       updateNewsNavBadge();
     }
+    if (ApprovalsController) ApprovalsController.updateBadge(appState);
     if ($("view-news") && $("view-news").classList.contains("active")) renderNewsView();
+    if ($("view-approvals") && $("view-approvals").classList.contains("active") && ApprovalsController) ApprovalsController.render(appState);
     if ($("view-analytics").classList.contains("active")) renderAnalyticsView();
     if ($("view-calendar").classList.contains("active")) renderCalendar();
     if ($("view-plan").classList.contains("active") && PlanController) PlanController.render(appState);
@@ -4752,6 +4781,18 @@
         populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
+      }
+    });
+  }
+
+  if (ApprovalsController) {
+    ApprovalsController.init({
+      getState: () => appState,
+      onMutate: () => {
+        saveState("approvals");
+      },
+      onDelete: (id) => {
+        recordDeletedId(appState, "approvals", id);
       }
     });
   }

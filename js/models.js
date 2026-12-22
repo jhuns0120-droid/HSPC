@@ -12,6 +12,7 @@ window.HSPC.CONSTANTS = {
   INITIAL_SHARES: 1000000,
   CURRENT_SHARES: 813778, // 1,000,000 - 150,000(11월) - 36,222(12/05)
   KRX_TICK: 10,
+  KRX_DAILY_LIMIT_PCT: 0.30,
 
   DIVISION_WEIGHTS: {
     rnd: 0.50,
@@ -55,11 +56,11 @@ window.HSPC.CONSTANTS = {
   FINANCE_WEEKLY_VAR_EXPENSE_LIMIT: 100000,
 
   SENSITIVITY_MODES: {
-    DAILY_FROZEN: { code: "DAILY_FROZEN", label: "일간 평시 (민감도 동결)", maxMovePct: 0.012, intradayRangeMult: 1.15, badgeClass: "badge-neutral" },
-    CONSENSUS_PREVIEW: { code: "CONSENSUS_PREVIEW", label: "예상치 프리뷰 (선반영)", maxMovePct: 0.018, intradayRangeMult: 1.35, badgeClass: "badge-info" },
-    WEEKLY_RERATING: { code: "WEEKLY_RERATING", label: "주간 발표 특례 (중상 확대)", maxMovePct: 0.038, intradayRangeMult: 1.45, badgeClass: "badge-weekly" },
-    MONTHLY_RERATING: { code: "MONTHLY_RERATING", label: "월간 어닝 리레이팅 (고 강화)", maxMovePct: 0.075, intradayRangeMult: 1.85, badgeClass: "badge-monthly" },
-    QUARTERLY_RERATING: { code: "QUARTERLY_RERATING", label: "분기 구조적 리레이팅 (최고)", maxMovePct: 0.12, intradayRangeMult: 2.2, badgeClass: "badge-quarterly" }
+    DAILY_FROZEN: { code: "DAILY_FROZEN", label: "일간 평시 (민감도 동결)", maxMovePct: 0.012, softResistancePct: 0.012, catalystMult: 1.0, intradayRangeMult: 1.15, rangeMult: 1.15, badgeClass: "badge-neutral" },
+    CONSENSUS_PREVIEW: { code: "CONSENSUS_PREVIEW", label: "예상치 프리뷰 (선반영)", maxMovePct: 0.018, softResistancePct: 0.018, catalystMult: 1.3, intradayRangeMult: 1.35, rangeMult: 1.35, badgeClass: "badge-info" },
+    WEEKLY_RERATING: { code: "WEEKLY_RERATING", label: "주간 발표 특례 (중상 확대)", maxMovePct: 0.038, softResistancePct: 0.038, catalystMult: 1.8, intradayRangeMult: 1.45, rangeMult: 1.45, badgeClass: "badge-weekly" },
+    MONTHLY_RERATING: { code: "MONTHLY_RERATING", label: "월간 어닝 리레이팅 (고 강화)", maxMovePct: 0.075, softResistancePct: 0.075, catalystMult: 2.4, intradayRangeMult: 1.85, rangeMult: 1.85, badgeClass: "badge-monthly" },
+    QUARTERLY_RERATING: { code: "QUARTERLY_RERATING", label: "분기 구조적 리레이팅 (최고)", maxMovePct: 0.12, softResistancePct: 0.12, catalystMult: 3.0, intradayRangeMult: 2.2, rangeMult: 2.2, badgeClass: "badge-quarterly" }
   }
 };
 
@@ -664,13 +665,16 @@ window.HSPC.createInitialState = function createInitialState() {
       workout: 0,
       studyTimer: 0,
       news: 0,
+      approvals: 0,
       settings: 0
     },
     deletedIds: {
       customEvents: {},
       timerLogs: {},
-      reports: {}
+      reports: {},
+      approvals: {}
     },
+    approvals: [],
     company: {
       ticker: "HSPC",
       name: "HSPC Corp.",

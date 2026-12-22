@@ -640,6 +640,7 @@ window.HSPC.Chart = (function () {
     }
 
     const labelStride = Math.max(1, Math.ceil(visibleBars.length / 5));
+    const xLabelCandidates = [];
     visibleBars.forEach((b, li) => {
       const x = xAtLocal(li);
       // 전일 20:00 → 금일 08:00 날짜 전환 경계 점선
@@ -654,19 +655,46 @@ window.HSPC.Chart = (function () {
         ctx.stroke();
         ctx.restore();
       }
-      if (li % labelStride === 0 || li === visibleBars.length - 1 || (b.isIntraday && b.isDayBoundary)) {
-        ctx.strokeStyle = COLOR_GRID;
-        ctx.beginPath();
-        ctx.moveTo(x, mainTop);
-        ctx.lineTo(x, rsiTop + rsiH);
-        ctx.stroke();
-        ctx.fillStyle = b.isIntraday && b.isDayBoundary ? "#1e293b" : COLOR_TEXT;
-        ctx.textAlign = "center";
+      const isBoundary = Boolean(b.isIntraday && b.isDayBoundary);
+      const isLast = li === visibleBars.length - 1;
+      if (li % labelStride === 0 || isLast || isBoundary) {
         const xLbl = b.isIntraday
-          ? (b.isDayBoundary && b.date ? `${b.date.slice(5)} ${b.timeLabel}` : b.timeLabel)
+          ? (isBoundary && b.date ? `${b.date.slice(5)} ${b.timeLabel}` : b.timeLabel)
           : b.date.slice(2).replace(/-/g, ".").slice(3);
-        ctx.fillText(xLbl, x, dateAxisY + 10);
+        const lblW = ctx.measureText(xLbl).width;
+        xLabelCandidates.push({
+          li,
+          x,
+          xLbl,
+          leftX: x - lblW / 2,
+          rightX: x + lblW / 2,
+          isBoundary,
+          priority: isBoundary ? 2 : (isLast ? 1 : 0)
+        });
       }
+    });
+    // 날짜 전환 라벨(예: 12-20 08:00)을 최우선 예약 후 최소 10px 간격 충돌 가드
+    const chosenLabels = [];
+    xLabelCandidates
+      .slice()
+      .sort((a, b) => b.priority - a.priority || a.li - b.li)
+      .forEach((cand) => {
+        const overlaps = chosenLabels.some((p) => !(cand.rightX + 10 <= p.leftX || cand.leftX >= p.rightX + 10));
+        if (!overlaps) chosenLabels.push(cand);
+      });
+    chosenLabels.sort((a, b) => a.li - b.li);
+    let lastDrawnLabelRightX = -Infinity;
+    chosenLabels.forEach((cand) => {
+      if (cand.leftX < lastDrawnLabelRightX + 10) return;
+      ctx.strokeStyle = COLOR_GRID;
+      ctx.beginPath();
+      ctx.moveTo(cand.x, mainTop);
+      ctx.lineTo(cand.x, rsiTop + rsiH);
+      ctx.stroke();
+      ctx.fillStyle = cand.isBoundary ? "#1e293b" : COLOR_TEXT;
+      ctx.textAlign = "center";
+      ctx.fillText(cand.xLbl, cand.x, dateAxisY + 10);
+      lastDrawnLabelRightX = cand.rightX;
     });
 
     if (state.indicators.ichimoku) {

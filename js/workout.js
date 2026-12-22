@@ -29,6 +29,7 @@ window.HSPC.WorkoutController = (function () {
     activeExIdx: 0,
     summaryRecordId: null,
     summaryEditMode: false,
+    showSettings: false,
     directDraft: []
   };
 
@@ -77,9 +78,78 @@ window.HSPC.WorkoutController = (function () {
     totalSec: 60,
     remainingSec: 0,
     endAtMs: 0,
-    intervalId: null
+    intervalId: null,
+    seq: 0,
+    ntfyMsgId: null,
+    ntfyTopic: ""
   };
   let elapsedIntervalId = null;
+  let sharedAudioCtx = null;
+
+  function blurActiveInput() {
+    if (document.activeElement && typeof document.activeElement.blur === "function") {
+      try { document.activeElement.blur(); } catch (_) {}
+    }
+  }
+
+  function sanitizeNtfyTopic(raw) {
+    return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  }
+
+  function unlockAudioContext() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+        sharedAudioCtx = new AudioCtx();
+      }
+      if (sharedAudioCtx.state === "suspended") {
+        sharedAudioCtx.resume().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function cancelNtfyPush() {
+    const id = restTimer.ntfyMsgId;
+    const topic = restTimer.ntfyTopic;
+    restTimer.ntfyMsgId = null;
+    restTimer.ntfyTopic = "";
+    if (!id || !topic || typeof fetch !== "function") return;
+    fetch(`https://ntfy.sh/${encodeURIComponent(topic)}/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    }).catch(() => {});
+  }
+
+  function scheduleNtfyPush(topicRaw, delaySec, exerciseName, seqToken) {
+    const topic = sanitizeNtfyTopic(topicRaw);
+    const sec = Math.max(1, Math.round(Number(delaySec) || 0));
+    if (!topic || sec < 1 || typeof fetch !== "function") return;
+    const bodyText = `${exerciseName ? `${exerciseName} — ` : ""}휴식 시간(${sec}초) 종료! 다음 세트를 시작하세요.`;
+    fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers: {
+        "Title": "Workout Rest Done",
+        "Priority": "high",
+        "Tags": "stopwatch",
+        "Delay": `${sec}s`
+      },
+      body: bodyText
+    })
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        const msgId = data && data.id ? String(data.id) : "";
+        if (!msgId) return;
+        if (restTimer.active && restTimer.seq === seqToken) {
+          restTimer.ntfyMsgId = msgId;
+          restTimer.ntfyTopic = topic;
+        } else {
+          fetch(`https://ntfy.sh/${encodeURIComponent(topic)}/${encodeURIComponent(msgId)}`, {
+            method: "DELETE"
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -123,6 +193,7 @@ window.HSPC.WorkoutController = (function () {
     }
     if (!Array.isArray(state.workout.history)) state.workout.history = [];
     if (!Array.isArray(state.workout.restDays)) state.workout.restDays = [];
+    if (typeof state.workout.ntfyTopic !== "string") state.workout.ntfyTopic = "";
     return state.workout;
   }
 
@@ -380,35 +451,66 @@ window.HSPC.WorkoutController = (function () {
   function playRestBeep() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 880;
-      gain.gain.value = 0.08;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      setTimeout(() => { osc.stop(); ctx.close(); }, 180);
+      if (AudioCtx) {
+        if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+          sharedAudioCtx = new AudioCtx();
+        }
+        const ctx = sharedAudioCtx;
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
+        const playTone = (freq, startOff, dur) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.001, now + startOff);
+          gain.gain.linearRampToValueAtTime(0.11, now + startOff + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + startOff);
+          osc.stop(now + startOff + dur + 0.02);
+        };
+        playTone(880, 0, 0.16);
+        playTone(1174.66, 0.18, 0.24);
+      }
     } catch (_) {}
+    if (navigator.vibrate) {
+      try { navigator.vibrate([180, 80, 180]); } catch (_) {}
+    }
   }
 
-  function startRestTimer(sec, exerciseName) {
+  function startRestTimer(sec, exerciseName, ntfyTopic) {
     const total = Math.max(10, Number(sec) || 60);
     if (restTimer.intervalId) clearInterval(restTimer.intervalId);
+    cancelNtfyPush();
+    restTimer.seq += 1;
+    const seqToken = restTimer.seq;
     restTimer.active = true;
     restTimer.paused = false;
     restTimer.exerciseName = exerciseName || "";
     restTimer.totalSec = total;
     restTimer.remainingSec = total;
     restTimer.endAtMs = Date.now() + total * 1000;
+
+    const topic = sanitizeNtfyTopic(ntfyTopic || (hooks && hooks.getState()?.workout?.ntfyTopic) || "");
+    if (topic) {
+      scheduleNtfyPush(topic, total, exerciseName, seqToken);
+    }
+
     restTimer.intervalId = setInterval(() => {
       if (!restTimer.active || restTimer.paused) return;
-      const left = Math.ceil((restTimer.endAtMs - Date.now()) / 1000);
+      const diffMs = restTimer.endAtMs - Date.now();
+      const left = Math.ceil(diffMs / 1000);
       if (left <= 0) {
+        const isForegroundFresh = document.visibilityState === "visible" && diffMs > -3000;
         stopRestTimer();
-        playRestBeep();
+        // 백그라운드 복귀 후 뒤늦은 알림/차임음은 울리지 않음
+        if (isForegroundFresh) {
+          playRestBeep();
+        }
         if (hooks) render(hooks.getState());
         return;
       }
@@ -429,6 +531,12 @@ window.HSPC.WorkoutController = (function () {
     restTimer.remainingSec = next;
     restTimer.totalSec = Math.max(restTimer.totalSec, next);
     restTimer.endAtMs = Date.now() + next * 1000;
+    cancelNtfyPush();
+    restTimer.seq += 1;
+    const topic = sanitizeNtfyTopic(hooks && hooks.getState()?.workout?.ntfyTopic);
+    if (topic) {
+      scheduleNtfyPush(topic, next, restTimer.exerciseName, restTimer.seq);
+    }
     const clock = $("wo-rest-countdown");
     const fill = $("wo-rest-progress-fill");
     if (clock) clock.textContent = fmtClockMMSS(next);
@@ -441,9 +549,11 @@ window.HSPC.WorkoutController = (function () {
   function stopRestTimer() {
     if (restTimer.intervalId) clearInterval(restTimer.intervalId);
     restTimer.intervalId = null;
+    restTimer.seq += 1;
     restTimer.active = false;
     restTimer.paused = false;
     restTimer.remainingSec = 0;
+    cancelNtfyPush();
   }
 
   function finishActiveSession(state) {
@@ -596,16 +706,34 @@ window.HSPC.WorkoutController = (function () {
       </button>
     `).join("");
 
+    const settingsPanelHtml = ui.showSettings ? `
+      <div class="wo-home-card wo-settings-card">
+        <div class="wo-badge-row" style="margin-bottom:8px;">
+          <strong style="font-size:13.5px;color:#F8FAFC;">휴식 종료 알림 설정 (ntfy)</strong>
+          <span class="wo-muted" style="font-size:11px;">백그라운드 지연 푸시</span>
+        </div>
+        <div class="wo-muted" style="font-size:11.5px;margin-bottom:8px;">ntfy 앱에서 구독한 개인 토픽명을 입력하세요. (예: <code>hspc-rest-myid</code>) 비워두면 포그라운드 알림음/진동만 동작합니다.</div>
+        <div class="wo-ntfy-row">
+          <input type="text" id="wo-ntfy-topic" class="wo-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" value="${escapeHtml(wo.ntfyTopic || "")}" placeholder="개인 ntfy 토픽명" />
+          <button type="button" class="wo-btn wo-btn-primary" id="wo-ntfy-save">저장</button>
+          <button type="button" class="wo-btn wo-btn-ghost" id="wo-ntfy-test">테스트</button>
+        </div>
+        <div class="wo-muted" id="wo-ntfy-msg" style="font-size:11px;margin-top:6px;"></div>
+      </div>
+    ` : "";
+
     return `
       <div class="wo-stage">
         <div class="wo-topbar">
           <div class="wo-topbar-title">${monthLabel}</div>
           <div class="wo-topbar-actions">
+            <button type="button" class="wo-icon-btn ${ui.showSettings ? "is-active" : ""}" id="wo-toggle-settings" title="휴식 알림(ntfy) 설정">⚙</button>
             <button type="button" class="wo-icon-btn" id="wo-cal-prev" title="이전 주">‹</button>
             <button type="button" class="wo-chip-btn" id="wo-cal-today">오늘</button>
             <button type="button" class="wo-icon-btn" id="wo-cal-next" title="다음 주">›</button>
           </div>
         </div>
+        ${settingsPanelHtml}
         <div class="wo-cal-strip">${daysHtml.join("")}</div>
         <div class="wo-home-body">${centerHtml}</div>
         ${recentHtml ? `
@@ -939,8 +1067,8 @@ window.HSPC.WorkoutController = (function () {
       return `
         <div class="wo-set-row ${isCurrentRow ? "is-current-set" : ""} ${s.done ? "is-done-set" : ""}">
           <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}</span>
-          <input type="number" step="0.5" min="0" class="wo-set-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="kg" />
-          <input type="number" step="1" min="0" class="wo-set-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="회" />
+          <input type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="kg" />
+          <input type="text" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="회" />
           <button type="button" class="wo-check-btn ${s.done ? "is-checked" : ""}" data-wo-toggle-set="${sIdx}" title="세트 완료">✓</button>
           <button type="button" class="wo-trash-btn" data-wo-del-set="${sIdx}" title="세트 삭제">🗑</button>
         </div>
@@ -1044,7 +1172,7 @@ window.HSPC.WorkoutController = (function () {
       return renderHomeStage(state);
     }
     const hspcValue = Math.round((rec.totalVolumeKg || 0) * HSPC_WON_PER_KG);
-    const exList = rec.exercises || [];
+    const exList = (rec.exercises || []).filter((ex) => (ex.sets || []).some((s) => Boolean(s.done)));
     const topEx = exList.slice(0, 6);
     const extraCnt = Math.max(0, exList.length - topEx.length);
 
@@ -1073,7 +1201,7 @@ window.HSPC.WorkoutController = (function () {
         <div class="wo-section-head">공유용 요약 카드</div>
         <div class="wo-share-card">
           <div class="wo-share-head">
-            <span class="wo-share-brand">HSPC WORKOUT</span>
+            <span class="wo-share-brand">WORKOUT</span>
             <span class="wo-muted tabular">${rec.date}</span>
           </div>
           <div class="wo-share-title">${escapeHtml(rec.routineName)}</div>
@@ -1084,8 +1212,9 @@ window.HSPC.WorkoutController = (function () {
           </div>
           <div class="wo-share-list">
             ${topEx.map((ex) => {
-              const vol = Math.round(calcExerciseVolume(ex, false));
-              return `<div class="wo-share-row"><span>${escapeHtml(ex.name)}</span><span class="tabular wo-muted">${(ex.sets || []).length}세트 · ${vol.toLocaleString()}kg</span></div>`;
+              const doneSets = (ex.sets || []).filter((s) => Boolean(s.done));
+              const vol = Math.round(calcExerciseVolume(ex, true));
+              return `<div class="wo-share-row"><span>${escapeHtml(ex.name)}</span><span class="tabular wo-muted">${doneSets.length}세트 · ${vol.toLocaleString()}kg</span></div>`;
             }).join("")}
             ${extraCnt > 0 ? `<div class="wo-muted" style="font-size:12px;margin-top:4px;">외 ${extraCnt}개 종목</div>` : ""}
           </div>
@@ -1109,6 +1238,48 @@ window.HSPC.WorkoutController = (function () {
         render(state);
       });
     });
+    const toggleSettingsBtn = $("wo-toggle-settings");
+    if (toggleSettingsBtn) {
+      toggleSettingsBtn.addEventListener("click", () => { ui.showSettings = !ui.showSettings; render(state); });
+    }
+    const ntfySaveBtn = $("wo-ntfy-save");
+    if (ntfySaveBtn) {
+      ntfySaveBtn.addEventListener("click", () => {
+        const clean = sanitizeNtfyTopic($("wo-ntfy-topic")?.value || "");
+        wo.ntfyTopic = clean;
+        if ($("wo-ntfy-topic")) $("wo-ntfy-topic").value = clean;
+        hooks.onMutate();
+        if ($("wo-ntfy-msg")) {
+          $("wo-ntfy-msg").textContent = clean ? `저장됨: https://ntfy.sh/${clean}` : "토픽이 비워졌습니다 (포그라운드 알림만 사용).";
+        }
+      });
+    }
+    const ntfyTestBtn = $("wo-ntfy-test");
+    if (ntfyTestBtn) {
+      ntfyTestBtn.addEventListener("click", () => {
+        const clean = sanitizeNtfyTopic($("wo-ntfy-topic")?.value || wo.ntfyTopic || "");
+        if (!clean) {
+          if ($("wo-ntfy-msg")) $("wo-ntfy-msg").textContent = "먼저 ntfy 토픽명을 입력하세요.";
+          return;
+        }
+        wo.ntfyTopic = clean;
+        hooks.onMutate();
+        unlockAudioContext();
+        playRestBeep();
+        fetch(`https://ntfy.sh/${encodeURIComponent(clean)}`, {
+          method: "POST",
+          headers: { "Title": "Workout Push Test", "Priority": "default", "Tags": "stopwatch" },
+          body: "HSPC 운동 휴식 알림 테스트 푸시입니다."
+        })
+          .then((r) => {
+            if ($("wo-ntfy-msg")) $("wo-ntfy-msg").textContent = r.ok ? "테스트 푸시 발송 완료!" : `발송 실패 (HTTP ${r.status})`;
+          })
+          .catch(() => {
+            if ($("wo-ntfy-msg")) $("wo-ntfy-msg").textContent = "네트워크 오류 — 오프라인 또는 차단됨.";
+          });
+      });
+    }
+
     const prevW = $("wo-cal-prev");
     const nextW = $("wo-cal-next");
     const todayW = $("wo-cal-today");
@@ -1526,12 +1697,13 @@ window.HSPC.WorkoutController = (function () {
     const actTimer = $("wo-active-elapsed");
     if (actTimer) actTimer.addEventListener("click", () => toggleStartPauseSession(state));
     const actFinish = $("wo-act-finish");
-    if (actFinish) actFinish.addEventListener("click", () => finishActiveSession(state));
+    if (actFinish) actFinish.addEventListener("click", () => { blurActiveInput(); finishActiveSession(state); });
     const finishNow = $("wo-btn-finish-now");
-    if (finishNow) finishNow.addEventListener("click", () => finishActiveSession(state));
+    if (finishNow) finishNow.addEventListener("click", () => { blurActiveInput(); finishActiveSession(state); });
 
     root.querySelectorAll("[data-wo-sel-ex]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        blurActiveInput();
         ui.activeExIdx = Number(btn.dataset.woSelEx);
         render(state);
       });
@@ -1539,9 +1711,9 @@ window.HSPC.WorkoutController = (function () {
     const prevEx = $("wo-prev-ex");
     const nextEx = $("wo-next-ex");
     const nextExBtn = $("wo-btn-next-ex");
-    if (prevEx) prevEx.addEventListener("click", () => { ui.activeExIdx = Math.max(0, ui.activeExIdx - 1); render(state); });
-    if (nextEx) nextEx.addEventListener("click", () => { ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
-    if (nextExBtn) nextExBtn.addEventListener("click", () => { ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
+    if (prevEx) prevEx.addEventListener("click", () => { blurActiveInput(); ui.activeExIdx = Math.max(0, ui.activeExIdx - 1); render(state); });
+    if (nextEx) nextEx.addEventListener("click", () => { blurActiveInput(); ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
+    if (nextExBtn) nextExBtn.addEventListener("click", () => { blurActiveInput(); ui.activeExIdx = Math.min(sess.exercises.length - 1, ui.activeExIdx + 1); render(state); });
 
     if (sess && sess.exercises[ui.activeExIdx]) {
       const ex = sess.exercises[ui.activeExIdx];
@@ -1556,7 +1728,8 @@ window.HSPC.WorkoutController = (function () {
       root.querySelectorAll("[data-wo-kg]").forEach((inp) => {
         inp.addEventListener("change", () => {
           const sIdx = Number(inp.dataset.woKg);
-          const val = Number(inp.value) || 0;
+          const cleaned = String(inp.value || "").replace(/[^0-9.]/g, "");
+          const val = Math.max(0, Number(cleaned) || 0);
           ex.sets[sIdx].weightKg = val;
           // TOP 세트 입력 시 BO 70% 자동 계산
           if (ex.isTopBackoff && ex.sets[sIdx].setType === "TOP" && val > 0) {
@@ -1572,18 +1745,21 @@ window.HSPC.WorkoutController = (function () {
       root.querySelectorAll("[data-wo-reps]").forEach((inp) => {
         inp.addEventListener("change", () => {
           const sIdx = Number(inp.dataset.woReps);
-          ex.sets[sIdx].reps = Number(inp.value) || 0;
+          const cleaned = String(inp.value || "").replace(/[^0-9]/g, "");
+          ex.sets[sIdx].reps = Math.max(0, Math.round(Number(cleaned) || 0));
           hooks.onMutate();
           render(state);
         });
       });
       root.querySelectorAll("[data-wo-toggle-set]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          blurActiveInput();
+          unlockAudioContext();
           const sIdx = Number(btn.dataset.woToggleSet);
           ensureRunningSession(sess);
           ex.sets[sIdx].done = !ex.sets[sIdx].done;
           if (ex.sets[sIdx].done) {
-            startRestTimer(ex.restSec, ex.name);
+            startRestTimer(ex.restSec, ex.name, wo.ntfyTopic);
           }
           hooks.onMutate();
           render(state);
@@ -1609,11 +1785,13 @@ window.HSPC.WorkoutController = (function () {
       const completeNext = $("wo-btn-complete-next-set");
       if (completeNext) {
         completeNext.addEventListener("click", () => {
+          blurActiveInput();
+          unlockAudioContext();
           const idx = ex.sets.findIndex((s) => !s.done);
           if (idx < 0) return;
           ensureRunningSession(sess);
           ex.sets[idx].done = true;
-          startRestTimer(ex.restSec, ex.name);
+          startRestTimer(ex.restSec, ex.name, wo.ntfyTopic);
           hooks.onMutate();
           render(state);
         });
@@ -1621,9 +1799,11 @@ window.HSPC.WorkoutController = (function () {
       const completeAll = $("wo-btn-complete-all-ex");
       if (completeAll) {
         completeAll.addEventListener("click", () => {
+          blurActiveInput();
+          unlockAudioContext();
           ensureRunningSession(sess);
           ex.sets.forEach((s) => { s.done = true; });
-          startRestTimer(ex.restSec, ex.name);
+          startRestTimer(ex.restSec, ex.name, wo.ntfyTopic);
           hooks.onMutate();
           render(state);
         });
@@ -1677,12 +1857,16 @@ window.HSPC.WorkoutController = (function () {
       copyShare.addEventListener("click", () => {
         const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
         if (!rec) return;
+        const doneExList = (rec.exercises || []).filter((e) => (e.sets || []).some((s) => Boolean(s.done)));
         const lines = [
-          `[HSPC 운동 완료] ${rec.date} · ${rec.routineName}`,
+          `[운동 완료] ${rec.date} · ${rec.routineName}`,
           `시간: ${fmtDurationText(rec.durationSec)} | 총 볼륨: ${(rec.totalVolumeKg || 0).toLocaleString()}kg`,
-          ...(rec.exercises || []).slice(0, 6).map((e) => `- ${e.name}: ${(e.sets || []).length}세트 (${Math.round(calcExerciseVolume(e, false)).toLocaleString()}kg)`)
+          ...doneExList.slice(0, 6).map((e) => {
+            const dSets = (e.sets || []).filter((s) => Boolean(s.done));
+            return `- ${e.name}: ${dSets.length}세트 (${Math.round(calcExerciseVolume(e, true)).toLocaleString()}kg)`;
+          })
         ];
-        if ((rec.exercises || []).length > 6) lines.push(`외 ${(rec.exercises || []).length - 6}개 종목`);
+        if (doneExList.length > 6) lines.push(`외 ${doneExList.length - 6}개 종목`);
         const txt = lines.join("\n");
         if (window.HSPC.copyTextSafe) {
           window.HSPC.copyTextSafe(txt, "요약 텍스트가 복사되었습니다.");
@@ -1721,6 +1905,16 @@ window.HSPC.WorkoutController = (function () {
     if (wo.activeSession && wo.activeSession.status === "running") {
       startElapsedTicker();
     }
+    // 백그라운드 복귀 시 이미 종료된 타이머는 조용히 정리 (뒤늦은 알림 미발생)
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && restTimer.active) {
+        const diffMs = restTimer.endAtMs - Date.now();
+        if (diffMs <= -2000) {
+          stopRestTimer();
+          if (hooks) render(hooks.getState());
+        }
+      }
+    });
     render(state);
   }
 

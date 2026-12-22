@@ -453,6 +453,7 @@ window.HSPC.createDefaultWorkoutState = function () {
     routines: JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_SEED)),
     history: [],
     restDays: [],
-    activeSession: null
+    activeSession: null,
+    ntfyTopic: ""
   };
 };

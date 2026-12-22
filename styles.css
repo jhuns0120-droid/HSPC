@@ -876,6 +876,11 @@ textarea {
   height: auto;
 }
 
+.masked-secret-input {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+
 input:disabled,
 select:disabled {
   background: #e5e7eb !important;
@@ -5078,7 +5083,8 @@ textarea {
 .wo-set-col-idx {
   text-align: center;
   font-size: 12px;
-  font-weight: 800;
+  font-family: "Paperlogy", sans-serif;
+  font-weight: 700;
   color: #CBD5E1;
 }
 
@@ -5086,35 +5092,66 @@ textarea {
   width: 100%;
   height: 36px;
   text-align: center;
-  background: #131A22;
-  border: 1px solid #334155;
-  color: #F8FAFC;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #FFFFFF;
   border-radius: 9px;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   padding: 0 6px;
+}
+
+.wo-set-input.wo-num-input {
+  font-family: "Paperlogy", sans-serif;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.wo-set-input::placeholder {
+  color: rgba(203, 213, 225, 0.55);
+  font-weight: 700;
 }
 
 .wo-set-input:focus {
   outline: none;
   border-color: #2196F3;
+  background: rgba(33, 150, 243, 0.08);
 }
 
 .wo-check-btn {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1;
   margin: 0 auto;
-  border-radius: 10px;
+  border-radius: 9px;
   border: 1px solid #334155;
   background: #131A22;
   color: #64748B;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+}
+
+.wo-settings-card {
+  margin-bottom: 12px;
+}
+
+.wo-ntfy-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wo-ntfy-row .wo-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .wo-check-btn.is-checked {
@@ -5321,10 +5358,24 @@ textarea {
     display: grid !important;
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
+  .wo-app-shell .wo-check-btn {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    flex-shrink: 0 !important;
+    aspect-ratio: 1 / 1;
+  }
+  .wo-app-shell .wo-ntfy-row {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap;
+    align-items: center !important;
+  }
   .wo-app-shell .wo-set-head,
   .wo-app-shell .wo-set-row {
     display: grid !important;
-    grid-template-columns: 48px 1fr 1fr 40px 32px !important;
+    grid-template-columns: 48px 1fr 1fr 38px 32px !important;
     gap: 5px;
   }
   .wo-app-shell .wo-rest-controls {
@@ -6630,5 +6681,376 @@ textarea {
   }
   .daily-move-bar {
     flex-direction: row !important;
+  }
+}
+
+/* ============================================================================
+   Phase 3 (v9.5): Enterprise Electronic Approvals (view-approvals)
+   ============================================================================ */
+.apr-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.apr-kpi-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 4px solid var(--border-strong);
+}
+
+.apr-kpi-card.is-pending { border-left-color: #e11d48; }
+.apr-kpi-card.is-approved { border-left-color: #10b981; }
+.apr-kpi-card.is-rejected { border-left-color: #f97316; }
+.apr-kpi-card.is-hold { border-left-color: #64748b; }
+
+.apr-kpi-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.apr-kpi-val {
+  font-size: 26px;
+  font-weight: 900;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+.apr-kpi-unit {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 3px;
+}
+
+.apr-toolbar-card {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.apr-status-tabs,
+.apr-toolbar-right,
+.apr-export-row,
+.apr-badge-row,
+.apr-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.apr-select {
+  width: auto !important;
+  min-width: 128px;
+  height: 34px !important;
+  padding: 4px 10px !important;
+  font-size: 12.5px !important;
+}
+
+.apr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.apr-card {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-family: inherit;
+  white-space: normal !important;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.apr-card:hover {
+  border-color: var(--brand-navy);
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-1px);
+}
+
+.apr-card.is-pending {
+  border-left: 4px solid #e11d48;
+}
+
+.apr-card-top,
+.apr-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.apr-card-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.apr-card-summary {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.apr-div-badge,
+.apr-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.apr-lvl-l3 { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+.apr-lvl-l2 { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.apr-imp-high { background: #fef2f2; color: #b91c1c; }
+.apr-imp-mid { background: #fffbeb; color: #b45309; }
+.apr-imp-low { background: #f1f5f9; color: #475569; }
+.apr-st-pending { background: #ffe4e6; color: #be123c; }
+.apr-st-approved { background: #ecfdf5; color: #047857; }
+.apr-st-rejected { background: #ffedd5; color: #c2410c; }
+.apr-st-hold { background: #f1f5f9; color: #475569; }
+
+.apr-time,
+.apr-muted {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.apr-cond-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1428a0;
+  background: #eef2ff;
+  border-radius: 8px;
+  padding: 2px 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.apr-open-cue {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--brand-navy);
+}
+
+.apr-empty {
+  text-align: center;
+  padding: 32px 20px;
+}
+
+.apr-empty-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.apr-footer-card {
+  padding: 16px;
+}
+
+.apr-tl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.apr-tl-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.apr-tl-row:hover {
+  background: var(--bg-active);
+}
+
+.apr-tl-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.apr-tl-cmt {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+/* Modal */
+.apr-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1600;
+  padding: 16px;
+}
+
+.apr-modal-card {
+  width: 100%;
+  max-width: 620px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+}
+
+.apr-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.apr-modal-id {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.apr-modal-title {
+  font-size: 20px;
+  font-weight: 900;
+  margin: 0 0 8px;
+  color: var(--text-primary);
+}
+
+.apr-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.apr-doc-block {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.apr-cond-block {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+}
+
+.apr-doc-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.apr-doc-body {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.apr-pre {
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+
+.apr-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.apr-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.apr-act-hold { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+.apr-act-reject { background: #fff7ed; color: #c2410c; border-color: #fdba74; }
+.apr-act-approve { background: #059669 !important; border-color: #059669 !important; color: #ffffff !important; }
+
+@media (max-width: 768px) {
+  .apr-kpi-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .apr-toolbar-card,
+  .apr-status-tabs,
+  .apr-toolbar-right,
+  .apr-export-row,
+  .apr-modal-actions,
+  .apr-action-group {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+  }
+  .apr-toolbar-card button,
+  .apr-toolbar-right select,
+  .apr-export-row button,
+  .apr-export-row label,
+  .apr-modal-card .apr-modal-actions button {
+    width: auto !important;
+  }
+  .apr-form-grid-2 {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+  }
+  .apr-tl-row {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr) !important;
+  }
+  .apr-tl-row .apr-time {
+    grid-column: 2;
   }
 }
