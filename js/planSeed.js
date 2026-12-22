@@ -10,7 +10,7 @@ window.HSPC = window.HSPC || {};
 window.HSPC.PLAN_DIVISIONS = {
   rnd:   { id: "rnd",   name: "R&D",     color: "#2563eb", softBg: "#eff6ff" },
   hc:    { id: "hc",    name: "헬스케어", color: "#10b981", softBg: "#ecfdf5" },
-  infra: { id: "infra", name: "경영지원", color: "#8b5cf6", softBg: "#f5f3ff" },
+  infra: { id: "infra", name: "경영지원", color: "#475569", softBg: "#f1f5f9" },
   media: { id: "media", name: "미디어",   color: "#f59e0b", softBg: "#fffbeb" },
   fin:   { id: "fin",   name: "자산관리", color: "#e11d48", softBg: "#fff1f2" },
   core:  { id: "core",  name: "핵심목표", color: "#0f172a", softBg: "#f1f5f9" }

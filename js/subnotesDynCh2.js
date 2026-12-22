@@ -186,7 +186,7 @@ window.HSPC.SUBNOTES_DYN_CH2 = [
     subject: "기상역학",
     docHeader: "[5급 공개경쟁채용시험 과학기술직군 – 기상직] 기상역학 서브노트",
     chapterTitle: "II. 소용돌이도와 순환 역학 — 2.2 위치 소용돌이도와 천수방정식",
-    title: "2.2 위치 소용돌이도와 천수방정식",
+    title: "2.2 위치와도·천수방정식",
     subtitle: "천수방정식 & Rossby PV(산맥 서풍/동풍 궤적) · Ertel PV 보존 유도 · 비단열 PV 재분포 · Hoskins PV 모델",
     unitWeight: 20,
     planMatchKeywords: ["2.2", "위치 소용돌이도", "천수방정식", "PV", "Ertel"],

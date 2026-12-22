@@ -7,6 +7,7 @@
 window.HSPC = window.HSPC || {};
 
 window.HSPC.STUDY_TRACKS = [
+  { id: "psat",     name: "PSAT", color: "#b45309" },
   { id: "const_r1", name: "헌법", color: "#2563eb" },
   { id: "dyn",      name: "기상역학", color: "#0f766e" },
   { id: "fcst",     name: "일기분석및예보법", color: "#0284c7" },

@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v9.7";
+  const APP_VERSION = "v9.8";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
   const LEGACY_STORAGE_KEYS = [
     "HSPC_TERMINAL_STATE_V5",
@@ -22,7 +22,7 @@
   const PlanController = window.HSPC.PlanController;
   const StudyController = window.HSPC.StudyController;
   const WorkoutController = window.HSPC.WorkoutController;
-  const ApprovalsController = window.HSPC.ApprovalsController;
+
   const NewsEngine = window.HSPC.NewsEngine;
   const WeekUtils = window.HSPC.WeekUtils;
   const C = window.HSPC.CONSTANTS;
@@ -39,7 +39,7 @@
     "view-plan": "계획",
     "view-study": "학습",
     "view-workout": "운동",
-    "view-approvals": "결재",
+
     "view-settings": "설정"
   };
 
@@ -757,6 +757,10 @@
     if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
       parsed.workout = window.HSPC.createDefaultWorkoutState();
     }
+    // v9.8 Phase 0: 부팅 시 5분봉 → 일/주/월봉 SSOT 상시 정합화
+    if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.reconcileDailyWithIntraday === "function") {
+      window.HSPC.IntradayEngine.reconcileDailyWithIntraday(parsed);
+    }
     return parsed;
   }
 
@@ -1084,40 +1088,70 @@
     merged.sectionUpdatedAt = secOut;
     merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
 
-    // v9.7 Phase 0-A: intraday / intradayHistory 무손실 병합 가드
-    // 타 기기 결재 클릭 등 무관한 변경으로 진행 중인 당일 5분봉이 덮어써지는 현상 방지
-    const scoreIntradaySession = (s) => {
-      if (!s || typeof s !== "object") return { date: "", catalysts: 0, bars: 0, ts: 0 };
-      const bars = Array.isArray(s.bars) ? s.bars : [];
-      const catalysts = bars.filter((b) => b && b.type && b.type !== "OPEN").length;
-      const evtCount = Array.isArray(s.events) ? s.events.filter((e) => e && e.type && e.type !== "OPEN").length : 0;
-      return {
-        date: String(s.date || ""),
-        catalysts: Math.max(catalysts, evtCount),
-        bars: bars.length,
-        ts: Number(s.updatedAt || 0)
-      };
-    };
-    const pickBetterIntraday = (a, b, aSecTs, bSecTs) => {
+    // v9.8 Phase 0: intraday / intradayHistory 타임스탬프 합집합 무손실 병합
+    const mergeIntradayPair = (a, b, aSecTs, bSecTs) => {
       if (!a && !b) return null;
-      if (!a) return b;
-      if (!b) return a;
-      const sa = scoreIntradaySession(a);
-      const sb = scoreIntradaySession(b);
-      if (sa.date && sb.date && sa.date !== sb.date) {
-        return sa.date > sb.date ? a : b;
+      if (!a) return JSON.parse(JSON.stringify(b));
+      if (!b) return JSON.parse(JSON.stringify(a));
+      const dA = String(a.date || "");
+      const dB = String(b.date || "");
+      if (dA && dB && dA !== dB) {
+        return JSON.parse(JSON.stringify(dA > dB ? a : b));
       }
-      if (sa.catalysts !== sb.catalysts) return sa.catalysts > sb.catalysts ? a : b;
-      if (sa.bars !== sb.bars) return sa.bars > sb.bars ? a : b;
-      const tsA = Math.max(sa.ts, aSecTs || 0);
-      const tsB = Math.max(sb.ts, bSecTs || 0);
-      return tsB >= tsA ? b : a;
+      const base = (bSecTs || 0) >= (aSecTs || 0) ? JSON.parse(JSON.stringify(b)) : JSON.parse(JSON.stringify(a));
+      const barMap = new Map();
+      const addBars = (arr) => {
+        (Array.isArray(arr) ? arr : []).forEach((bar) => {
+          if (!bar || typeof bar.ts !== "number") return;
+          const prev = barMap.get(bar.ts);
+          if (!prev) {
+            barMap.set(bar.ts, Object.assign({}, bar));
+          } else {
+            const prevTag = prev.eventTag && prev.eventTag !== "개장" && prev.eventTag !== "장마감";
+            const curTag = bar.eventTag && bar.eventTag !== "개장" && bar.eventTag !== "장마감";
+            if ((curTag && !prevTag) || (curTag === prevTag && (bar.volume || 0) > (prev.volume || 0))) {
+              barMap.set(bar.ts, Object.assign({}, bar));
+            }
+          }
+        });
+      };
+      addBars(a.bars);
+      addBars(b.bars);
+      const mergedBars = Array.from(barMap.values()).sort((x, y) => x.ts - y.ts);
+
+      const evtMap = new Map();
+      const addEvts = (arr) => {
+        (Array.isArray(arr) ? arr : []).forEach((ev) => {
+          if (!ev) return;
+          const k = `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`;
+          if (!evtMap.has(k)) evtMap.set(k, Object.assign({}, ev));
+        });
+      };
+      addEvts(a.events);
+      addEvts(b.events);
+      const mergedEvents = Array.from(evtMap.values()).sort((x, y) => (x.ts || 0) - (y.ts || 0)).slice(-60);
+
+      base.date = dA || dB || base.date || "";
+      base.bars = mergedBars;
+      base.events = mergedEvents;
+      if (mergedBars.length > 0) {
+        base.open = mergedBars[0].open;
+        base.currentPrice = mergedBars[mergedBars.length - 1].close;
+        base.high = Math.max(...mergedBars.map((x) => x.high));
+        base.low = Math.min(...mergedBars.map((x) => x.low));
+        base.lastBarTs = mergedBars[mergedBars.length - 1].ts;
+        if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.repairGapsInBars === "function") {
+          window.HSPC.IntradayEngine.repairGapsInBars(base);
+        }
+      }
+      base.lastActivityMs = Math.max(Number(a.lastActivityMs || 0), Number(b.lastActivityMs || 0));
+      return base;
     };
     const lIntraTs = getSecTs(localState, "intraday");
     const rIntraTs = getSecTs(remoteState, "intraday");
-    const chosenIntra = pickBetterIntraday(localState.intraday, remoteState.intraday, lIntraTs, rIntraTs);
+    const chosenIntra = mergeIntradayPair(localState.intraday, remoteState.intraday, lIntraTs, rIntraTs);
     if (chosenIntra) {
-      merged.intraday = JSON.parse(JSON.stringify(chosenIntra));
+      merged.intraday = chosenIntra;
       if (localState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(localState.intraday)) changedLocal = true;
       if (remoteState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(remoteState.intraday)) needPush = true;
     }
@@ -1139,17 +1173,19 @@
       const mergedHistArr = [];
       const mergedHistObj = {};
       allDates.forEach((d) => {
-        const best = pickBetterIntraday(lHist[d], rHist[d], lIntraTs, rIntraTs);
+        const best = mergeIntradayPair(lHist[d], rHist[d], lIntraTs, rIntraTs);
         if (best) {
-          const clone = JSON.parse(JSON.stringify(best));
-          if (!clone.date) clone.date = d;
-          mergedHistArr.push(clone);
-          mergedHistObj[d] = clone;
+          if (!best.date) best.date = d;
+          mergedHistArr.push(best);
+          mergedHistObj[d] = best;
         }
       });
       merged.intradayHistory = Array.isArray(localState.intradayHistory) || Array.isArray(remoteState.intradayHistory)
         ? mergedHistArr
         : mergedHistObj;
+    }
+    if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.reconcileDailyWithIntraday === "function") {
+      window.HSPC.IntradayEngine.reconcileDailyWithIntraday(merged);
     }
 
     return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
@@ -1158,14 +1194,14 @@
   function pruneStateJson(st) {
     if (!st || typeof st !== "object") return JSON.stringify(st);
     const copy = JSON.parse(JSON.stringify(st));
-    if (Array.isArray(copy.intradayHistory) && copy.intradayHistory.length > 2) {
+    if (Array.isArray(copy.intradayHistory) && copy.intradayHistory.length > 5) {
       copy.intradayHistory = copy.intradayHistory
         .slice()
         .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
-        .slice(-2);
+        .slice(-5);
     } else if (copy.intradayHistory && typeof copy.intradayHistory === "object" && !Array.isArray(copy.intradayHistory)) {
       const keys = Object.keys(copy.intradayHistory).sort();
-      while (keys.length > 2) delete copy.intradayHistory[keys.shift()];
+      while (keys.length > 5) delete copy.intradayHistory[keys.shift()];
     }
     if (Array.isArray(copy.news) && copy.news.length > 50) {
       copy.news = copy.news.slice(0, 50);
@@ -1313,8 +1349,7 @@
     try {
       if (hasCloud) {
         try {
-          const bundle = typeof CS.pullBundle === "function" ? await CS.pullBundle() : { state: await CS.pullState() };
-          const data = bundle ? bundle.state : null;
+          const data = await CS.pullState();
           const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
           if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
@@ -1333,10 +1368,6 @@
           } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
             console.warn("Remote Gist state empty/invalid — preserving local state.");
             if (hasPending || forceBidirectional) await _doPushNow();
-          }
-
-          if (bundle) {
-            await applyCloudBusAndApprovals(bundle);
           }
           $("sync-status-label").textContent = "클라우드 동기화됨";
           $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
@@ -1364,7 +1395,6 @@
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
-              if (ApprovalsController) ApprovalsController.render(appState);
             }
             if (needPush || hasPending) {
               await _doPushNow();
@@ -1385,154 +1415,7 @@
     }
   }
 
-  let approvalsSyncInFlight = false;
-  let lastApprovalsPullMs = 0;
-
-  async function pushApprovalsToLocalServer() {
-    if (!IS_LOCAL_SERVER || !ApprovalsController || typeof ApprovalsController.buildExportPayload !== "function") return false;
-    try {
-      const payload = ApprovalsController.buildExportPayload(appState);
-      const res = await fetch("/api/approvals", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      return Boolean(res && res.ok);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  async function syncApprovalsFromLocalServer(force) {
-    if (!IS_LOCAL_SERVER || !ApprovalsController || typeof ApprovalsController.mergeFromRemote !== "function") return false;
-    if (approvalsSyncInFlight) return false;
-    const nowMs = Date.now();
-    if (!force && nowMs - lastApprovalsPullMs < 15000) return false;
-    approvalsSyncInFlight = true;
-    lastApprovalsPullMs = nowMs;
-    try {
-      const res = await fetch("/api/approvals", { cache: "no-store" });
-      if (!res || !res.ok) return false;
-      const data = await res.json();
-      const result = ApprovalsController.mergeFromRemote(appState, data);
-      if (result.changed) {
-        saveState("approvals");
-        ApprovalsController.updateBadge(appState);
-        if ($("view-approvals") && $("view-approvals").classList.contains("active")) {
-          ApprovalsController.render(appState);
-        }
-      }
-      if (typeof ApprovalsController.sendNtfyForNewPending === "function") {
-        ApprovalsController.sendNtfyForNewPending(appState);
-      }
-      if (result.needPushBack) {
-        await pushApprovalsToLocalServer();
-      }
-      return result.changed;
-    } catch (_) {
-      return false;
-    } finally {
-      approvalsSyncInFlight = false;
-    }
-  }
-
-  let busSyncInFlight = false;
-  let lastBusPullMs = 0;
-
-  async function applyCloudBusAndApprovals(bundle) {
-    if (!bundle) return false;
-    const CS = window.HSPC.CloudSync;
-    let anyChanged = false;
-    if (bundle.approvals && ApprovalsController && typeof ApprovalsController.mergeFromRemote === "function") {
-      const resApr = ApprovalsController.mergeFromRemote(appState, bundle.approvals);
-      if (resApr.changed) {
-        anyChanged = true;
-        saveState("approvals");
-        ApprovalsController.updateBadge(appState);
-      }
-      if (resApr.needPushBack && CS && typeof CS.pushApprovalsFile === "function") {
-        CS.pushApprovalsFile(ApprovalsController.buildExportPayload(appState)).catch(() => {});
-      }
-    }
-    if (bundle.agentStatus || bundle.handoffs) {
-      const nextOrch = {
-        source: "gist",
-        updatedAt: bundle.agentStatus?.updatedAt || bundle.handoffs?.updatedAt || bundle.updatedAt || null,
-        agentStatus: bundle.agentStatus || (appState.orchestration && appState.orchestration.agentStatus) || null,
-        handoffs: Array.isArray(bundle.handoffs?.handoffs)
-          ? bundle.handoffs.handoffs
-          : (Array.isArray(bundle.handoffs) ? bundle.handoffs : ((appState.orchestration && appState.orchestration.handoffs) || []))
-      };
-      if (JSON.stringify(appState.orchestration || null) !== JSON.stringify(nextOrch)) {
-        appState.orchestration = nextOrch;
-        anyChanged = true;
-        saveState("orchestration");
-      }
-    }
-    if (ApprovalsController) {
-      ApprovalsController.updateBadge(appState);
-      if ($("view-approvals") && $("view-approvals").classList.contains("active")) {
-        ApprovalsController.render(appState);
-      }
-    }
-    return anyChanged;
-  }
-
-  let cloudBusSyncInFlight = false;
-  let lastCloudBusPullMs = 0;
-
-  async function syncCloudBusAndApprovals(force) {
-    const CS = window.HSPC.CloudSync;
-    if (!CS || !CS.isConfigured() || typeof CS.pullBundle !== "function") return false;
-    if (cloudBusSyncInFlight) return false;
-    const nowMs = Date.now();
-    if (!force && nowMs - lastCloudBusPullMs < 15000) return false;
-    cloudBusSyncInFlight = true;
-    lastCloudBusPullMs = nowMs;
-    try {
-      const bundle = await CS.pullBundle();
-      if (!bundle) return false;
-      return await applyCloudBusAndApprovals(bundle);
-    } catch (_) {
-      return false;
-    } finally {
-      cloudBusSyncInFlight = false;
-    }
-  }
-
-  async function syncBusFromLocalServer(force) {
-    if (!IS_LOCAL_SERVER) return false;
-    if (busSyncInFlight) return false;
-    const nowMs = Date.now();
-    if (!force && nowMs - lastBusPullMs < 15000) return false;
-    busSyncInFlight = true;
-    lastBusPullMs = nowMs;
-    try {
-      const res = await fetch("/api/bus", { cache: "no-store" });
-      if (!res || !res.ok) return false;
-      const data = await res.json();
-      if (!data || !data.ok) return false;
-      const nextOrch = {
-        source: "local",
-        updatedAt: data.updatedAt || null,
-        agentStatus: data.agentStatus || null,
-        handoffs: Array.isArray(data.handoffs?.handoffs) ? data.handoffs.handoffs : (Array.isArray(data.handoffs) ? data.handoffs : [])
-      };
-      const changed = JSON.stringify(appState.orchestration || null) !== JSON.stringify(nextOrch);
-      appState.orchestration = nextOrch;
-      if (changed) {
-        saveState("orchestration");
-        if (ApprovalsController && $("view-approvals") && $("view-approvals").classList.contains("active")) {
-          ApprovalsController.render(appState);
-        }
-      }
-      return changed;
-    } catch (_) {
-      return false;
-    } finally {
-      busSyncInFlight = false;
-    }
-  }
+  // v9.8 Phase 3-2 (ho-20261223-004): 앱 내 결재 탭 및 결재/버스 폴링 완전 제거 (hspc-state.json 동기화만 유지)
 
   function showSwUpdateToast() {
     if (document.getElementById("sw-update-toast")) return;
@@ -1763,12 +1646,6 @@
     else if (viewId === "view-plan" && PlanController) PlanController.render(appState);
     else if (viewId === "view-study" && StudyController) StudyController.render(appState);
     else if (viewId === "view-workout" && WorkoutController) WorkoutController.render(appState);
-    else if (viewId === "view-approvals" && ApprovalsController) {
-      ApprovalsController.render(appState);
-      syncApprovalsFromLocalServer(true);
-      syncBusFromLocalServer(true);
-      syncCloudBusAndApprovals(true);
-    }
     else if (viewId === "view-timer") renderTimerView();
   }
 
@@ -2525,9 +2402,7 @@
       NewsEngine.checkAndPublishAutoEvents(appState);
       updateNewsNavBadge();
     }
-    if (ApprovalsController) ApprovalsController.updateBadge(appState);
     if ($("view-news") && $("view-news").classList.contains("active")) renderNewsView();
-    if ($("view-approvals") && $("view-approvals").classList.contains("active") && ApprovalsController) ApprovalsController.render(appState);
     if ($("view-analytics").classList.contains("active")) renderAnalyticsView();
     if ($("view-calendar").classList.contains("active")) renderCalendar();
     if ($("view-plan").classList.contains("active") && PlanController) PlanController.render(appState);
@@ -4565,6 +4440,7 @@
       const existingIdx = appState.dailyRecords.findIndex((r) => r.date === draft.date);
       if (existingIdx >= 0) appState.dailyRecords[existingIdx] = newRecord;
       else { appState.dailyRecords.push(newRecord); appState.dailyRecords.sort((a, b) => a.date.localeCompare(b.date)); }
+      if (IE && typeof IE.reconcileDailyWithIntraday === "function") IE.reconcileDailyWithIntraday(appState);
 
       if (appState.partialRecords && appState.partialRecords[draft.date]) delete appState.partialRecords[draft.date];
 
@@ -5077,32 +4953,7 @@
     });
   }
 
-  if (ApprovalsController) {
-    ApprovalsController.init({
-      getState: () => appState,
-      onMutate: () => {
-        saveState("approvals");
-        pushApprovalsToLocalServer();
-        const CS = window.HSPC.CloudSync;
-        if (CS && CS.isConfigured() && typeof CS.pushApprovalsFile === "function") {
-          CS.pushApprovalsFile(ApprovalsController.buildExportPayload(appState)).catch(() => {});
-        }
-      },
-      onRefresh: async () => {
-        await Promise.all([
-          syncApprovalsFromLocalServer(true),
-          syncBusFromLocalServer(true),
-          syncCloudBusAndApprovals(true)
-        ]);
-        if (window.HSPC && typeof window.HSPC.showToast === "function") {
-          window.HSPC.showToast("결재 및 전사 현황을 최신화했습니다.");
-        }
-      },
-      onDelete: (id) => {
-        recordDeletedId(appState, "approvals", id);
-      }
-    });
-  }
+
 
   bindEvents();
   initPwaAndOfflineSync();
@@ -5135,35 +4986,12 @@
     }
   }, 60000);
 
-  function handleHashDeepLink() {
-    if (window.location.hash === "#approvals") {
-      switchView("view-approvals");
-    }
-  }
-  window.addEventListener("hashchange", handleHashDeepLink);
-  handleHashDeepLink();
+  Promise.resolve(tryLoadServerState());
 
-  Promise.resolve(tryLoadServerState()).finally(() => {
-    syncApprovalsFromLocalServer(true);
-    syncBusFromLocalServer(true);
-  });
-
-  // v9.7 Phase 0-B: APP_VERSION 단일 상수 배지 연동
+  // v9.8: APP_VERSION 단일 상수 배지 연동 + 삭제된 인앱 비서 채팅 잔여 키 1회 정리
   const verBadgeEl = $("app-version-badge");
   if (verBadgeEl && typeof APP_VERSION === "string") {
     verBadgeEl.textContent = APP_VERSION;
   }
-
-  // v9.7 Phase 2: 앱 내 비서 채팅 드로어 초기화
-  if (window.HSPC && window.HSPC.SecretaryChat && typeof window.HSPC.SecretaryChat.init === "function") {
-    window.HSPC.SecretaryChat.init({
-      getState: () => appState,
-      onReloadApprovals: () => {
-        if (window.HSPC.Approvals && typeof window.HSPC.Approvals.render === "function") {
-          window.HSPC.Approvals.render(appState);
-        }
-        if (typeof renderAll === "function") renderAll();
-      }
-    });
-  }
+  try { localStorage.removeItem("hspc_gemini_api_key"); } catch (_) {}
 })();

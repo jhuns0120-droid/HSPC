@@ -21,9 +21,24 @@ window.HSPC.StudyController = (function () {
   let showSubjectPastDb = false;
   let session = null;
   let modalCtx = null;
+  let mockTimerId = null;
+
+  const EXAM_DDAY = {
+    psat: "2027-02-27",
+    const_r1: "2027-02-27",
+    dyn: "2027-07-20",
+    fcst: "2027-07-20",
+    phys: "2027-07-20"
+  };
 
   function $(id) {
     return document.getElementById(id);
+  }
+
+  function daysUntil(targetDateStr, fromDateStr) {
+    const a = new Date((fromDateStr || window.HSPC.getTodayLocalStr()) + "T09:00:00");
+    const b = new Date(targetDateStr + "T09:00:00");
+    return Math.ceil((b - a) / 86400000);
   }
 
   function addDaysStr(dateStr, days) {
@@ -35,11 +50,38 @@ window.HSPC.StudyController = (function () {
     return `${y}-${m}-${dd}`;
   }
 
-  function nextSrsDays(rounds) {
-    if (rounds <= 1) return 1;
-    if (rounds === 2) return 3;
-    if (rounds === 3) return 7;
-    return 14;
+  // v9.8: 적응형 D-Day 역산 SRS 간격 산출
+  function nextSrsDays(rounds, track, todayStr) {
+    const dday = EXAM_DDAY[track] || EXAM_DDAY.dyn;
+    const remain = daysUntil(dday, todayStr);
+    let base;
+    if (remain > 0 && remain <= 21) {
+      base = rounds <= 2 ? 1 : rounds === 3 ? 2 : 4;
+    } else if (remain > 0 && remain <= 60) {
+      base = rounds <= 1 ? 1 : rounds === 2 ? 2 : rounds === 3 ? 4 : 7;
+    } else {
+      base = rounds <= 1 ? 1 : rounds === 2 ? 3 : rounds === 3 ? 7 : 14;
+    }
+    if (remain > 1) return Math.min(base, remain - 1);
+    return Math.max(1, base);
+  }
+
+  function formatConstCode(it) {
+    const yy = String(it?.yr || "").slice(-2).padStart(2, "0");
+    const nn = String(it?.no || "0").padStart(2, "0");
+    return `${yy}-5C-${nn}`;
+  }
+
+  function stopMockTimer() {
+    if (mockTimerId) {
+      clearInterval(mockTimerId);
+      mockTimerId = null;
+    }
+  }
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
 
   function ensureStudyState(state) {
@@ -56,7 +98,10 @@ window.HSPC.StudyController = (function () {
       customQuestions: [],
       remedialSteps: [],
       priorityReviewUnits: {},
-      pendingAiBridge: null
+      pendingAiBridge: null,
+      psatLogs: [],
+      mockLogs: [],
+      offlineChecks: []
     };
     state.study.solvedConstIds = state.study.solvedConstIds || [];
     state.study.solvedPastIds = state.study.solvedPastIds || [];
@@ -64,6 +109,9 @@ window.HSPC.StudyController = (function () {
     state.study.legacyCompletedSubSteps = state.study.legacyCompletedSubSteps || {};
     state.study.remedialSteps = Array.isArray(state.study.remedialSteps) ? state.study.remedialSteps : [];
     state.study.priorityReviewUnits = state.study.priorityReviewUnits || {};
+    state.study.psatLogs = Array.isArray(state.study.psatLogs) ? state.study.psatLogs : [];
+    state.study.mockLogs = Array.isArray(state.study.mockLogs) ? state.study.mockLogs : [];
+    state.study.offlineChecks = Array.isArray(state.study.offlineChecks) ? state.study.offlineChecks : [];
     const today = window.HSPC.getTodayLocalStr();
     if (state.study.lastStudyDate && state.study.lastStudyDate !== today) {
       state.study.todayXp = 0;
@@ -262,14 +310,111 @@ window.HSPC.StudyController = (function () {
     const curTrack = tracks.find((t) => t.id === activeTrack) || tracks[0];
     const pastBtn = $("btn-study-subject-past");
     if (pastBtn && curTrack) {
-      if (showSubjectPastDb) {
-        pastBtn.textContent = "← 단원 목록으로";
-        pastBtn.classList.add("btn-primary");
+      if (activeTrack === "psat") {
+        pastBtn.style.display = "none";
       } else {
-        pastBtn.textContent = `${curTrack.name} 기출문제 풀기`;
-        pastBtn.classList.remove("btn-primary");
+        pastBtn.style.display = "";
+        if (showSubjectPastDb) {
+          pastBtn.textContent = "← 단원 목록으로";
+          pastBtn.classList.add("btn-primary");
+        } else {
+          pastBtn.textContent = `${curTrack.name} 기출문제 풀기`;
+          pastBtn.classList.remove("btn-primary");
+        }
       }
     }
+  }
+
+  // v9.8: 1차 PSAT 경량 기록 트랙 (오프라인 90 : 앱 10 · R&D 실적 및 주간 계획 연동)
+  function renderPsatPanel(state, grid) {
+    const st = ensureStudyState(state);
+    const logs = st.psatLogs || [];
+    const today = window.HSPC.getTodayLocalStr();
+    const ddayRemain = daysUntil(EXAM_DDAY.psat, today);
+    const avgScore = logs.length ? Math.round(logs.reduce((s, l) => s + (Number(l.score) || 0), 0) / logs.length) : 0;
+    const weekAgo = addDaysStr(today, -6);
+    const weekCnt = logs.filter((l) => l.date >= weekAgo).length;
+
+    grid.className = "study-pastdb-wrap";
+    grid.innerHTML = `
+      <div class="study-psat-grid tabular">
+        <div class="study-psat-kpi"><span>1차 시험 D-Day</span><strong style="color:var(--brand-crimson);">${ddayRemain >= 0 ? `D-${ddayRemain}` : "완료"}</strong></div>
+        <div class="study-psat-kpi"><span>누적 실전 기록</span><strong>${logs.length}회</strong></div>
+        <div class="study-psat-kpi"><span>최근 7일 완료</span><strong>${weekCnt}회</strong></div>
+        <div class="study-psat-kpi"><span>평균 점수</span><strong>${avgScore ? `${avgScore}점` : "-"}</strong></div>
+      </div>
+      <div class="card" style="padding:14px;margin-bottom:12px;">
+        <div class="study-sec-heading" style="font-size:14px;margin-bottom:8px;">오프라인 PSAT 실전 기록 추가 (B4 종이 시험지 90분 풀이 후 입력)</div>
+        <div class="study-psat-form-row">
+          <select id="psat-area-sel" style="width:auto;">
+            <option value="언어논리">언어논리</option>
+            <option value="자료해석">자료해석</option>
+            <option value="상황판단">상황판단</option>
+          </select>
+          <input type="text" id="psat-round-in" placeholder="회차 (예: 2024 5급)" style="width:140px;" />
+          <input type="number" id="psat-score-in" placeholder="점수" min="0" max="100" style="width:82px;" />
+          <input type="number" id="psat-min-in" placeholder="소요(분)" min="1" max="180" value="90" style="width:88px;" />
+          <select id="psat-tag-sel" style="width:auto;">
+            <option value="시간부족">오답: 시간부족</option>
+            <option value="선지함정">오답: 선지함정</option>
+            <option value="계산실수">오답: 계산실수</option>
+            <option value="독해오류">오답: 독해오류</option>
+            <option value="논리비약">오답: 논리비약</option>
+            <option value="안정권">특이사항 없음(안정권)</option>
+          </select>
+          <input type="text" id="psat-memo-in" class="field-grow" placeholder="취약 유형·복기 메모 (선택)" />
+          <button type="button" class="btn btn-primary btn-sm" id="btn-psat-save">기록 저장 (+3단위)</button>
+        </div>
+      </div>
+      <div class="study-pastdb-list">
+        ${logs.length ? logs.slice().reverse().map((l) => `
+          <div class="study-pastdb-row is-done">
+            <span class="badge badge-info study-q-code">${l.date}</span>
+            <span class="badge badge-neutral">${l.area}</span>
+            <strong class="study-q-code">${l.score}점</strong>
+            <span class="badge badge-warn">${l.tag || "-"}</span>
+            <div style="flex:1;min-width:0;font-size:13px;">${l.round || ""} (${l.minutes || 90}분)${l.memo ? ` · ${l.memo}` : ""}</div>
+            <button type="button" class="btn btn-sm" data-del-psat="${l.id}">삭제</button>
+          </div>
+        `).join("") : `<div class="page-subtitle" style="text-align:center;padding:18px;">아직 기록된 PSAT 오프라인 실전이 없습니다. 종이 시험지 풀이 후 점수와 오답 유형을 기록하면 R&D 실적과 주간 계획에 자동 반영됩니다.</div>`}
+      </div>
+    `;
+
+    const saveBtn = $("btn-psat-save");
+    if (saveBtn) {
+      saveBtn.addEventListener("click", () => {
+        const area = $("psat-area-sel")?.value || "언어논리";
+        const round = ($("psat-round-in")?.value || "").trim() || `${today} 실전`;
+        const score = Number($("psat-score-in")?.value);
+        const minutes = Number($("psat-min-in")?.value) || 90;
+        const tag = $("psat-tag-sel")?.value || "시간부족";
+        const memo = ($("psat-memo-in")?.value || "").trim();
+        if (!Number.isFinite(score) || score < 0 || score > 100) {
+          alert("0~100 사이의 점수를 입력하세요.");
+          return;
+        }
+        const logItem = { id: `psat-${Date.now()}`, date: today, area, round, score, minutes, tag, memo };
+        st.psatLogs.push(logItem);
+        if (hooks && hooks.onLessonComplete) {
+          hooks.onLessonComplete({
+            unitId: logItem.id,
+            sourceStudyKey: `psat:${area}`,
+            title: `PSAT ${area} ${round} (${score}점)`,
+            units: 3,
+            planMatchKeywords: ["PSAT", area, "기출"]
+          });
+        }
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    grid.querySelectorAll("[data-del-psat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        st.psatLogs = st.psatLogs.filter((x) => x.id !== btn.dataset.delPsat);
+        hooks.onMutate();
+        render(state);
+      });
+    });
   }
 
   function renderConstDbPanel(state, grid) {
@@ -283,46 +428,55 @@ window.HSPC.StudyController = (function () {
       if (constFilterYr !== "ALL" && item.yr !== constFilterYr) return false;
       if (constFilterTopic !== "ALL" && item.topic !== constFilterTopic) return false;
       if (constSearch) {
-        const hay = `${item.yr} ${item.topic} ${item.q} ${(item.choices || []).join(" ")} ${item.exp || ""}`.toLowerCase();
+        const hay = `${item.yr} ${formatConstCode(item)} ${item.topic} ${item.q} ${(item.choices || []).join(" ")} ${item.exp || ""}`.toLowerCase();
         if (!hay.includes(constSearch.toLowerCase())) return false;
       }
       return true;
     });
     const unsolved = filtered.filter((it) => !solvedSet.has(it.id));
+    const recentMocks = (st.mockLogs || []).slice(-3).reverse();
 
     grid.className = "study-pastdb-wrap";
     grid.innerHTML = `
       <div class="study-pastdb-bar">
-        <select id="const-yr-sel" style="width:auto;height:34px;">
+        <select id="const-yr-sel" style="width:auto;">
           <option value="ALL" ${constFilterYr === "ALL" ? "selected" : ""}>전체 연도 (${db.length})</option>
           ${years.map((y) => `<option value="${y}" ${constFilterYr === y ? "selected" : ""}>${y}년 (25문항)</option>`).join("")}
         </select>
-        <select id="const-topic-sel" style="width:auto;height:34px;">
+        <select id="const-topic-sel" style="width:auto;">
           <option value="ALL" ${constFilterTopic === "ALL" ? "selected" : ""}>전체 단원</option>
           ${topics.map((tp) => {
             const cnt = db.filter((x) => x.topic === tp).length;
             return `<option value="${tp}" ${constFilterTopic === tp ? "selected" : ""}>${tp} (${cnt})</option>`;
           }).join("")}
         </select>
-        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="판례·조문·주제 검색 (예: 사면, 국무총리, 재판청구권)..." style="height:34px;" />
-        <button class="btn btn-primary btn-sm" id="btn-const-start-25" style="height:34px;" ${filtered.length ? "" : "disabled"}>25문항 실전 (3단위) →</button>
-        <button class="btn btn-sm" id="btn-const-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 드릴</button>
+        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="판례·조문·주제 검색 (예: 사면, 국무총리, 재판청구권)..." />
+        <button class="btn btn-primary btn-sm" id="btn-const-mock-25" ${filtered.length ? "" : "disabled"}>25분 실전 모의 (25문항)</button>
+        <button class="btn btn-sm" id="btn-const-start-25" ${filtered.length ? "" : "disabled"}>25문항 드릴</button>
+        <button class="btn btn-sm" id="btn-const-start-10" ${filtered.length ? "" : "disabled"}>10문항 드릴</button>
       </div>
+      ${recentMocks.length ? `
+        <div class="page-subtitle tabular" style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <strong>최근 25분 모의:</strong>
+          ${recentMocks.map((m) => `<span class="badge ${m.safe ? "badge-up" : m.pass ? "badge-info" : "badge-warn"}">${m.date.slice(5)} · ${m.score}점 (${m.safe ? "안전권" : m.pass ? "Pass" : "미달"})</span>`).join("")}
+        </div>
+      ` : ""}
       <div class="page-subtitle tabular" style="margin-bottom:10px;">
         검색 결과 <strong>${filtered.length}</strong>문항 (미풀이 <strong>${unsolved.length}</strong>문항 · 완료 <strong>${filtered.length - unsolved.length}</strong>문항)
       </div>
       <div class="study-pastdb-list">
         ${filtered.slice(0, 25).map((it) => {
           const isDone = solvedSet.has(it.id);
+          const code = formatConstCode(it);
           return `
             <div class="study-pastdb-row ${isDone ? "is-done" : ""}">
-              <span class="badge ${isDone ? "badge-up" : "badge-neutral"} tabular">${it.yr} 문${it.no}</span>
+              <span class="badge ${isDone ? "badge-up" : "badge-neutral"} study-q-code">${code}</span>
               <span class="badge badge-info">${it.topic}</span>
-              <div style="flex:1;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.q.replace(/^\[[^\]]+\]\s*/, "")}</div>
+              <div class="study-body-serif" style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.q.replace(/^\[[^\]]+\]\s*/, "")}</div>
               <button class="btn btn-sm" data-single-const="${it.id}">풀기</button>
             </div>`;
         }).join("")}
-        ${filtered.length > 25 ? `<div class="page-subtitle" style="text-align:center;padding:8px;">외 ${filtered.length - 25}문항 — 상단 '25문항 실전' 또는 필터로 학습하세요.</div>` : ""}
+        ${filtered.length > 25 ? `<div class="page-subtitle" style="text-align:center;padding:8px;">외 ${filtered.length - 25}문항 — 상단 '25분 실전 모의' 또는 필터로 학습하세요.</div>` : ""}
       </div>
     `;
 
@@ -330,33 +484,40 @@ window.HSPC.StudyController = (function () {
     $("const-topic-sel").addEventListener("change", (e) => { constFilterTopic = e.target.value; renderUnitGrid(hooks.getState()); });
     $("const-search-in").addEventListener("input", (e) => { constSearch = e.target.value; renderUnitGrid(hooks.getState()); });
 
-    const launchConst = (count) => {
+    const launchConst = (count, isMock25 = false) => {
       const pool = (unsolved.length >= count ? unsolved : filtered).slice(0, count);
       if (!pool.length) return;
       const lbl = constFilterYr !== "ALL" ? `${constFilterYr}년 5급 헌법` : constFilterTopic !== "ALL" ? `헌법 [${constFilterTopic}]` : "5급 헌법 기출";
-      startConstDbSession(pool, `${lbl} (${pool.length}문항)`, hooks.getState(), null);
+      startConstDbSession(pool, `${lbl}${isMock25 ? " 25분 실전 모의" : ""} (${pool.length}문항)`, hooks.getState(), null, { isMock25 });
     };
-    $("btn-const-start-25").addEventListener("click", () => launchConst(25));
-    $("btn-const-start-10").addEventListener("click", () => launchConst(10));
+    $("btn-const-mock-25").addEventListener("click", () => launchConst(25, true));
+    $("btn-const-start-25").addEventListener("click", () => launchConst(25, false));
+    $("btn-const-start-10").addEventListener("click", () => launchConst(10, false));
     grid.querySelectorAll("[data-single-const]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const it = db.find((x) => x.id === btn.dataset.singleConst);
-        if (it) startConstDbSession([it], `${it.yr}년 5급 헌법 문${it.no}`, hooks.getState(), null);
+        if (it) startConstDbSession([it], `${formatConstCode(it)} · ${it.yr}년 5급 헌법 문${it.no}`, hooks.getState(), null);
       });
     });
   }
 
-  function startConstDbSession(items, title, state, linkedUnit) {
+  function startConstDbSession(items, title, state, linkedUnit, opts = {}) {
     const yrTokens = Array.from(new Set(items.map((it) => String(it.yr || "").slice(2)).filter(Boolean)));
+    stopMockTimer();
+    const isMock25 = Boolean(opts && opts.isMock25);
     session = {
       phase: "quiz",
       unit: linkedUnit || null,
       clozeMode: false,
       unitId: linkedUnit ? linkedUnit.id : "__const_db__",
       title,
+      isMock25,
+      mockTotalSec: isMock25 ? 1500 : 0,
+      mockRemainSec: isMock25 ? 1500 : 0,
+      mockStartedAtMs: isMock25 ? Date.now() : 0,
       unitWeight: items.length >= 20 ? 3 : Math.max(1, Math.round((items.length / 25) * 3)),
       planMatchKeywords: linkedUnit ? (linkedUnit.planMatchKeywords || ["헌법"]) : [...yrTokens.map((y) => `${y} 헌법`), "헌법"],
-      queue: items.map((it) => Object.assign({ isConstDb: true }, it)),
+      queue: items.map((it) => Object.assign({ isConstDb: true, displayCode: formatConstCode(it), q: String(it.q || "").replace(/^\[[^\]]+\]\s*/, "") }, it)),
       idx: 0,
       wrongQueue: [],
       correctCnt: 0,
@@ -369,15 +530,30 @@ window.HSPC.StudyController = (function () {
       showNoteRef: false,
       showNotesDrawer: false
     };
+    if (isMock25) {
+      mockTimerId = setInterval(() => {
+        if (!session || !session.isMock25) { stopMockTimer(); return; }
+        const elapsed = Math.floor((Date.now() - session.mockStartedAtMs) / 1000);
+        session.mockRemainSec = Math.max(0, session.mockTotalSec - elapsed);
+        const el = $("study-mock-clock");
+        if (el) el.textContent = fmtMMSS(session.mockRemainSec);
+        if (session.mockRemainSec <= 0) {
+          stopMockTimer();
+          session.idx = session.queue.length;
+          session.wrongQueue = [];
+          renderPlayer(hooks.getState());
+        }
+      }, 1000);
+    }
     renderPlayer(state);
   }
 
   function matchesSubjectTrack(item, trackId) {
     if (!trackId || trackId === "const_r1") return true;
     const maj = String(item.major || "");
-    if (trackId === "dyn") return (item.cat === "5D" || item.cat === "7D" || (item.cat === "9D" && maj.startsWith("기상역학")));
-    if (trackId === "fcst") return (item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || maj.startsWith("일기분석"));
-    if (trackId === "phys") return (item.cat === "5P" || item.cat === "7P" || maj.startsWith("물리기상학"));
+    if (trackId === "dyn") return (item.cat === "5D" || item.cat === "7D" || item.cat === "TD" || (item.cat === "9D" && maj.startsWith("기상역학")));
+    if (trackId === "fcst") return (item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || item.cat === "TW" || maj.startsWith("일기분석"));
+    if (trackId === "phys") return (item.cat === "5P" || item.cat === "7P" || item.cat === "TP" || maj.startsWith("물리기상학"));
     return true;
   }
 
@@ -389,7 +565,8 @@ window.HSPC.StudyController = (function () {
       ALL: `과목 전체`,
       "9D": "9급 기상역학", "9W": "9급 일기분석",
       "7D": "7급 기상역학", "7P": "7급 물리기상학", "7W": "7급 일기분석",
-      "5D": "5급 기상역학", "5P": "5급 물리기상학", "5W": "5급 일기분석"
+      "5D": "5급 기상역학", "5P": "5급 물리기상학", "5W": "5급 일기분석",
+      "TD": "임용 기상역학", "TW": "임용 일기분석", "TP": "임용 물리기상학", "TA": "임용 대기과학 통합"
     };
 
     const filtered = db.filter((item) => {
@@ -410,21 +587,21 @@ window.HSPC.StudyController = (function () {
     grid.className = "study-pastdb-wrap";
     grid.innerHTML = `
       <div class="study-pastdb-bar">
-        <select id="past-cat-sel" style="width:auto;height:34px;">
+        <select id="past-cat-sel" style="width:auto;">
           ${Object.entries(CAT_LABELS).map(([k, lbl]) => {
             const cnt = k === "ALL" ? db.length : db.filter((x) => x.cat === k).length;
             return `<option value="${k}" ${pastFilterCat === k ? "selected" : ""}>${k === "ALL" ? lbl : `${lbl} (${cnt})`}</option>`;
           }).join("")}
         </select>
-        <select id="past-diff-sel" style="width:auto;height:34px;">
+        <select id="past-diff-sel" style="width:auto;">
           <option value="ALL" ${pastFilterDiff === "ALL" ? "selected" : ""}>난이도 전체</option>
           <option value="하" ${pastFilterDiff === "하" ? "selected" : ""}>난이도 하</option>
           <option value="중" ${pastFilterDiff === "중" ? "selected" : ""}>난이도 중</option>
           <option value="상" ${pastFilterDiff === "상" ? "selected" : ""}>난이도 상</option>
         </select>
-        <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="주제·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." style="height:34px;" />
-        <button class="btn btn-primary btn-sm" id="btn-past-start-10" style="height:34px;" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
-        <button class="btn btn-sm" id="btn-past-start-20" style="height:34px;" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
+        <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="주제·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." />
+        <button class="btn btn-primary btn-sm" id="btn-past-start-10" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
+        <button class="btn btn-sm" id="btn-past-start-20" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
       </div>
       <div class="page-subtitle tabular" style="margin-bottom:10px;">
         검색 결과 <strong>${filtered.length}</strong>문항 (미풀이 <strong>${unsolved.length}</strong>문항 · 완료 <strong>${filtered.length - unsolved.length}</strong>문항)
@@ -434,7 +611,7 @@ window.HSPC.StudyController = (function () {
           const isDone = solvedSet.has(it.id);
           return `
             <div class="study-pastdb-row ${isDone ? "is-done" : ""}">
-              <span class="badge ${isDone ? "badge-up" : "badge-neutral"} tabular">${it.id}</span>
+              <span class="badge ${isDone ? "badge-up" : "badge-neutral"} study-q-code">${it.id}</span>
               <span class="badge badge-info">${it.diff || "-"}</span>
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:13.5px;">${it.topic}</div>
@@ -584,6 +761,10 @@ window.HSPC.StudyController = (function () {
       wrongBtn.disabled = wCnt === 0;
     }
 
+    if (activeTrack === "psat") {
+      renderPsatPanel(state, grid);
+      return;
+    }
     if (showSubjectPastDb) {
       if (activeTrack === "const_r1") { renderConstDbPanel(state, grid); return; }
       renderPastDbPanel(state, grid, activeTrack);
@@ -603,13 +784,42 @@ window.HSPC.StudyController = (function () {
     const Remedial = window.HSPC.StudyRemedial;
 
     const cardsHtml = [];
+    // v9.8: 적응형 D-Day 역산 SRS 우선 복습 큐 배너
+    const dueUnits = allTrackUnits.filter((u) => {
+      const rec = st.completedUnits[u.id];
+      return rec && rec.nextReviewDate && rec.nextReviewDate <= today;
+    }).sort((a, b) => String(st.completedUnits[a.id]?.nextReviewDate || "").localeCompare(String(st.completedUnits[b.id]?.nextReviewDate || "")));
+    const ddayRemain = daysUntil(EXAM_DDAY[activeTrack] || EXAM_DDAY.dyn, today);
+    if (dueUnits.length > 0) {
+      cardsHtml.push(`
+        <div class="study-srs-banner" style="grid-column:1 / -1;">
+          <div class="study-srs-meta">
+            <strong>오늘의 SRS 우선 복습 대기: ${dueUnits.length}단원 (${activeTrack === "const_r1" ? "1차" : "2차"} D-${Math.max(0, ddayRemain)} 적응형 주기)</strong>
+            <span>최우선 단원: ${dueUnits[0].title}</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-study-srs-start" style="height:36px;">오늘의 SRS 우선 복습 시작 →</button>
+        </div>
+      `);
+    }
+    // v9.8: 2차 기상직 오프라인 120분 백지답안 · Synoptic_5 작도 체크로그 바
+    if (activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys") {
+      const weekAgo = addDaysStr(today, -6);
+      const wkChecks = (st.offlineChecks || []).filter((c) => c.date >= weekAgo);
+      cardsHtml.push(`
+        <div class="study-toolbar-row" style="grid-column:1 / -1;margin-bottom:4px;">
+          <span class="badge badge-neutral">오프라인 2차 수기 검증 (이번 주 ${wkChecks.length}회)</span>
+          <button type="button" class="btn btn-sm" id="btn-offline-blank120">120분 백지답안 완료 (+6단위)</button>
+          <button type="button" class="btn btn-sm" id="btn-offline-synoptic">Synoptic_5 일기도 작도 (+4단위)</button>
+        </div>
+      `);
+    }
     if (activeTrack === "dyn" && allTrackUnits.length > 4) {
       const chDefs = [
         { key: "ALL", label: `전체 (${allTrackUnits.length})` },
         { key: "1", label: `1장 지배방정식 (${allTrackUnits.filter((u) => String(u.chapterNo) === "1").length})` },
         { key: "2", label: `2장 소용돌이도 (${allTrackUnits.filter((u) => String(u.chapterNo) === "2").length})` },
         { key: "3", label: `3장 파동·불안정 (${allTrackUnits.filter((u) => String(u.chapterNo) === "3").length})` },
-        { key: "4", label: `4장 QG·중규모 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` },
+        { key: "4", label: `4장 준지균·중규모 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` },
         { key: "5", label: `5장 경계층·대순환 (${allTrackUnits.filter((u) => String(u.chapterNo) === "5").length})` }
       ];
       cardsHtml.push(`
@@ -639,7 +849,7 @@ window.HSPC.StudyController = (function () {
         { key: "1", label: `1장 열역학·단열선도 (${allTrackUnits.filter((u) => String(u.chapterNo) === "1").length})` },
         { key: "2", label: `2장 구름·강수·악기상 (${allTrackUnits.filter((u) => String(u.chapterNo) === "2").length})` },
         { key: "3", label: `3장 레이더·복사·위성 (${allTrackUnits.filter((u) => String(u.chapterNo) === "3").length})` },
-        { key: "4", label: `4장 환경·PBL·광학·기후 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` }
+        { key: "4", label: `4장 환경·경계층·광학·기후 (${allTrackUnits.filter((u) => String(u.chapterNo) === "4").length})` }
       ];
       cardsHtml.push(`
         <div class="study-chapter-bar">
@@ -718,6 +928,45 @@ window.HSPC.StudyController = (function () {
 
     grid.innerHTML = cardsHtml.join("");
 
+    if ($("btn-study-srs-start") && dueUnits.length > 0) {
+      $("btn-study-srs-start").addEventListener("click", () => {
+        startUnitSession(dueUnits[0].id, hooks.getState(), "study");
+      });
+    }
+    if ($("btn-offline-blank120")) {
+      $("btn-offline-blank120").addEventListener("click", () => {
+        const rec = { id: `off-${Date.now()}`, date: today, kind: "blank120", track: activeTrack, units: 6 };
+        st.offlineChecks.push(rec);
+        if (hooks && hooks.onLessonComplete) {
+          hooks.onLessonComplete({
+            unitId: rec.id,
+            sourceStudyKey: `offline:blank120:${activeTrack}`,
+            title: `2차 120분 백지답안 수기 작성 (${trackInfo.name || activeTrack})`,
+            units: 6,
+            planMatchKeywords: ["백지답안", "조기현출", "현출", "2차"]
+          });
+        }
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    if ($("btn-offline-synoptic")) {
+      $("btn-offline-synoptic").addEventListener("click", () => {
+        const rec = { id: `off-${Date.now()}`, date: today, kind: "synoptic5", track: activeTrack, units: 4 };
+        st.offlineChecks.push(rec);
+        if (hooks && hooks.onLessonComplete) {
+          hooks.onLessonComplete({
+            unitId: rec.id,
+            sourceStudyKey: `offline:synoptic5:${activeTrack}`,
+            title: `Synoptic_5 종관 일기도 작도 완료`,
+            units: 4,
+            planMatchKeywords: ["일기도", "작도", "종관"]
+          });
+        }
+        hooks.onMutate();
+        render(state);
+      });
+    }
     grid.querySelectorAll("[data-dyn-ch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         dynChapterFilter = btn.dataset.dynCh;
@@ -981,6 +1230,7 @@ window.HSPC.StudyController = (function () {
       let nextRev = "";
       let curRounds = 1;
 
+      stopMockTimer();
       if (!session.saved) {
         session.saved = true;
         st.xp = (st.xp || 0) + earnedXp;
@@ -989,10 +1239,25 @@ window.HSPC.StudyController = (function () {
           st.streakDays = (st.streakDays || 0) + 1;
           st.lastStudyDate = today;
         }
+        if (session.isMock25) {
+          const elapsedSec = Math.max(1, Math.floor((Date.now() - (session.mockStartedAtMs || Date.now())) / 1000));
+          st.mockLogs.push({
+            id: `mock-${Date.now()}`,
+            date: today,
+            title: session.title,
+            score: acc,
+            correct: session.correctCnt,
+            total: session.totalFirstPass,
+            elapsedSec,
+            pass: acc >= 60,
+            safe: acc >= 80
+          });
+        }
         if (session.unitId !== "__wrong_review__" && session.unitId !== "__past_db__" && session.unitId !== "__const_db__") {
           const prev = st.completedUnits[session.unitId] || { attempts: 0, rounds: 0, bestAcc: 0 };
           curRounds = (prev.rounds || prev.attempts || 0) + 1;
-          nextRev = addDaysStr(today, nextSrsDays(curRounds));
+          const unitTrack = session.unit ? session.unit.track : activeTrack;
+          nextRev = addDaysStr(today, nextSrsDays(curRounds, unitTrack, today));
           st.completedUnits[session.unitId] = Object.assign({}, prev, {
             attempts: (prev.attempts || 0) + 1,
             rounds: curRounds,
@@ -1187,21 +1452,29 @@ window.HSPC.StudyController = (function () {
           </div>` : ""}
       </div>` : "";
 
+    const qCodeBadge = cur.displayCode || (cur.isPastDb && cur.id ? cur.id : "");
     body.innerHTML = `
+      ${session.isMock25 ? `
+        <div class="study-mock-bar">
+          <span style="font-size:13px;font-weight:700;">5급 1차 헌법 25분 실전 모의 (60점 Pass / 80점 안전권)</span>
+          <span class="study-mock-clock" id="study-mock-clock">${fmtMMSS(session.mockRemainSec)}</span>
+        </div>
+      ` : ""}
       <div class="study-player-top">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="badge badge-up">STEP 2 · 1:1 확인 드릴</span>
+          ${qCodeBadge ? `<span class="badge badge-info study-q-code">${qCodeBadge}</span>` : ""}
           <span class="badge badge-neutral">${typeLabel}</span>
           <strong>${session.title}</strong>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           ${parentUnit && Renderer ? `<button class="btn btn-sm" id="btn-study-toggle-notes">${session.showNotesDrawer ? "서브노트 접기" : "서브노트 전체 보기"}</button>` : ""}
-          <span class="tabular" style="font-size:13px;color:var(--text-secondary);">${session.idx + 1} / ${session.queue.length}</span>
+          <span class="study-q-num" style="font-size:13px;color:var(--text-secondary);">${session.idx + 1} / ${session.queue.length}</span>
         </div>
       </div>
       <div class="pt-kpi-bar" style="height:8px;margin:10px 0 14px;"><div class="pt-kpi-fill" style="width:${pct}%;background:var(--trust-emerald);"></div></div>
       ${session.showNotesDrawer && parentUnit && Renderer ? `<div id="study-drawer-subnote" style="max-height:380px;overflow-y:auto;margin-bottom:14px;">${Renderer.renderSubnoteHtml(parentUnit, { clozeMode: false, highlightRef: cur.noteRef || "" })}</div>` : ""}
-      <div class="study-question-text" style="white-space:pre-line;">${cur.q}</div>
+      <div class="study-question-text study-q-stem" style="white-space:pre-line;">${cur.q}</div>
       ${inputHtml}
       ${feedbackHtml}
     `;
@@ -1374,6 +1647,7 @@ window.HSPC.StudyController = (function () {
     }
     if ($("btn-study-close-player")) {
       $("btn-study-close-player").addEventListener("click", () => {
+        stopMockTimer();
         session = null;
         renderPlayer(hooks.getState());
       });

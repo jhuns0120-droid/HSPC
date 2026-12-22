@@ -283,10 +283,13 @@ window.HSPC.Chart = (function () {
     dailyBars.forEach((b) => {
       let key = b.date.slice(0, 7);
       if (tf === "W") {
-        const d = new Date(b.date + "T09:00:00");
-        const start = new Date("2026-11-01T09:00:00");
-        const weekIdx = Math.floor((d - start) / (7 * 86400000));
-        key = `W${weekIdx}`;
+        // v9.8 Phase 0 (ho-20261223-004): HSPC 주간 실적발표 체계 — 일요일 시가 ~ 토요일 종가 (일요일 YYYY-MM-DD 키)
+        const d = new Date(b.date + "T12:00:00");
+        d.setDate(d.getDate() - d.getDay());
+        const yr = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, "0");
+        const dy = String(d.getDate()).padStart(2, "0");
+        key = `${yr}-${mo}-${dy}`;
       }
       if (!groups.has(key)) {
         groups.set(key, { ...b, endDate: b.date });
@@ -447,7 +450,7 @@ window.HSPC.Chart = (function () {
       volume: r.market.volume,
       isPreview: false
     }));
-    if (state.previewBar) {
+    if (state.previewBar && !daily.some((d) => d.date === state.previewBar.date)) {
       daily.push({
         date: state.previewBar.date,
         open: state.previewBar.market.open,

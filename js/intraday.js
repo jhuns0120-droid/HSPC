@@ -307,7 +307,8 @@ window.HSPC.IntradayEngine = (function () {
     if (!Array.isArray(state.intradayAfterHoursQueue)) {
       state.intradayAfterHoursQueue = [];
     }
-    // 기존 히스토리 정화 (최근 MAX_HISTORY_DAYS일 유지)
+    // 기존 히스토리 정화 + 과거 미완성 세션 20:00 마감 보완 (최근 MAX_HISTORY_DAYS일 유지)
+    const todayStr = window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : "";
     const cleaned = [];
     const seen = new Set();
     state.intradayHistory.forEach((entry) => {
@@ -315,12 +316,16 @@ window.HSPC.IntradayEngine = (function () {
       const validBars = sanitizeBarsForDate(entry.bars, entry.date, entry.prevClose);
       if (validBars.length > 0) {
         seen.add(entry.date);
-        cleaned.push({
+        const rec = {
           date: entry.date,
           prevClose: entry.prevClose || validBars[0].open,
           bars: validBars,
           events: Array.isArray(entry.events) ? entry.events.slice(-60) : []
-        });
+        };
+        if (todayStr && rec.date < todayStr) {
+          completeSessionBarsToClose(state, rec);
+        }
+        cleaned.push(rec);
       }
     });
     cleaned.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -340,6 +345,7 @@ window.HSPC.IntradayEngine = (function () {
         bars: validBars,
         events: Array.isArray(state.intraday.events) ? state.intraday.events.slice(-60) : []
       };
+      completeSessionBarsToClose(state, record);
       if (idx >= 0) state.intradayHistory[idx] = record;
       else state.intradayHistory.push(record);
       state.intradayHistory.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -394,6 +400,91 @@ window.HSPC.IntradayEngine = (function () {
     }
     intra.bars = filled;
     intra.lastBarTs = filled[filled.length - 1].ts;
+  }
+
+  // v9.8 Phase 0: 전일/과거 미완성 5분봉 세션을 20:00 마감 봉까지 결정론적으로 자동 연장 보완
+  function completeSessionBarsToClose(state, sessionObj, targetEndTs) {
+    if (!sessionObj || !sessionObj.date || !Array.isArray(sessionObj.bars) || sessionObj.bars.length === 0) return false;
+    const dateStr = sessionObj.date;
+    const { openTs, closeTs } = getMarketWindowForDate(dateStr);
+    const endTs = Math.min(closeTs, targetEndTs ? floorTo5Min(targetEndTs) : closeTs);
+    const prevClose = Number(sessionObj.prevClose) > 0 ? Number(sessionObj.prevClose) : sessionObj.bars[0].open;
+    sessionObj.bars = sanitizeBarsForDate(sessionObj.bars, dateStr, prevClose);
+    if (sessionObj.bars.length === 0) return false;
+    repairGapsInBars(sessionObj);
+    const lastExisting = sessionObj.bars[sessionObj.bars.length - 1];
+    if (lastExisting.ts >= endTs) return false;
+
+    const band = getBandLimits(state || {}, prevClose, dateStr);
+    const { upper, lower } = band;
+    const openPrice = sessionObj.bars[0].open || prevClose;
+    let anchor = Number(sessionObj.fundamentalAnchor) > 0 ? Number(sessionObj.fundamentalAnchor) : lastExisting.close;
+    const driftFloor = Math.max(lower, roundTick10(openPrice * 0.992));
+    let lastActivityMs = Number(sessionObj.lastActivityMs) || lastExisting.ts;
+    if (Array.isArray(sessionObj.events) && sessionObj.events.length > 0) {
+      const maxEvTs = Math.max(...sessionObj.events.map((e) => Number(e && e.ts) || 0));
+      if (maxEvTs > lastActivityMs) lastActivityMs = maxEvTs;
+    }
+    const Engine = window.HSPC.Engine;
+    const priorDaily = Array.isArray(state?.dailyRecords)
+      ? state.dailyRecords.filter((r) => r && r.date < dateStr)
+      : [];
+    const dailyTech = Engine && Engine.evaluateTechnicalSignal && priorDaily.length >= 6
+      ? Engine.evaluateTechnicalSignal(priorDaily.map((r) => r.market).filter(Boolean))
+      : { score: 0, volMult: 1.0, tags: [] };
+
+    let curTs = lastExisting.ts + FIVE_MIN_MS;
+    let guard = 0;
+    while (curTs <= endTs && curTs <= closeTs && guard < 160) {
+      guard += 1;
+      const prevBar = sessionObj.bars[sessionObj.bars.length - 1];
+      const prevPrice = prevBar.close;
+      let extraVol = 0;
+      let inactivityBias = 0;
+      const eventTag = curTs === closeTs ? "장마감" : "";
+      const inactiveMs = curTs - lastActivityMs;
+      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs)) {
+        const slotIdx = Math.floor((curTs - openTs) / FIVE_MIN_MS);
+        if (slotIdx % 4 === 0 && anchor > driftFloor) {
+          const nextAnchor = clamp(roundTick10(anchor - 10), driftFloor, upper);
+          if (nextAnchor < anchor) {
+            anchor = nextAnchor;
+            extraVol += 260;
+          }
+        }
+        inactivityBias = -0.18;
+      }
+      const recent5m = sessionObj.bars.slice(-130);
+      const intraTech = Engine && Engine.evaluateTechnicalSignal && recent5m.length >= 6
+        ? Engine.evaluateTechnicalSignal(recent5m)
+        : { score: 0, volMult: 1.0, tags: [] };
+      const blendedTechScore = clamp(intraTech.score * 0.70 + dailyTech.score * 0.30, -1, 1);
+      const bar = buildMicroBar(
+        dateStr,
+        curTs,
+        prevPrice,
+        anchor,
+        lower,
+        upper,
+        prevClose,
+        blendedTechScore,
+        intraTech.volMult,
+        inactivityBias,
+        eventTag,
+        extraVol,
+        band
+      );
+      sessionObj.bars.push(bar);
+      curTs += FIVE_MIN_MS;
+    }
+    sessionObj.prevClose = prevClose;
+    sessionObj.open = sessionObj.bars[0].open;
+    sessionObj.currentPrice = sessionObj.bars[sessionObj.bars.length - 1].close;
+    sessionObj.high = Math.max(...sessionObj.bars.map((b) => b.high));
+    sessionObj.low = Math.min(...sessionObj.bars.map((b) => b.low));
+    sessionObj.lastBarTs = sessionObj.bars[sessionObj.bars.length - 1].ts;
+    sessionObj.fundamentalAnchor = anchor;
+    return true;
   }
 
   function ensureToday(state, prevClose) {
@@ -797,6 +888,46 @@ window.HSPC.IntradayEngine = (function () {
     return true;
   }
 
+  // v9.8 Phase 0: 5분봉 → 일/주/월봉 단방향 SSOT 상시 정합화 (과거 미완성 보완 + 1원 단위 일치 + prevClose 체인 정렬)
+  function reconcileDailyWithIntraday(state) {
+    if (!state || !Array.isArray(state.dailyRecords)) return false;
+    ensureHistoryContainer(state);
+    let changed = false;
+    const sorted = state.dailyRecords.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    for (let i = 0; i < sorted.length; i++) {
+      const rec = sorted[i];
+      if (!rec || !rec.date) continue;
+      const prevRec = i > 0 ? sorted[i - 1] : null;
+      const prevClose = prevRec && Number(prevRec.market?.close) > 0 ? Number(prevRec.market.close) : undefined;
+      if (syncDailyRecordFromIntraday(state, rec.date, prevClose)) {
+        changed = true;
+      }
+    }
+    // intraday 및 intradayHistory 각 세션의 dayPrevClose도 직전 마감 일봉 종가와 정렬
+    const findPriorClose = (dStr) => {
+      const priors = sorted.filter((r) => r && r.date < dStr && Number(r.market?.close) > 0);
+      return priors.length ? Number(priors[priors.length - 1].market.close) : 0;
+    };
+    (state.intradayHistory || []).forEach((h) => {
+      if (!h || !h.date || !Array.isArray(h.bars)) return;
+      const pc = findPriorClose(h.date);
+      if (pc > 0 && h.prevClose !== pc) {
+        h.prevClose = pc;
+        h.bars.forEach((b) => { b.dayPrevClose = pc; });
+        changed = true;
+      }
+    });
+    if (state.intraday && state.intraday.date && Array.isArray(state.intraday.bars)) {
+      const pc = findPriorClose(state.intraday.date);
+      if (pc > 0 && state.intraday.prevClose !== pc) {
+        state.intraday.prevClose = pc;
+        state.intraday.bars.forEach((b) => { b.dayPrevClose = pc; });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   function inferEventTypeFromTag(tag) {
     const s = String(tag || "");
     if (s.includes("운동")) return "WORKOUT";
@@ -1036,6 +1167,9 @@ window.HSPC.IntradayEngine = (function () {
     buildPreviewBar,
     getDaySessionOhlcv,
     syncDailyRecordFromIntraday,
+    completeSessionBarsToClose,
+    reconcileDailyWithIntraday,
+    repairGapsInBars,
     replayDateSession
   };
 })();

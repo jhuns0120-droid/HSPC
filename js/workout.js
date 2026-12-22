@@ -78,6 +78,7 @@ window.HSPC.WorkoutController = (function () {
     totalSec: 60,
     remainingSec: 0,
     endAtMs: 0,
+    lastCueSec: null,
     intervalId: null,
     seq: 0,
     ntfyMsgId: null,
@@ -423,8 +424,23 @@ window.HSPC.WorkoutController = (function () {
       sess.resumedAtMs = null;
       sess.status = "paused";
       stopElapsedTicker();
+      if (restTimer.active && !restTimer.paused) {
+        restTimer.paused = true;
+        restTimer.remainingSec = Math.max(1, Math.ceil((restTimer.endAtMs - Date.now()) / 1000));
+        cancelNtfyPush();
+      }
     } else {
       ensureRunningSession(sess);
+      if (restTimer.active && restTimer.paused) {
+        restTimer.paused = false;
+        restTimer.lastCueSec = null;
+        restTimer.endAtMs = Date.now() + restTimer.remainingSec * 1000;
+        restTimer.seq += 1;
+        const topic = sanitizeNtfyTopic(wo.ntfyTopic || "");
+        if (topic && restTimer.remainingSec > 0) {
+          scheduleNtfyPush(topic, restTimer.remainingSec, restTimer.exerciseName, restTimer.seq);
+        }
+      }
     }
     hooks.onMutate();
     render(state);
@@ -448,7 +464,14 @@ window.HSPC.WorkoutController = (function () {
     }
   }
 
-  function playRestBeep() {
+  function isRestSoundEnabled() {
+    const wo = hooks && hooks.getState ? hooks.getState()?.workout : null;
+    return !wo || wo.soundEnabled !== false;
+  }
+
+  // v9.8: 포그라운드 10초·3/2/1초 예비음 + 0초 본 알림음 (ho-20261223-002)
+  function playRestCue(kind) {
+    if (!isRestSoundEnabled()) return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
@@ -460,26 +483,41 @@ window.HSPC.WorkoutController = (function () {
           ctx.resume().catch(() => {});
         }
         const now = ctx.currentTime;
-        const playTone = (freq, startOff, dur) => {
+        const playTone = (freq, startOff, dur, peakGain) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = "sine";
           osc.frequency.value = freq;
           gain.gain.setValueAtTime(0.001, now + startOff);
-          gain.gain.linearRampToValueAtTime(0.11, now + startOff + 0.02);
+          gain.gain.linearRampToValueAtTime(peakGain, now + startOff + 0.015);
           gain.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
           osc.connect(gain);
           gain.connect(ctx.destination);
           osc.start(now + startOff);
           osc.stop(now + startOff + dur + 0.02);
         };
-        playTone(880, 0, 0.16);
-        playTone(1174.66, 0.18, 0.24);
+        if (kind === "pre10") {
+          playTone(660, 0, 0.08, 0.07);
+          playTone(660, 0.18, 0.08, 0.07);
+        } else if (kind === "count") {
+          playTone(784, 0, 0.08, 0.08);
+        } else {
+          playTone(880, 0, 0.14, 0.13);
+          playTone(1318.5, 0.16, 0.28, 0.13);
+        }
       }
     } catch (_) {}
     if (navigator.vibrate) {
-      try { navigator.vibrate([180, 80, 180]); } catch (_) {}
+      try {
+        if (kind === "pre10") navigator.vibrate([60]);
+        else if (kind === "count") navigator.vibrate([40]);
+        else navigator.vibrate([180, 80, 180]);
+      } catch (_) {}
     }
+  }
+
+  function playRestBeep() {
+    playRestCue("done");
   }
 
   function startRestTimer(sec, exerciseName, ntfyTopic) {
@@ -493,8 +531,10 @@ window.HSPC.WorkoutController = (function () {
     restTimer.exerciseName = exerciseName || "";
     restTimer.totalSec = total;
     restTimer.remainingSec = total;
+    restTimer.lastCueSec = null;
     restTimer.endAtMs = Date.now() + total * 1000;
 
+    // v9.8: 백그라운드 ntfy는 0초 종료 1회 발송만 유지 (예비음 발송 금지)
     const topic = sanitizeNtfyTopic(ntfyTopic || (hooks && hooks.getState()?.workout?.ntfyTopic) || "");
     if (topic) {
       scheduleNtfyPush(topic, total, exerciseName, seqToken);
@@ -509,10 +549,19 @@ window.HSPC.WorkoutController = (function () {
         stopRestTimer();
         // 백그라운드 복귀 후 뒤늦은 알림/차임음은 울리지 않음
         if (isForegroundFresh) {
-          playRestBeep();
+          playRestCue("done");
         }
         if (hooks) render(hooks.getState());
         return;
+      }
+      if (document.visibilityState === "visible" && restTimer.lastCueSec !== left) {
+        if (left === 10 && restTimer.totalSec >= 15) {
+          restTimer.lastCueSec = 10;
+          playRestCue("pre10");
+        } else if (left === 3 || left === 2 || left === 1) {
+          restTimer.lastCueSec = left;
+          playRestCue("count");
+        }
       }
       restTimer.remainingSec = left;
       const clock = $("wo-rest-countdown");
@@ -530,11 +579,12 @@ window.HSPC.WorkoutController = (function () {
     const next = Math.max(5, restTimer.remainingSec + deltaSec);
     restTimer.remainingSec = next;
     restTimer.totalSec = Math.max(restTimer.totalSec, next);
+    restTimer.lastCueSec = null;
     restTimer.endAtMs = Date.now() + next * 1000;
     cancelNtfyPush();
     restTimer.seq += 1;
     const topic = sanitizeNtfyTopic(hooks && hooks.getState()?.workout?.ntfyTopic);
-    if (topic) {
+    if (topic && !restTimer.paused) {
       scheduleNtfyPush(topic, next, restTimer.exerciseName, restTimer.seq);
     }
     const clock = $("wo-rest-countdown");
@@ -553,6 +603,7 @@ window.HSPC.WorkoutController = (function () {
     restTimer.active = false;
     restTimer.paused = false;
     restTimer.remainingSec = 0;
+    restTimer.lastCueSec = null;
     cancelNtfyPush();
   }
 
@@ -706,13 +757,15 @@ window.HSPC.WorkoutController = (function () {
       </button>
     `).join("");
 
+    const soundOn = wo.soundEnabled !== false;
     const settingsPanelHtml = ui.showSettings ? `
       <div class="wo-home-card wo-settings-card">
         <div class="wo-badge-row" style="margin-bottom:8px;">
-          <strong style="font-size:13.5px;color:#F8FAFC;">휴식 종료 알림 설정 (ntfy)</strong>
-          <span class="wo-muted" style="font-size:11px;">백그라운드 지연 푸시</span>
+          <strong style="font-size:13.5px;color:#F8FAFC;">휴식 타이머 알림 설정</strong>
+          <button type="button" class="wo-chip-btn ${soundOn ? "is-active" : ""}" id="wo-sound-toggle">알림음 ${soundOn ? "ON" : "OFF"}</button>
         </div>
-        <div class="wo-muted" style="font-size:11.5px;margin-bottom:8px;">ntfy 앱에서 구독한 개인 토픽명을 입력하세요. (예: <code>hspc-rest-myid</code>) 비워두면 포그라운드 알림음/진동만 동작합니다.</div>
+        <div class="wo-muted" style="font-size:11.5px;margin-bottom:8px;">예비음(10·3·2·1초)은 화면 켜짐 전용 · 백그라운드 시 0초 종료 ntfy 1회 발송</div>
+        <div class="wo-muted" style="font-size:11px;margin-bottom:8px;">ntfy 앱에서 구독한 개인 토픽명을 입력하세요. (예: <code>hspc-rest-myid</code>) 비워두면 포그라운드 알림음/진동만 동작합니다.</div>
         <div class="wo-ntfy-row">
           <input type="text" id="wo-ntfy-topic" class="wo-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" value="${escapeHtml(wo.ntfyTopic || "")}" placeholder="개인 ntfy 토픽명" />
           <button type="button" class="wo-btn wo-btn-primary" id="wo-ntfy-save">저장</button>
@@ -722,76 +775,124 @@ window.HSPC.WorkoutController = (function () {
       </div>
     ` : "";
 
-    // v9.7 Phase 4-1 (ho-20261222-005): 2027 3대 중량 e1RM · 주기화 · 휴식일 단백질 조기 경보 배너
-    const computeBestE1rm = (keywords) => {
-      let best = 0;
-      let bestSet = "";
+    // v9.8 Phase 2 (ho-20261222-009 + ho-20261223-002): 2027 3대 중량 목표 · 주기화 · 단백질 조기 경보 배너
+    const computeBestLift = (includeKws, excludeKws = []) => {
+      let bestSetW = 0;
+      let bestSetR = 0;
+      let bestSetScore = 0;
+      let bestSetEx = "";
+      let bestEst1rm = 0;
       (wo.history || []).forEach((rec) => {
         (rec.exercises || []).forEach((ex) => {
           const nm = String(ex.name || "").toLowerCase().replace(/\s+/g, "");
-          const hit = keywords.some((kw) => nm.includes(kw));
-          if (!hit) return;
+          if (!includeKws.some((kw) => nm.includes(kw))) return;
+          if (excludeKws.some((kw) => nm.includes(kw))) return;
           (ex.sets || []).forEach((s) => {
-            if (s && s.done !== false && Number(s.weight) > 0 && Number(s.reps) > 0) {
-              const w = Number(s.weight);
-              const r = Number(s.reps);
-              const e1 = r === 1 ? w : w * (1 + r / 30);
-              if (e1 > best) {
-                best = e1;
-                bestSet = `${w}kg × ${r}`;
+            const w = Number(s?.weightKg ?? s?.weight ?? 0);
+            const r = Number(s?.reps ?? 0);
+            if (s && s.done !== false && w > 0 && r > 0) {
+              const score = w * (1 + Math.min(r, 10) / 30);
+              if (w > bestSetW || (w === bestSetW && r > bestSetR) || (bestSetW === 0 && score > bestSetScore)) {
+                bestSetW = w;
+                bestSetR = r;
+                bestSetScore = score;
+                bestSetEx = ex.name || "";
+              }
+              if (r >= 1 && r <= 10) {
+                const est = r === 1 ? w : w * (1 + r / 30);
+                if (est > bestEst1rm) bestEst1rm = est;
               }
             }
           });
         });
       });
-      return { e1rm: best > 0 ? Math.round(best * 10) / 10 : 0, bestSet };
+      return {
+        bestSet: bestSetW > 0 ? `${bestSetW}kg × ${bestSetR}` : "",
+        matchedName: bestSetEx,
+        est1rm: bestEst1rm > 0 ? Math.round(bestEst1rm * 10) / 10 : 0
+      };
     };
-    const latBest = computeBestE1rm(["랫풀다운", "latpulldown", "latpull"]);
-    const benchBest = computeBestE1rm(["벤치프레스", "benchpress", "벤치"]);
-    const squatBest = computeBestE1rm(["스쿼트", "squat"]);
+    const latPrimary = computeBestLift(["latpulldown", "랫풀다운", "latpull"], ["onearm", "원암", "single", "싱글", "armpulldown", "암풀다운"]);
+    const latFallback = !latPrimary.bestSet ? computeBestLift(["onearmlatpulldown", "원암랫풀다운", "onearmlatpull"]) : null;
+    const benchBest = computeBestLift(["inclinebenchpress", "benchpress", "벤치프레스", "벤치"], ["dumbbell", "덤벨"]);
+    const squatBest = computeBestLift(["barbellsquat", "바벨스쿼트", "스쿼트", "squat"], ["bulgarian", "split", "불가리안", "스플릿", "goblet", "고블릿"]);
     const calcPct = (val, target) => (val > 0 ? Math.min(999, Math.round((val / target) * 100)) : 0);
 
-    const monthNum = new Date().getMonth() + 1;
-    let phaseLabel = "Hold";
+    const selYM = String(ui.selectedDate || todayStr).slice(0, 7);
+    let phaseText = "";
     let phaseClass = "is-hold";
-    if (monthNum >= 4 && monthNum <= 6) { phaseLabel = "Push"; phaseClass = "is-push"; }
-    else if (monthNum === 2 || monthNum === 3 || monthNum === 7 || monthNum === 8) { phaseLabel = "Recovery"; phaseClass = "is-recovery"; }
-    else if (monthNum === 9) { phaseLabel = "Push"; phaseClass = "is-push"; }
-    else if (monthNum >= 11) { phaseLabel = "Recovery"; phaseClass = "is-recovery"; }
+    if (selYM <= "2026-12") {
+      phaseText = "9th Routine 마무리";
+      phaseClass = "is-neutral";
+    } else {
+      const cascadeMonth = state?.plans?.["2027"]?.cascade?.months?.[selYM] || [];
+      const hcCard = Array.isArray(cascadeMonth) ? cascadeMonth.find((c) => c && c.div === "hc" && Number(c.pillarId) === 3) : null;
+      const cardTitle = String(hcCard?.title || "");
+      if (/push/i.test(cardTitle)) { phaseText = "Push 주기"; phaseClass = "is-push"; }
+      else if (/recovery/i.test(cardTitle)) { phaseText = "Recovery 주기"; phaseClass = "is-recovery"; }
+      else if (/hold/i.test(cardTitle)) { phaseText = "Hold 주기"; phaseClass = "is-hold"; }
+      else {
+        const mNum = Number(selYM.slice(5, 7)) || 1;
+        if (mNum === 4 || mNum === 5 || mNum === 9) { phaseText = "Push 주기"; phaseClass = "is-push"; }
+        else if (mNum === 1 || mNum === 6 || mNum === 10) { phaseText = "Hold 주기"; phaseClass = "is-hold"; }
+        else { phaseText = "Recovery 주기"; phaseClass = "is-recovery"; }
+      }
+    }
 
-    const todayRec = (state && state.dailyRecords && state.dailyRecords[ui.selectedDate]) || (state && state.activeDraft && state.activeDraft.date === ui.selectedDate ? state.activeDraft : null);
-    const protG = Number(
-      todayRec?.actuals?.healthcare?.proteinG ??
-      todayRec?.actuals?.healthcare?.protein ??
-      todayRec?.healthcare?.proteinG ??
-      0
+    const findDateRec = (dateStr) => {
+      if (Array.isArray(state?.dailyRecords)) {
+        const hit = state.dailyRecords.find((r) => r && r.date === dateStr);
+        if (hit) return hit;
+      } else if (state?.dailyRecords && state.dailyRecords[dateStr]) {
+        return state.dailyRecords[dateStr];
+      }
+      if (state?.partialRecords && state.partialRecords[dateStr]) return state.partialRecords[dateStr];
+      if (state?.activeDraft && state.activeDraft.date === dateStr) return state.activeDraft;
+      return null;
+    };
+    const selRec = findDateRec(ui.selectedDate);
+    const hcRec = selRec?.actuals?.healthcare || selRec?.healthcare || null;
+    const hasDietInput = Boolean(
+      hcRec && (Number(hcRec.proteinG ?? hcRec.protein ?? 0) > 0 || Number(hcRec.calories ?? hcRec.kcal ?? 0) > 0 || (Array.isArray(hcRec.meals) && hcRec.meals.length > 0))
     );
-    const showProtWarn = isSelRest && protG < 120;
+    const protG = Math.round(Number(hcRec?.proteinG ?? hcRec?.protein ?? 0));
+    const showProtWarn = hasDietInput && protG < 120;
+
+    const renderKpiItem = (label, data, targetKg, fallbackData) => {
+      if (!data.bestSet && fallbackData && fallbackData.bestSet) {
+        return `
+          <div class="wo-kpi-item">
+            <span>${label}</span>
+            <strong>양측 미기록</strong>
+            <small class="wo-kpi-sub">참고: 원암 ${fallbackData.bestSet} · 목표 ${targetKg}kg</small>
+          </div>
+        `;
+      }
+      const subTag = data.matchedName && data.matchedName !== label ? ` <em class="wo-kpi-match">${escapeHtml(data.matchedName.replace(/\s*Press$/i, ""))}</em>` : "";
+      const estText = data.est1rm > 0
+        ? `추정 1RM ${data.est1rm}kg · 목표 ${targetKg}kg (${calcPct(data.est1rm, targetKg)}%)`
+        : `목표 ${targetKg}kg`;
+      return `
+        <div class="wo-kpi-item">
+          <span>${label}${subTag}</span>
+          <strong>${data.bestSet || "-"}</strong>
+          <small>${estText}</small>
+        </div>
+      `;
+    };
 
     const kpi2027Html = `
       <div class="wo-kpi-banner">
         <div class="wo-kpi-head">
-          <span class="wo-kpi-title">2027 3대 중량 KPI (Epley e1RM)</span>
-          <span class="wo-phase-pill ${phaseClass}">${phaseLabel} 주기</span>
+          <span class="wo-kpi-title">2027 3대 중량 목표</span>
+          <span class="wo-phase-pill ${phaseClass}">${phaseText}</span>
         </div>
         <div class="wo-kpi-grid tabular">
-          <div class="wo-kpi-item">
-            <span>랫풀다운</span>
-            <strong>${latBest.e1rm > 0 ? `${latBest.e1rm} kg` : "-"}</strong>
-            <small>목표 120kg · ${calcPct(latBest.e1rm, 120)}%</small>
-          </div>
-          <div class="wo-kpi-item">
-            <span>벤치프레스</span>
-            <strong>${benchBest.e1rm > 0 ? `${benchBest.e1rm} kg` : "-"}</strong>
-            <small>목표 90kg · ${calcPct(benchBest.e1rm, 90)}%</small>
-          </div>
-          <div class="wo-kpi-item">
-            <span>스쿼트</span>
-            <strong>${squatBest.e1rm > 0 ? `${squatBest.e1rm} kg` : "-"}</strong>
-            <small>목표 130kg · ${calcPct(squatBest.e1rm, 130)}%</small>
-          </div>
+          ${renderKpiItem("랫풀다운", latPrimary, 120, latFallback)}
+          ${renderKpiItem("벤치프레스", benchBest, 90, null)}
+          ${renderKpiItem("스쿼트", squatBest, 130, null)}
         </div>
-        ${showProtWarn ? `<div class="wo-prot-warn">휴식일 단백질 조기 경보: 현재 ${protG}g / 최소 권고 120g (부족 ${Math.max(0, 120 - protG)}g)</div>` : ""}
+        ${showProtWarn ? `<div class="wo-prot-warn">${isSelRest ? "휴식일" : "당일"} 단백질 조기 경보: 현재 ${protG}g / 최소 권고 120g (부족 ${Math.max(0, 120 - protG)}g)</div>` : ""}
       </div>
     `;
 
@@ -1315,6 +1416,18 @@ window.HSPC.WorkoutController = (function () {
     const toggleSettingsBtn = $("wo-toggle-settings");
     if (toggleSettingsBtn) {
       toggleSettingsBtn.addEventListener("click", () => { ui.showSettings = !ui.showSettings; render(state); });
+    }
+    const soundToggleBtn = $("wo-sound-toggle");
+    if (soundToggleBtn) {
+      soundToggleBtn.addEventListener("click", () => {
+        wo.soundEnabled = wo.soundEnabled === false ? true : false;
+        hooks.onMutate();
+        if (wo.soundEnabled) {
+          unlockAudioContext();
+          playRestCue("count");
+        }
+        render(state);
+      });
     }
     const ntfySaveBtn = $("wo-ntfy-save");
     if (ntfySaveBtn) {

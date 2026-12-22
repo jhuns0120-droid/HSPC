@@ -16,7 +16,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "3편 통치구조",
     docHeader: "[5급 1차 헌법 · 3편] 단권화 서브노트",
     chapterTitle: "■ 3.1 통치구조의 구성원리 · 제도적 보장 (대의제 · 정당 · 선거 · 지방자치 · 공무원)",
-    title: "3.1 통치구조 원리 · 정당 · 선거 · 지자체",
+    title: "3.1 통치원리·정당·선거",
     subtitle: "자유위임(92헌마153) · 위헌정당해산(2013헌다1) · 인구편차(2:1/3:1) · 조례(포괄위임 완화) · 공무원 중립",
     unitWeight: 18,
     legacyUnitIds: ["sn-c31-1", "sn-c31-2", "sn-c31-3"],
@@ -64,7 +64,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "3편 통치구조",
     docHeader: "[5급 1차 헌법 · 3편] 단권화 서브노트",
     chapterTitle: "■ 3.2 국회 (구성·회기·의사원칙 · 입법·예산·탄핵·국감 · 의원 특권)",
-    title: "3.2 국회 (조직·권한·특권)",
+    title: "3.2 국회 조직·권한·특권",
     subtitle: "회기(100/30)·패스트트랙 · 법률안거부(일부/수정 금지)·예산(§57)·조약 · 불체포·면책·제명",
     unitWeight: 20,
     legacyUnitIds: ["sn-c32-1", "sn-c32-2", "sn-c32-3"],
@@ -108,7 +108,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "3편 통치구조",
     docHeader: "[5급 1차 헌법 · 3편] 단권화 서브노트",
     chapterTitle: "■ 3.3 대통령과 행정부 · 감사원 · 선거관리위원회 (§66~§100 · §114)",
-    title: "3.3 대통령 · 행정부 · 감사원 · 선관위",
+    title: "3.3 대통령·행정부·감사·선관위",
     subtitle: "불소추·권한대행 · 긴급명령·계엄·사면·행정입법 · 총리/국무회의/감사원 · 중앙선관위(§114)",
     unitWeight: 22,
     legacyUnitIds: ["sn-c33-1", "sn-c33-2", "sn-c33-3"],
@@ -156,7 +156,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "3편 통치구조",
     docHeader: "[5급 1차 헌법 · 3편] 단권화 서브노트",
     chapterTitle: "■ 3.4 법원 (§101~§110: 사법권 독립 · 법관 · 명령·규칙 심사 · 군사법원)",
-    title: "3.4 법원 (§101~§110)",
+    title: "3.4 사법부와 법원",
     subtitle: "법관 신분보장(탄핵·금고 이상) · 대법관회의(2/3·과반수) · 명령·규칙 최종심사 · 군사법원 임의기관",
     unitWeight: 14,
     planMatchKeywords: ["3.4", "법원", "법관", "대법원"],
@@ -195,7 +195,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "3편 통치구조",
     docHeader: "[5급 1차 헌법 · 3편] 단권화 서브노트",
     chapterTitle: "■ 3.5 헌법재판소 (§111~§113: 구성 · 정족수 · 위헌 · 헌법소원 · 권한쟁의 · 탄핵)",
-    title: "3.5 헌법재판소 (§111~§113)",
+    title: "3.5 헌법재판소",
     subtitle: "6인 vs 권한쟁의 과반수 · 위헌 형벌 소급효 · §68② 30일 · 지자체 내부 분쟁 불가 · 기피신청",
     unitWeight: 16,
     planMatchKeywords: ["3.5", "헌법재판", "헌재", "권한쟁의", "헌법소원"],
@@ -243,7 +243,7 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
     partLabel: "4.0 실전 마무리",
     docHeader: "[5급 1차 헌법 · 4.0 실전 마무리] 단권화 최종 압축표",
     chapterTitle: "■ 4.0 전범위 핵심 조문 · 숫자 · 정족수 암기 & 25문항 실전 모의 (80점 컷)",
-    title: "4.0 핵심숫자 총정리 · 실전 25문항",
+    title: "4.0 핵심숫자·실전 25문항",
     subtitle: "정족수·기간·연령 최종 암기표 + CONST_PAST_DB 25문항 모의 연동 (20/25 = 80점)",
     unitWeight: 15,
     isMockExamUnit: true,
@@ -281,6 +281,43 @@ window.HSPC.SUBNOTES_CONST_PART3 = [
       { id: "q-c99-4", type: "ox", noteRef: "ref-c99-num", q: "헌재법 §68② 헌법소원 청구기간은 기각결정 통지일로부터 30일 이내이다.", answer: "O", exp: "헌재법 §69② 명시 규정입니다." },
       { id: "q-c99-5", type: "ox", noteRef: "ref-c99-num", q: "범죄피해자구조금 청구기간은 피해 발생일로부터 10년 이내이다.", answer: "O", exp: "안 날 3년, 발생일 10년 이내입니다." },
       { id: "q-c99-6", type: "ox", noteRef: "ref-c99-num", q: "국회는 국회의원 지역구를 선거일 전 1년까지 확정해야 한다.", answer: "O", exp: "공직선거법 §24조의2입니다." }
+    ]
+  },
+  {
+    id: "sn-c-latest",
+    track: "const_r1",
+    subject: "헌법",
+    round: 1,
+    partLabel: "4편 최신판례",
+    docHeader: "[5급 1차 헌법 · 4편] 2024~2026 최신판례 핵심 정리",
+    chapterTitle: "■ 4.1 2024~2026 헌법재판소 최신 주요 결정 정리",
+    title: "4.1 최신판례 핵심 정리",
+    subtitle: "2024~2026 헌재 주요 위헌·헌법불합치 결정 (탄소중립·태아성별고지·강제퇴거·유류분)",
+    unitWeight: 10,
+    planMatchKeywords: ["최신판례", "4.1", "특강"],
+    constPastIds: [],
+    topics: [{
+      id: "t-c-latest-1",
+      title: "1) 2024~2026 헌법재판소 핵심 최신판례 (5급 1차 직전 필수)",
+      items: [{
+        id: "ref-c-latest-core",
+        heading: "① 기본권 · 통치구조 최신 위헌·헌법불합치 결정",
+        cases: [
+          { id: "cs-latest-climate", caseNo: "헌재 2024. 8. 29. 2020헌마389", title: "탄소중립기본법 2031~2050 감축목표 미규정", holding: "헌법불합치", summary: "2030년 감축목표(40%)는 합헌이나, {{2031~2050년 정량 감축목표 미설정}}은 미래세대 기본권에 대한 {{과소보호금지원칙}} 및 법률유보원칙 위반으로 헌법불합치." },
+          { id: "cs-latest-fetus", caseNo: "헌재 2024. 2. 28. 2022헌마356", title: "임신 32주 이전 태아 성별 고지 금지 의료법", holding: "위헌", summary: "임신 32주 이전 태아 성별 고지를 일률 금지한 조항은 {{부모의 태아 성별 정보 접근권}}을 과도하게 제한해 {{과잉금지원칙 위배}}로 단순위헌." },
+          { id: "cs-latest-reserve", caseNo: "헌재 2024. 4. 25. 2020헌가4", title: "형제자매 유류분 및 패륜상속인 유류분 상실사유 미규정", holding: "위헌 / 헌법불합치", summary: "{{형제자매 유류분 조항은 단순위헌}}, 패륜상속인 유류분 상실사유 미규정 및 기여분 준용 미규정은 {{헌법불합치}} 결정." },
+          { id: "cs-latest-detain", caseNo: "헌재 2023. 3. 23. 2020헌가1", title: "출입국관리법 강제퇴거명령 보호기간 상한 미규정", holding: "헌법불합치(판례변경)", summary: "무기한 보호가 가능하도록 상한을 두지 않은 조항은 {{과잉금지원칙}} 및 {{적법절차원칙}} 위반(기존 2013헌바196 합헌 판례 변경)." }
+        ],
+        mechanisms: [
+          "▶ 2026 하반기 추가 선고 판례는 R&D 사업부 최신판례 특강 정리 후 본 단원(sn-c-latest)에 지속 업데이트됩니다."
+        ]
+      }]
+    }],
+    questions: [
+      { id: "q-c-latest-1", type: "ox", noteRef: "ref-c-latest-core", q: "탄소중립기본법상 2030년 온실가스 감축목표(40%)와 2031~2050년 미규정 부분 모두 헌법불합치 결정이 선고되었다.", answer: "X", exp: "2030년 감축목표는 합헌(기각), 2031~2050년 정량 기준 미규정 부분만 헌법불합치입니다." },
+      { id: "q-c-latest-2", type: "ox", noteRef: "ref-c-latest-core", q: "임신 32주 이전 태아의 성별 고지를 금지한 의료법 조항은 헌법불합치가 아니라 단순위헌 결정이 선고되었다.", answer: "O", exp: "헌재 2024. 2. 28. 2022헌마356에서 단순위헌 결정이 선고되었습니다." },
+      { id: "q-c-latest-3", type: "ox", noteRef: "ref-c-latest-core", q: "형제자매에게 유류분을 인정한 민법 조항은 단순위헌으로 즉시 효력을 상실하였다.", answer: "O", exp: "헌재 2024. 4. 25. 2020헌가4에서 형제자매 유류분 조항은 단순위헌이 선고되었습니다." },
+      { id: "q-c-latest-4", type: "ox", noteRef: "ref-c-latest-core", q: "강제퇴거명령 보호기간 상한을 두지 않은 출입국관리법 조항은 기존 합헌 판례를 유지하여 합헌이다.", answer: "X", exp: "2023년 2020헌가1에서 기존 합헌 판례를 변경하여 헌법불합치 결정을 선고하였습니다." }
     ]
   }
 ];
