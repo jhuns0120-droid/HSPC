@@ -52,17 +52,34 @@ window.HSPC.SecretaryChat = (function () {
 
   function saveApiKey(raw) {
     const val = String(raw || "").trim();
+    let error = "";
     try {
-      if (val) localStorage.setItem(GEMINI_KEY_STORAGE, val);
-      else localStorage.removeItem(GEMINI_KEY_STORAGE);
-    } catch (_) {}
+      if (val) {
+        if (window.HSPC && typeof window.HSPC.safeStorageSet === "function") {
+          window.HSPC.safeStorageSet(GEMINI_KEY_STORAGE, val);
+        } else {
+          localStorage.setItem(GEMINI_KEY_STORAGE, val);
+        }
+      } else {
+        localStorage.removeItem(GEMINI_KEY_STORAGE);
+      }
+    } catch (err) {
+      error = err && err.name === "QuotaExceededError"
+        ? "브라우저 localStorage 5MB 용량 한도를 초과했습니다. 설정에서 백업 후 불필요한 캐시를 정리해 주세요."
+        : (err && err.message ? err.message : "브라우저 저장소 쓰기 오류");
+    }
+    const stored = getApiKey();
+    const ok = val ? stored === val : stored === "";
+    if (!ok && !error) {
+      error = "저장 검증 실패(localStorage 용량 부족 또는 브라우저 저장 차단).";
+    }
     updateKeyStatusUi();
-    return Boolean(val);
+    return { ok, cleared: !val, error };
   }
 
   function updateKeyStatusUi() {
     const hasKey = Boolean(getApiKey());
-    const badge = $("sec-api-badge") || $("sec-key-status-badge");
+    const badge = $("sec-api-badge");
     if (badge) {
       badge.textContent = hasKey ? "설정됨 (로컬 전용)" : "미설정";
       badge.className = `badge ${hasKey ? "badge-up" : "badge-neutral"}`;
@@ -355,21 +372,35 @@ window.HSPC.SecretaryChat = (function () {
     hooks = config;
     updateKeyStatusUi();
 
-    const saveKeyBtn = $("btn-sec-save-key") || $("btn-sec-key-save");
+    const saveKeyBtn = $("btn-sec-save-key");
     if (saveKeyBtn) {
       saveKeyBtn.addEventListener("click", () => {
         const val = $("sec-gemini-api-key")?.value || "";
-        const ok = saveApiKey(val);
-        const msg = $("sec-api-msg") || $("sec-key-msg");
-        if (msg) msg.textContent = ok ? "저장 완료 (이 브라우저 localStorage 전용, Gist/백업 제외)" : "API 키가 삭제되었습니다.";
+        const res = saveApiKey(val);
+        const msg = $("sec-api-msg");
+        if (msg) {
+          if (res.cleared) {
+            msg.style.color = "";
+            msg.textContent = "API 키가 삭제되었습니다.";
+          } else if (res.ok) {
+            msg.style.color = "#047857";
+            msg.textContent = "저장 완료 (이 브라우저 localStorage 전용, Gist/백업 제외)";
+          } else {
+            msg.style.color = "#be123c";
+            msg.textContent = `저장 실패: ${res.error}`;
+          }
+        }
       });
     }
-    const clearKeyBtn = $("btn-sec-clear-key") || $("btn-sec-key-clear");
+    const clearKeyBtn = $("btn-sec-clear-key");
     if (clearKeyBtn) {
       clearKeyBtn.addEventListener("click", () => {
         saveApiKey("");
-        const msg = $("sec-api-msg") || $("sec-key-msg");
-        if (msg) msg.textContent = "API 키가 삭제되었습니다.";
+        const msg = $("sec-api-msg");
+        if (msg) {
+          msg.style.color = "";
+          msg.textContent = "API 키가 삭제되었습니다.";
+        }
       });
     }
 
