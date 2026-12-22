@@ -113,15 +113,53 @@ window.HSPC.ApprovalsController = (function () {
     return `${prefix}${String(maxSeq + 1).padStart(3, "0")}`;
   }
 
+  function normalizeDivision(raw) {
+    const val = String(raw || "").trim();
+    if (DIVISIONS[val]) return val;
+    const low = val.toLowerCase();
+    if (low === "r&d" || low === "rnd" || val.includes("연구") || val.includes("공부") || val.includes("학습")) return "rnd";
+    if (low === "healthcare" || val.includes("헬스") || val.includes("운동") || val.includes("건강")) return "healthcare";
+    if (low === "finance" || val.includes("자산") || val.includes("주식") || val.includes("투자") || val.includes("재무")) return "finance";
+    if (low === "media" || val.includes("미디어") || val.includes("유튜브") || val.includes("콘텐츠")) return "media";
+    if (low === "infra" || val.includes("경영") || val.includes("인프라") || val.includes("수면")) return "infra";
+    if (low === "operations" || val.includes("전사") || val.includes("공통") || val.includes("운영")) return "operations";
+    return "operations";
+  }
+
+  function normalizeLevel(raw) {
+    const val = String(raw || "").trim().toUpperCase();
+    if (val.startsWith("L2") || val.includes("LEVEL 2") || val.includes("LEVEL2")) return "L2";
+    if (val.startsWith("L3") || val.includes("LEVEL 3") || val.includes("LEVEL3")) return "L3";
+    return "L3";
+  }
+
+  function normalizeStatus(raw) {
+    const val = String(raw || "").trim();
+    const up = val.toUpperCase();
+    if (STATUSES[up]) return up;
+    if (val.includes("승인")) return "APPROVED";
+    if (val.includes("반려") || val.includes("수정")) return "REJECTED";
+    if (val.includes("보류")) return "HOLD";
+    if (val.includes("대기")) return "PENDING";
+    return "PENDING";
+  }
+
+  function parseIncomingApprovals(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray(payload.items)) return payload.items;
+    if (payload && Array.isArray(payload.approvals)) return payload.approvals;
+    return null;
+  }
+
   function normalizeItem(raw, existingList) {
     if (!raw || typeof raw !== "object") return null;
     const title = String(raw.title || "").trim();
     if (!title) return null;
-    const division = DIVISIONS[raw.division] ? raw.division : "operations";
-    const level = LEVELS[raw.level] ? raw.level : "L3";
+    const division = normalizeDivision(raw.division);
+    const level = normalizeLevel(raw.level);
     const category = CATEGORIES[raw.category] ? raw.category : "other";
-    const impact = IMPACTS[raw.impact] ? raw.impact : "medium";
-    const status = STATUSES[raw.status] ? raw.status : "PENDING";
+    const impact = IMPACTS[String(raw.impact || "").toLowerCase()] ? String(raw.impact).toLowerCase() : "medium";
+    const status = normalizeStatus(raw.status);
     return {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : nextId(existingList),
       division,
@@ -131,12 +169,81 @@ window.HSPC.ApprovalsController = (function () {
       summary: String(raw.summary || "").trim(),
       detail: String(raw.detail || "").trim(),
       impact,
-      validCondition: String(raw.validCondition || "").trim(),
-      sourcePath: String(raw.sourcePath || "").trim(),
+      validCondition: String(raw.validCondition != null ? raw.validCondition : (raw.delayConditions || "")).trim(),
+      sourcePath: String(raw.sourcePath != null ? raw.sourcePath : (raw.sourceLog || "")).trim(),
       status,
       createdAt: raw.createdAt ? String(raw.createdAt) : getKstIsoNow(),
       decidedAt: raw.decidedAt ? String(raw.decidedAt) : null,
       comment: String(raw.comment || "").trim()
+    };
+  }
+
+  function mergeFromRemote(state, payload) {
+    const incoming = parseIncomingApprovals(payload);
+    if (!incoming) return { changed: false, added: 0, updated: 0, needPushBack: false };
+    const list = ensureList(state);
+    const delMap = (state.deletedIds && state.deletedIds.approvals && typeof state.deletedIds.approvals === "object")
+      ? state.deletedIds.approvals
+      : {};
+    const byId = new Map(list.map((it) => [it.id, it]));
+    let added = 0;
+    let updated = 0;
+    let needPushBack = false;
+
+    incoming.forEach((raw) => {
+      const norm = normalizeItem(raw, Array.from(byId.values()));
+      if (!norm || delMap[norm.id]) return;
+      const existing = byId.get(norm.id);
+      if (!existing) {
+        byId.set(norm.id, norm);
+        added += 1;
+        return;
+      }
+      const localDecided = existing.status && existing.status !== "PENDING";
+      const remoteDecided = norm.status && norm.status !== "PENDING";
+      if (localDecided && !remoteDecided) {
+        // 앱에서 이미 승인/반려/보류한 결정 상태 보존 → 파일 역기록 필요
+        needPushBack = true;
+        return;
+      }
+      const localDecTs = existing.decidedAt ? String(existing.decidedAt) : "";
+      const remoteDecTs = norm.decidedAt ? String(norm.decidedAt) : "";
+      if (remoteDecided && (!localDecided || remoteDecTs > localDecTs)) {
+        const mergedItem = Object.assign({}, existing, norm, {
+          comment: norm.comment || existing.comment || ""
+        });
+        byId.set(norm.id, mergedItem);
+        updated += 1;
+        return;
+      }
+      // 둘 다 PENDING이거나 결정 시각 동일 시 메타데이터 보강
+      const next = Object.assign({}, existing, {
+        division: norm.division || existing.division,
+        level: norm.level || existing.level,
+        title: norm.title || existing.title,
+        summary: norm.summary || existing.summary,
+        detail: norm.detail || existing.detail,
+        validCondition: norm.validCondition || existing.validCondition,
+        sourcePath: norm.sourcePath || existing.sourcePath
+      });
+      if (JSON.stringify(next) !== JSON.stringify(existing)) {
+        byId.set(norm.id, next);
+        updated += 1;
+      }
+    });
+
+    if (added > 0 || updated > 0) {
+      state.approvals = Array.from(byId.values());
+    }
+    return { changed: added > 0 || updated > 0, added, updated, needPushBack };
+  }
+
+  function buildExportPayload(state) {
+    const list = ensureList(state);
+    return {
+      schemaVersion: "1.0",
+      updatedAt: getKstIsoNow(),
+      items: list
     };
   }
 
@@ -203,11 +310,7 @@ window.HSPC.ApprovalsController = (function () {
 
   function exportJson(state) {
     const list = ensureList(state);
-    const payload = {
-      exportedAt: getKstIsoNow(),
-      source: "HSPC-Approvals",
-      approvals: list
-    };
+    const payload = buildExportPayload(state);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -548,7 +651,7 @@ window.HSPC.ApprovalsController = (function () {
         reader.onload = () => {
           try {
             const parsed = JSON.parse(String(reader.result || ""));
-            const incoming = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.approvals) ? parsed.approvals : null);
+            const incoming = parseIncomingApprovals(parsed);
             if (!incoming) throw new Error("유효한 approvals JSON 형식이 아닙니다.");
             const map = new Map(list.map((it) => [it.id, it]));
             let added = 0;
@@ -671,5 +774,16 @@ window.HSPC.ApprovalsController = (function () {
     render(state);
   }
 
-  return { init, render, updateBadge, getPendingCount, copyMarkdown, exportJson };
+  return {
+    init,
+    render,
+    updateBadge,
+    getPendingCount,
+    copyMarkdown,
+    exportJson,
+    normalizeItem,
+    parseIncomingApprovals,
+    mergeFromRemote,
+    buildExportPayload
+  };
 })();

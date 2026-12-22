@@ -318,7 +318,8 @@ window.HSPC.IntradayEngine = (function () {
         cleaned.push({
           date: entry.date,
           prevClose: entry.prevClose || validBars[0].open,
-          bars: validBars
+          bars: validBars,
+          events: Array.isArray(entry.events) ? entry.events.slice(-60) : []
         });
       }
     });
@@ -336,7 +337,8 @@ window.HSPC.IntradayEngine = (function () {
       const record = {
         date: prevDate,
         prevClose: state.intraday.prevClose || validBars[0].open,
-        bars: validBars
+        bars: validBars,
+        events: Array.isArray(state.intraday.events) ? state.intraday.events.slice(-60) : []
       };
       if (idx >= 0) state.intradayHistory[idx] = record;
       else state.intradayHistory.push(record);
@@ -732,8 +734,81 @@ window.HSPC.IntradayEngine = (function () {
     };
   }
 
-  // 특정 날짜(예: 2026-12-20)의 기존 events를 보존한 채 새 변동성 엔진으로 5분봉·일봉 1회 재구성
-  function replayDateSession(state, targetDateStr) {
+  // 단일 원천 조회: intraday 또는 intradayHistory에서 특정 날짜의 정화된 5분봉 OHLCV 반환
+  function getDaySessionOhlcv(state, dateStr) {
+    if (!state || !dateStr) return null;
+    let src = null;
+    if (state.intraday && state.intraday.date === dateStr && Array.isArray(state.intraday.bars) && state.intraday.bars.length > 0) {
+      src = state.intraday;
+    } else if (Array.isArray(state.intradayHistory)) {
+      const found = state.intradayHistory.find((h) => h && h.date === dateStr && Array.isArray(h.bars) && h.bars.length > 0);
+      if (found) src = found;
+    }
+    if (!src) return null;
+    const validBars = sanitizeBarsForDate(src.bars, dateStr, src.prevClose);
+    if (!validBars.length) return null;
+    const open = validBars[0].open;
+    const high = Math.max(...validBars.map((b) => b.high));
+    const low = Math.min(...validBars.map((b) => b.low));
+    const close = validBars[validBars.length - 1].close;
+    const volume = validBars.reduce((s, b) => s + (b.volume || 0), 0);
+    const prevClose = Number(src.prevClose) > 0 ? Number(src.prevClose) : (validBars[0].dayPrevClose || open);
+    return {
+      date: dateStr,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      prevClose,
+      barCount: validBars.length
+    };
+  }
+
+  // dailyRecords 일봉을 5분봉 실측 OHLCV와 1원 단위까지 강제 일치
+  function syncDailyRecordFromIntraday(state, dateStr, prevCloseOverride) {
+    if (!state || !dateStr || !Array.isArray(state.dailyRecords)) return false;
+    const dailyIdx = state.dailyRecords.findIndex((r) => r && r.date === dateStr);
+    if (dailyIdx < 0) return false;
+    const ohlcv = getDaySessionOhlcv(state, dateStr);
+    if (!ohlcv) return false;
+
+    const priorDaily = state.dailyRecords.filter((r) => r && r.date < dateStr);
+    const basePrev = Number(prevCloseOverride) > 0
+      ? roundTick10(Number(prevCloseOverride))
+      : (priorDaily.length && Number(priorDaily[priorDaily.length - 1].market?.close) > 0
+          ? roundTick10(Number(priorDaily[priorDaily.length - 1].market.close))
+          : roundTick10(ohlcv.prevClose || ohlcv.open));
+
+    const rec = state.dailyRecords[dailyIdx];
+    rec.market = rec.market || {};
+    rec.market.open = ohlcv.open;
+    rec.market.high = Math.max(ohlcv.high, ohlcv.open, ohlcv.close);
+    rec.market.low = Math.min(ohlcv.low, ohlcv.open, ohlcv.close);
+    rec.market.close = ohlcv.close;
+    rec.market.change = ohlcv.close - basePrev;
+    rec.market.changePct = Number(((rec.market.change / Math.max(10, basePrev)) * 100).toFixed(2));
+    rec.market.volume = Math.max(1000, ohlcv.volume);
+    if (state.company && state.company.sharesOutstanding) {
+      rec.market.marketCap = ohlcv.close * state.company.sharesOutstanding;
+    }
+    rec.preMarket = rec.preMarket || {};
+    rec.preMarket.expectedOpen = ohlcv.open;
+    return true;
+  }
+
+  function inferEventTypeFromTag(tag) {
+    const s = String(tag || "");
+    if (s.includes("운동")) return "WORKOUT";
+    if (s.includes("순공") || s.includes("타이머")) return "TIMER";
+    if (s.includes("완료:")) return "TASK";
+    if (s.includes("실적")) return "EARNINGS";
+    if (s.includes("예상치")) return "CONSENSUS";
+    return "STUDY";
+  }
+
+  // 특정 날짜(예: 2026-12-20~22)의 기존 events(유실 시 bars.eventTag 폴백)를 보존한 채 새 변동성 엔진으로 연쇄 재구성
+  function replayDateSession(state, targetDateStr, opts) {
     if (!state || !targetDateStr) return { replayed: false };
     ensureHistoryContainer(state);
     const isActiveMatch = Boolean(state.intraday && state.intraday.date === targetDateStr);
@@ -749,25 +824,46 @@ window.HSPC.IntradayEngine = (function () {
     const priorDaily = Array.isArray(state.dailyRecords)
       ? state.dailyRecords.filter((r) => r && r.date < targetDateStr)
       : [];
-    const fallbackPrev = priorDaily.length ? priorDaily[priorDaily.length - 1].market.close : (C.IPO_PRICE || 10000);
-    const prevClose = roundTick10(Number(src.prevClose) > 0 ? Number(src.prevClose) : fallbackPrev);
+    const oldPrevClose = roundTick10(
+      Number(src.prevClose) > 0
+        ? Number(src.prevClose)
+        : (priorDaily.length ? priorDaily[priorDaily.length - 1].market.close : (C.IPO_PRICE || 10000))
+    );
+    const forcedPrev = opts && Number(opts.forcePrevClose) > 0 ? roundTick10(Number(opts.forcePrevClose)) : 0;
+    const priorClose = priorDaily.length && Number(priorDaily[priorDaily.length - 1].market?.close) > 0
+      ? roundTick10(Number(priorDaily[priorDaily.length - 1].market.close))
+      : 0;
+    const prevClose = forcedPrev || priorClose || oldPrevClose;
 
     const { openTs, closeTs } = getMarketWindowForDate(targetDateStr);
     const band = getBandLimits(state, prevClose, targetDateStr);
     const { upper, lower } = band;
-    const rawOpen = Number(src.open || (srcBars[0] && srcBars[0].open) || prevClose);
-    const openPrice = clamp(roundTick10(rawOpen > 0 ? rawOpen : prevClose), lower, upper);
+    const oldOpen = roundTick10(Number(src.open || (srcBars[0] && srcBars[0].open) || oldPrevClose));
+    const oldGap = oldOpen - oldPrevClose;
+    const openPrice = clamp(roundTick10(prevClose + oldGap), lower, upper);
 
-    const validSrcBars = sanitizeBarsForDate(srcBars, targetDateStr, prevClose);
+    const validSrcBars = sanitizeBarsForDate(srcBars, targetDateStr, oldPrevClose);
     const endTs = dailyIdx >= 0
       ? closeTs
       : (validSrcBars.length > 0 ? clamp(validSrcBars[validSrcBars.length - 1].ts, openTs, closeTs) : closeTs);
 
-    const rawEvents = Array.isArray(src.events)
+    let rawEvents = Array.isArray(src.events)
       ? src.events.filter((ev) => ev && ev.type && ev.type !== "OPEN" && typeof ev.ts === "number")
           .slice()
           .sort((a, b) => a.ts - b.ts)
       : [];
+    // 아카이브 중 events 유실된 구버전 데이터 → bars.eventTag 폴백 복원
+    if (rawEvents.length === 0 && validSrcBars.length > 0) {
+      rawEvents = validSrcBars
+        .filter((b) => b.eventTag && b.eventTag !== "개장" && b.eventTag !== "장마감" && b.eventTag !== "개장(장외반영)")
+        .map((b) => ({
+          ts: b.ts,
+          timeLabel: b.timeLabel || formatHHMM(b.ts),
+          type: inferEventTypeFromTag(b.eventTag),
+          label: b.eventTag,
+          deltaWon: 0
+        }));
+    }
     const eventsBySlot = new Map();
     rawEvents.forEach((ev) => {
       const slotTs = clamp(floorTo5Min(ev.ts), openTs, endTs);
@@ -780,6 +876,7 @@ window.HSPC.IntradayEngine = (function () {
       ? Engine.evaluateTechnicalSignal(priorDaily.map((r) => r.market).filter(Boolean))
       : { score: 0, volMult: 1.0, tags: [] };
 
+    const firstTag = (validSrcBars[0] && validSrcBars[0].eventTag) ? validSrcBars[0].eventTag : "개장";
     const firstBar = {
       ts: openTs,
       date: targetDateStr,
@@ -788,8 +885,8 @@ window.HSPC.IntradayEngine = (function () {
       high: openPrice,
       low: openPrice,
       close: openPrice,
-      volume: 1200,
-      eventTag: "개장",
+      volume: (validSrcBars[0] && Number(validSrcBars[0].volume) > 0) ? Math.round(Number(validSrcBars[0].volume)) : 1200,
+      eventTag: firstTag,
       dayPrevClose: prevClose
     };
     const rebuiltBars = [firstBar];
@@ -797,7 +894,7 @@ window.HSPC.IntradayEngine = (function () {
       ts: openTs,
       timeLabel: firstBar.timeLabel,
       type: "OPEN",
-      label: "08:00 정규장 개장 (v9.5 재구성)",
+      label: "08:00 정규장 개장 (v9.5.1 재구성)",
       deltaWon: openPrice - prevClose
     }];
 
@@ -907,27 +1004,18 @@ window.HSPC.IntradayEngine = (function () {
       state.intradayHistory[histIdx] = {
         date: targetDateStr,
         prevClose,
-        bars: rebuiltBars
+        bars: rebuiltBars,
+        events: rebuiltEvents.slice(-60)
       };
     }
     if (dailyIdx >= 0) {
-      const rec = state.dailyRecords[dailyIdx];
-      rec.market = rec.market || {};
-      rec.market.open = openPrice;
-      rec.market.high = high;
-      rec.market.low = low;
-      rec.market.close = close;
-      rec.market.change = close - prevClose;
-      rec.market.changePct = Number((((close - prevClose) / Math.max(10, prevClose)) * 100).toFixed(2));
-      rec.market.volume = Math.max(1000, totalVol);
-      if (state.company && state.company.sharesOutstanding) {
-        rec.market.marketCap = close * state.company.sharesOutstanding;
-      }
+      syncDailyRecordFromIntraday(state, targetDateStr, prevClose);
     }
 
     return {
       replayed: true,
       date: targetDateStr,
+      prevClose,
       barCount: rebuiltBars.length,
       open: openPrice,
       high,
@@ -946,6 +1034,8 @@ window.HSPC.IntradayEngine = (function () {
     getCombinedIntradayBars,
     getSummary,
     buildPreviewBar,
+    getDaySessionOhlcv,
+    syncDailyRecordFromIntraday,
     replayDateSession
   };
 })();

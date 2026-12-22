@@ -12,6 +12,7 @@
     "HSPC_TERMINAL_STATE"
   ];
   const IS_HTTP = location.protocol === "http:" || location.protocol === "https:";
+  const IS_LOCAL_SERVER = IS_HTTP && !location.hostname.endsWith("github.io");
   const Engine = window.HSPC.Engine;
   const Templates = window.HSPC.Templates;
   const Chart = window.HSPC.Chart;
@@ -727,6 +728,27 @@
       parsed.migrations.v95Replay20261220 = true;
     }
 
+    // [마이그레이션 10] v9.5.1 긴급 핫픽스 — 2026-12-20~22 연쇄 정정 + 전 일자 5분봉↔일봉 OHLCV 완전 일치
+    if (!parsed.migrations.v951ChainRepair20261220_22) {
+      const IE = window.HSPC.IntradayEngine;
+      if (IE && typeof IE.replayDateSession === "function") {
+        ["2026-12-20", "2026-12-21", "2026-12-22"].forEach((dStr) => {
+          const priors = (parsed.dailyRecords || []).filter((r) => r && r.date < dStr);
+          const forcePrev = priors.length ? Number(priors[priors.length - 1].market?.close || 0) : 0;
+          IE.replayDateSession(parsed, dStr, forcePrev > 0 ? { forcePrevClose: forcePrev } : undefined);
+          if (typeof IE.syncDailyRecordFromIntraday === "function") {
+            IE.syncDailyRecordFromIntraday(parsed, dStr, forcePrev > 0 ? forcePrev : undefined);
+          }
+        });
+        if (typeof IE.syncDailyRecordFromIntraday === "function") {
+          (parsed.dailyRecords || []).forEach((r) => {
+            if (r && r.date) IE.syncDailyRecordFromIntraday(parsed, r.date);
+          });
+        }
+      }
+      parsed.migrations.v951ChainRepair20261220_22 = true;
+    }
+
     ensureClosedPastWeeks(parsed, todayStr);
     if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
       parsed.workout = window.HSPC.createDefaultWorkoutState();
@@ -838,8 +860,9 @@
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
           const needsV95Persist = !(parsed.migrations && parsed.migrations.v95Replay20261220);
+          const needsV951Persist = !(parsed.migrations && parsed.migrations.v951ChainRepair20261220_22);
           const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist) {
+          if (migratedFrom || needsV95Persist || needsV951Persist) {
             window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
@@ -1278,6 +1301,54 @@
     }
   }
 
+  let approvalsSyncInFlight = false;
+  let lastApprovalsPullMs = 0;
+
+  async function pushApprovalsToLocalServer() {
+    if (!IS_LOCAL_SERVER || !ApprovalsController || typeof ApprovalsController.buildExportPayload !== "function") return false;
+    try {
+      const payload = ApprovalsController.buildExportPayload(appState);
+      const res = await fetch("/api/approvals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      return Boolean(res && res.ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function syncApprovalsFromLocalServer(force) {
+    if (!IS_LOCAL_SERVER || !ApprovalsController || typeof ApprovalsController.mergeFromRemote !== "function") return false;
+    if (approvalsSyncInFlight) return false;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastApprovalsPullMs < 15000) return false;
+    approvalsSyncInFlight = true;
+    lastApprovalsPullMs = nowMs;
+    try {
+      const res = await fetch("/api/approvals", { cache: "no-store" });
+      if (!res || !res.ok) return false;
+      const data = await res.json();
+      const result = ApprovalsController.mergeFromRemote(appState, data);
+      if (result.changed) {
+        saveState("approvals");
+        ApprovalsController.updateBadge(appState);
+        if ($("view-approvals") && $("view-approvals").classList.contains("active")) {
+          ApprovalsController.render(appState);
+        }
+      }
+      if (result.needPushBack) {
+        await pushApprovalsToLocalServer();
+      }
+      return result.changed;
+    } catch (_) {
+      return false;
+    } finally {
+      approvalsSyncInFlight = false;
+    }
+  }
+
   function showSwUpdateToast() {
     if (document.getElementById("sw-update-toast")) return;
     const toast = document.createElement("div");
@@ -1334,6 +1405,10 @@
     window.addEventListener("online", () => {
       const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
       tryLoadServerState(hasPending);
+      syncApprovalsFromLocalServer(true);
+    });
+    window.addEventListener("focus", () => {
+      syncApprovalsFromLocalServer(false);
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flushPendingSync();
@@ -1480,7 +1555,10 @@
     else if (viewId === "view-plan" && PlanController) PlanController.render(appState);
     else if (viewId === "view-study" && StudyController) StudyController.render(appState);
     else if (viewId === "view-workout" && WorkoutController) WorkoutController.render(appState);
-    else if (viewId === "view-approvals" && ApprovalsController) ApprovalsController.render(appState);
+    else if (viewId === "view-approvals" && ApprovalsController) {
+      ApprovalsController.render(appState);
+      syncApprovalsFromLocalServer(true);
+    }
     else if (viewId === "view-timer") renderTimerView();
   }
 
@@ -4245,20 +4323,24 @@
       });
 
       const todayStr = window.HSPC.getTodayLocalStr();
-      // 장 마감 확정: 오늘 날짜이며 금일 분봉이 존재하면 분봉 OHLC·등락·거래량을 100% 계승 (확정 순간 가격 점프 차단)
-      if (draft.date === todayStr && window.HSPC.IntradayEngine && appState.intraday && appState.intraday.date === draft.date && Array.isArray(appState.intraday.bars) && appState.intraday.bars.length > 0) {
-        window.HSPC.IntradayEngine.syncToNow(appState, prevClose);
+      const IE = window.HSPC.IntradayEngine;
+      // 장 마감 확정: 오늘/어제/과거 날짜 무관하게 intraday 또는 intradayHistory에 5분봉이 있으면 OHLCV·시총·시가 메타를 100% 계승
+      if (draft.date === todayStr && IE && appState.intraday && appState.intraday.date === draft.date && Array.isArray(appState.intraday.bars) && appState.intraday.bars.length > 0) {
+        IE.syncToNow(appState, prevClose);
       }
-      const intra = appState.intraday;
-      if (draft.date === todayStr && intra && intra.date === draft.date && Array.isArray(intra.bars) && intra.bars.length > 0) {
-        sim.market.open = intra.open;
-        sim.market.close = intra.currentPrice;
-        sim.market.high = Math.max(intra.high || intra.currentPrice, sim.market.open, sim.market.close);
-        sim.market.low = Math.min(intra.low || intra.currentPrice, sim.market.open, sim.market.close);
-        sim.market.change = sim.market.close - prevClose;
-        sim.market.changePct = Number(((sim.market.change / Math.max(1, prevClose)) * 100).toFixed(2));
-        const intraVol = intra.bars.reduce((s, b) => s + (b.volume || 0), 0);
-        sim.market.volume = Math.max(sim.market.volume || 0, intraVol);
+      const dayOhlcv = IE && typeof IE.getDaySessionOhlcv === "function"
+        ? IE.getDaySessionOhlcv(appState, draft.date)
+        : null;
+      if (dayOhlcv) {
+        sim.market.open = dayOhlcv.open;
+        sim.market.high = Math.max(dayOhlcv.high, dayOhlcv.open, dayOhlcv.close);
+        sim.market.low = Math.min(dayOhlcv.low, dayOhlcv.open, dayOhlcv.close);
+        sim.market.close = dayOhlcv.close;
+        sim.market.change = dayOhlcv.close - prevClose;
+        sim.market.changePct = Number(((sim.market.change / Math.max(10, prevClose)) * 100).toFixed(2));
+        sim.market.volume = Math.max(1000, dayOhlcv.volume);
+        sim.market.marketCap = dayOhlcv.close * (appState.company?.sharesOutstanding || 0);
+        if (sim.preMarket) sim.preMarket.expectedOpen = dayOhlcv.open;
       }
 
       const newRecord = {
@@ -4790,6 +4872,7 @@
       getState: () => appState,
       onMutate: () => {
         saveState("approvals");
+        pushApprovalsToLocalServer();
       },
       onDelete: (id) => {
         recordDeletedId(appState, "approvals", id);
@@ -4828,5 +4911,7 @@
     }
   }, 60000);
 
-  tryLoadServerState();
+  Promise.resolve(tryLoadServerState()).finally(() => {
+    syncApprovalsFromLocalServer(true);
+  });
 })();
