@@ -8,6 +8,9 @@ window.HSPC = window.HSPC || {};
 window.HSPC.CloudSync = (function () {
   const CFG_KEY = "HSPC_CLOUD_GIST_CFG_V1";
   const GIST_FILENAME = "hspc-state.json";
+  const APPROVALS_FILENAME = "approvals.json";
+  const AGENT_STATUS_FILENAME = "agent_status.json";
+  const HANDOFFS_FILENAME = "handoffs.json";
   const API_BASE = "https://api.github.com/gists";
 
   function loadConfig() {
@@ -77,7 +80,23 @@ window.HSPC.CloudSync = (function () {
     return gistId;
   }
 
-  async function pullState() {
+  async function readGistFileJson(filesObj, filename) {
+    const fileObj = filesObj && filesObj[filename];
+    if (!fileObj) return null;
+    try {
+      let content = fileObj.content || "";
+      if (fileObj.truncated && fileObj.raw_url) {
+        const rawRes = await fetch(fileObj.raw_url, { cache: "no-store" });
+        if (rawRes.ok) content = await rawRes.text();
+      }
+      if (!content.trim()) return null;
+      return JSON.parse(content);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function pullBundle() {
     const { token, gistId } = loadConfig();
     if (!token || !gistId) return null;
     const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
@@ -87,15 +106,25 @@ window.HSPC.CloudSync = (function () {
     });
     if (!res.ok) throw new Error(`클라우드 불러오기 실패 (HTTP ${res.status})`);
     const data = await res.json();
-    const fileObj = data?.files?.[GIST_FILENAME];
-    if (!fileObj) return null;
-    let content = fileObj.content || "";
-    if (fileObj.truncated && fileObj.raw_url) {
-      const rawRes = await fetch(fileObj.raw_url, { cache: "no-store" });
-      if (rawRes.ok) content = await rawRes.text();
-    }
-    if (!content.trim()) return null;
-    return JSON.parse(content);
+    const files = data?.files || {};
+    const [state, approvals, agentStatus, handoffs] = await Promise.all([
+      readGistFileJson(files, GIST_FILENAME),
+      readGistFileJson(files, APPROVALS_FILENAME),
+      readGistFileJson(files, AGENT_STATUS_FILENAME),
+      readGistFileJson(files, HANDOFFS_FILENAME)
+    ]);
+    return {
+      state,
+      approvals,
+      agentStatus,
+      handoffs,
+      updatedAt: data?.updated_at || new Date().toISOString()
+    };
+  }
+
+  async function pullState() {
+    const bundle = await pullBundle();
+    return bundle ? bundle.state : null;
   }
 
   async function pushState(stateObj, opts) {
@@ -115,6 +144,23 @@ window.HSPC.CloudSync = (function () {
     if (opts && opts.keepalive && byteLen < 60000) fetchOpts.keepalive = true;
     const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, fetchOpts);
     if (!res.ok) throw new Error(`클라우드 저장 실패 (HTTP ${res.status})`);
+    return true;
+  }
+
+  async function pushApprovalsFile(payloadObj) {
+    const { token, gistId } = loadConfig();
+    if (!token || !gistId || !payloadObj) return false;
+    const bodyStr = JSON.stringify({
+      files: {
+        [APPROVALS_FILENAME]: { content: JSON.stringify(payloadObj, null, 2) }
+      }
+    });
+    const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: bodyStr
+    });
+    if (!res.ok) throw new Error(`결재 Gist 저장 실패 (HTTP ${res.status})`);
     return true;
   }
 
@@ -141,8 +187,10 @@ window.HSPC.CloudSync = (function () {
     clearConfig,
     isConfigured,
     createPrivateGist,
+    pullBundle,
     pullState,
     pushState,
+    pushApprovalsFile,
     testConnection
   };
 })();

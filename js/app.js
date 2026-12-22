@@ -1240,7 +1240,8 @@
     try {
       if (hasCloud) {
         try {
-          const data = await CS.pullState();
+          const bundle = typeof CS.pullBundle === "function" ? await CS.pullBundle() : { state: await CS.pullState() };
+          const data = bundle ? bundle.state : null;
           const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
           if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
@@ -1252,7 +1253,6 @@
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
-              if (ApprovalsController) ApprovalsController.render(appState);
             }
             if (needPush || hasPending) {
               await _doPushNow();
@@ -1260,6 +1260,10 @@
           } else if (Array.isArray(appState.dailyRecords) && appState.dailyRecords.length > 0) {
             console.warn("Remote Gist state empty/invalid — preserving local state.");
             if (hasPending || forceBidirectional) await _doPushNow();
+          }
+
+          if (bundle) {
+            await applyCloudBusAndApprovals(bundle);
           }
           $("sync-status-label").textContent = "클라우드 동기화됨";
           $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
@@ -1362,6 +1366,67 @@
   let busSyncInFlight = false;
   let lastBusPullMs = 0;
 
+  async function applyCloudBusAndApprovals(bundle) {
+    if (!bundle) return false;
+    const CS = window.HSPC.CloudSync;
+    let anyChanged = false;
+    if (bundle.approvals && ApprovalsController && typeof ApprovalsController.mergeFromRemote === "function") {
+      const resApr = ApprovalsController.mergeFromRemote(appState, bundle.approvals);
+      if (resApr.changed) {
+        anyChanged = true;
+        saveState("approvals");
+        ApprovalsController.updateBadge(appState);
+      }
+      if (resApr.needPushBack && CS && typeof CS.pushApprovalsFile === "function") {
+        CS.pushApprovalsFile(ApprovalsController.buildExportPayload(appState)).catch(() => {});
+      }
+    }
+    if (bundle.agentStatus || bundle.handoffs) {
+      const nextOrch = {
+        source: "gist",
+        updatedAt: bundle.agentStatus?.updatedAt || bundle.handoffs?.updatedAt || bundle.updatedAt || null,
+        agentStatus: bundle.agentStatus || (appState.orchestration && appState.orchestration.agentStatus) || null,
+        handoffs: Array.isArray(bundle.handoffs?.handoffs)
+          ? bundle.handoffs.handoffs
+          : (Array.isArray(bundle.handoffs) ? bundle.handoffs : ((appState.orchestration && appState.orchestration.handoffs) || []))
+      };
+      if (JSON.stringify(appState.orchestration || null) !== JSON.stringify(nextOrch)) {
+        appState.orchestration = nextOrch;
+        anyChanged = true;
+        saveState("orchestration");
+      }
+    }
+    if (ApprovalsController) {
+      ApprovalsController.updateBadge(appState);
+      if ($("view-approvals") && $("view-approvals").classList.contains("active")) {
+        ApprovalsController.render(appState);
+      }
+    }
+    return anyChanged;
+  }
+
+  let cloudBusSyncInFlight = false;
+  let lastCloudBusPullMs = 0;
+
+  async function syncCloudBusAndApprovals(force) {
+    const CS = window.HSPC.CloudSync;
+    if (!CS || !CS.isConfigured() || typeof CS.pullBundle !== "function") return false;
+    if (cloudBusSyncInFlight) return false;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastCloudBusPullMs < 15000) return false;
+    cloudBusSyncInFlight = true;
+    lastCloudBusPullMs = nowMs;
+    try {
+      const bundle = await CS.pullBundle();
+      if (!bundle) return false;
+      return await applyCloudBusAndApprovals(bundle);
+    } catch (_) {
+      return false;
+    } finally {
+      cloudBusSyncInFlight = false;
+    }
+  }
+
   async function syncBusFromLocalServer(force) {
     if (!IS_LOCAL_SERVER) return false;
     if (busSyncInFlight) return false;
@@ -1375,6 +1440,7 @@
       const data = await res.json();
       if (!data || !data.ok) return false;
       const nextOrch = {
+        source: "local",
         updatedAt: data.updatedAt || null,
         agentStatus: data.agentStatus || null,
         handoffs: Array.isArray(data.handoffs?.handoffs) ? data.handoffs.handoffs : (Array.isArray(data.handoffs) ? data.handoffs : [])
@@ -1515,6 +1581,29 @@
           updateCloudUiStatus(err.message);
         }
       });
+
+      const exportBusBtn = $("btn-cloud-export-bus");
+      if (exportBusBtn) {
+        exportBusBtn.addEventListener("click", () => {
+          const tk = $("cloud-gh-token").value.trim() || CS.loadConfig().token;
+          const gid = $("cloud-gist-id").value.trim() || CS.loadConfig().gistId;
+          if (!tk || !gid) return alert("먼저 GitHub 토큰과 Private Gist ID를 입력하세요.");
+          const payload = {
+            gistId: gid,
+            githubToken: tk,
+            appUrl: `${window.location.origin}${window.location.pathname}#approvals`,
+            updatedAt: new Date().toISOString()
+          };
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "bus-gist.local.json";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          updateCloudUiStatus("bus-gist.local.json 다운로드 완료 — 00 Second Brain\\04_Bus\\ 폴더에 저장 후 HSPC_Bus_Watcher를 재기동하세요.");
+        });
+      }
     }
   }
 
@@ -1605,6 +1694,7 @@
       ApprovalsController.render(appState);
       syncApprovalsFromLocalServer(true);
       syncBusFromLocalServer(true);
+      syncCloudBusAndApprovals(true);
     }
     else if (viewId === "view-timer") renderTimerView();
   }
@@ -4920,6 +5010,20 @@
       onMutate: () => {
         saveState("approvals");
         pushApprovalsToLocalServer();
+        const CS = window.HSPC.CloudSync;
+        if (CS && CS.isConfigured() && typeof CS.pushApprovalsFile === "function") {
+          CS.pushApprovalsFile(ApprovalsController.buildExportPayload(appState)).catch(() => {});
+        }
+      },
+      onRefresh: async () => {
+        await Promise.all([
+          syncApprovalsFromLocalServer(true),
+          syncBusFromLocalServer(true),
+          syncCloudBusAndApprovals(true)
+        ]);
+        if (window.HSPC && typeof window.HSPC.showToast === "function") {
+          window.HSPC.showToast("결재 및 전사 현황을 최신화했습니다.");
+        }
       },
       onDelete: (id) => {
         recordDeletedId(appState, "approvals", id);

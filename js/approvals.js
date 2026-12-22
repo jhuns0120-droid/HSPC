@@ -319,7 +319,8 @@ window.HSPC.ApprovalsController = (function () {
     const openHoCnt = handoffs.filter((h) => String(h?.status || "").toUpperCase() !== "DONE").length;
     const pendingCnt = list.filter((i) => i.status === "PENDING").length;
     const decidedCnt = list.filter((i) => i.status !== "PENDING").length;
-    const syncLabel = orch && orch.updatedAt ? `Bus 동기화 ${fmtKstShort(orch.updatedAt)} KST` : "로컬 Bus 미연결 (동기화 캐시 대기)";
+    const srcTag = orch && orch.source === "gist" ? "Gist 동기화" : (orch && orch.source === "local" ? "로컬 Bus" : "캐시");
+    const syncLabel = orch && orch.updatedAt ? `${srcTag} · ${fmtKstShort(orch.updatedAt)} KST` : "오프라인 캐시 (Gist 또는 로컬 Bus 연결 대기)";
 
     const pipeSteps = [
       { label: "사업부 작업", count: `${activeDivCnt}/5`, active: activeDivCnt > 0 },
@@ -384,7 +385,10 @@ window.HSPC.ApprovalsController = (function () {
             <h2 class="cc-title">전사 오케스트레이션 Command Center</h2>
             <span class="cc-sync-meta tabular">${esc(syncLabel)}</span>
           </div>
-          <button type="button" class="btn btn-sm" id="cc-toggle-btn">${ui.showCommandCenter ? "접기" : "펼치기"}</button>
+          <div class="apr-badge-row">
+            <button type="button" class="btn btn-sm" id="cc-refresh-btn">새로고침</button>
+            <button type="button" class="btn btn-sm" id="cc-toggle-btn">${ui.showCommandCenter ? "접기" : "펼치기"}</button>
+          </div>
         </div>
         ${ui.showCommandCenter ? `
           <div class="cc-body">
@@ -777,6 +781,15 @@ window.HSPC.ApprovalsController = (function () {
       divSel.addEventListener("change", () => {
         ui.divisionFilter = divSel.value || "ALL";
         render(state);
+      });
+    }
+
+    const ccRefresh = $("cc-refresh-btn");
+    if (ccRefresh) {
+      ccRefresh.addEventListener("click", () => {
+        if (hooks && typeof hooks.onRefresh === "function") {
+          hooks.onRefresh();
+        }
       });
     }
 
