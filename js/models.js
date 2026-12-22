@@ -666,6 +666,7 @@ window.HSPC.createInitialState = function createInitialState() {
       studyTimer: 0,
       news: 0,
       approvals: 0,
+      orchestration: 0,
       settings: 0
     },
     deletedIds: {
@@ -675,6 +676,12 @@ window.HSPC.createInitialState = function createInitialState() {
       approvals: {}
     },
     approvals: [],
+    notifiedApprovalIds: [],
+    orchestration: {
+      updatedAt: null,
+      agentStatus: null,
+      handoffs: []
+    },
     company: {
       ticker: "HSPC",
       name: "HSPC Corp.",

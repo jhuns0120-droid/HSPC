@@ -41,12 +41,24 @@ window.HSPC.ApprovalsController = (function () {
     HOLD: { label: "보류", cls: "apr-st-hold" }
   };
 
+  const PIPELINE_STAGES = ["의도", "스펙", "구현", "Merge", "검증"];
+  const DIV_ORDER = ["rnd", "healthcare", "finance", "media", "operations"];
+  const CC_DIV_LABELS = {
+    rnd: "R&D 사업부",
+    healthcare: "헬스케어 사업부",
+    finance: "자산관리 사업부",
+    media: "미디어 사업부",
+    operations: "경영지원 사업부",
+    infra: "경영지원 사업부"
+  };
+
   let hooks = null;
   let ui = {
     statusFilter: "ALL", // ALL | PENDING | APPROVED | REJECTED | HOLD
     divisionFilter: "ALL",
     selectedId: null,
-    showCreateModal: false
+    showCreateModal: false,
+    showCommandCenter: true
   };
 
   function $(id) { return document.getElementById(id); }
@@ -249,6 +261,153 @@ window.HSPC.ApprovalsController = (function () {
 
   function getPendingCount(state) {
     return ensureList(state).filter((it) => it && it.status === "PENDING").length;
+  }
+
+  function sanitizeNtfyTopic(raw) {
+    return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  }
+
+  function sendNtfyForNewPending(state) {
+    if (!state || typeof fetch !== "function") return 0;
+    const topic = sanitizeNtfyTopic(state.workout && state.workout.ntfyTopic);
+    if (!topic) return 0;
+    if (!Array.isArray(state.notifiedApprovalIds)) state.notifiedApprovalIds = [];
+    const seen = new Set(state.notifiedApprovalIds);
+    const list = ensureList(state);
+    const targets = list.filter((it) => it && it.status === "PENDING" && it.id && !seen.has(it.id));
+    if (!targets.length) return 0;
+
+    const clickUrl = `${window.location.origin}${window.location.pathname}#approvals`;
+    targets.forEach((it) => {
+      const divLabel = (DIVISIONS[it.division] || DIVISIONS.operations).label;
+      const lvlLabel = (LEVELS[it.level] || LEVELS.L3).label;
+      fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+        method: "POST",
+        headers: {
+          Title: `[HSPC 결재 요청] ${divLabel} · ${lvlLabel}`,
+          Click: clickUrl,
+          Tags: "clipboard"
+        },
+        body: String(it.title || it.id)
+      }).then((res) => {
+        if (res && res.ok) {
+          if (!Array.isArray(state.notifiedApprovalIds)) state.notifiedApprovalIds = [];
+          if (!state.notifiedApprovalIds.includes(it.id)) {
+            state.notifiedApprovalIds.push(it.id);
+            if (state.notifiedApprovalIds.length > 200) {
+              state.notifiedApprovalIds = state.notifiedApprovalIds.slice(-200);
+            }
+            if (hooks && hooks.onMutate) hooks.onMutate();
+          }
+        }
+      }).catch(() => {});
+    });
+    return targets.length;
+  }
+
+  function renderCommandCenter(state) {
+    const orch = state && state.orchestration && typeof state.orchestration === "object" ? state.orchestration : null;
+    const divisionsMap = (orch && orch.agentStatus && orch.agentStatus.divisions && typeof orch.agentStatus.divisions === "object")
+      ? orch.agentStatus.divisions
+      : {};
+    const handoffs = (orch && Array.isArray(orch.handoffs))
+      ? orch.handoffs
+      : (orch && orch.handoffs && Array.isArray(orch.handoffs.handoffs) ? orch.handoffs.handoffs : []);
+    const list = ensureList(state);
+
+    const activeDivCnt = DIV_ORDER.filter((k) => String(divisionsMap[k]?.status || "").toUpperCase() === "ACTIVE").length;
+    const openHoCnt = handoffs.filter((h) => String(h?.status || "").toUpperCase() !== "DONE").length;
+    const pendingCnt = list.filter((i) => i.status === "PENDING").length;
+    const decidedCnt = list.filter((i) => i.status !== "PENDING").length;
+    const syncLabel = orch && orch.updatedAt ? `Bus 동기화 ${fmtKstShort(orch.updatedAt)} KST` : "로컬 Bus 미연결 (동기화 캐시 대기)";
+
+    const pipeSteps = [
+      { label: "사업부 작업", count: `${activeDivCnt}/5`, active: activeDivCnt > 0 },
+      { label: "부서 간 Handoff", count: `${openHoCnt}건`, active: openHoCnt > 0 },
+      { label: "비서 검토", count: openHoCnt > 0 ? "연계 중" : "대기", active: false },
+      { label: "결재 대기 (L3)", count: `${pendingCnt}건`, alert: pendingCnt > 0 },
+      { label: "승인 / 반려", count: `${decidedCnt}건`, active: decidedCnt > 0 },
+      { label: "03_Logs 기록", count: decidedCnt > 0 ? `${decidedCnt}건` : "대기", active: false }
+    ];
+
+    const divCardsHtml = DIV_ORDER.map((key) => {
+      const d = divisionsMap[key] || { name: CC_DIV_LABELS[key] || key, status: "IDLE", stage: "-", currentTask: "상태 정보 없음", updatedAt: null };
+      const isActive = String(d.status || "").toUpperCase() === "ACTIVE";
+      const curStage = String(d.stage || "").trim();
+      const curIdx = PIPELINE_STAGES.indexOf(curStage);
+      const stepsHtml = PIPELINE_STAGES.map((st, idx) => {
+        const cls = curIdx >= 0 ? (idx < curIdx ? "is-done" : (idx === curIdx ? "is-current" : "")) : "";
+        return `<span class="cc-step-chip ${cls}">${esc(st)}</span>`;
+      }).join("");
+      return `
+        <div class="cc-div-card ${isActive ? "is-active" : ""}">
+          <div class="cc-div-top">
+            <span class="cc-div-name">${esc(d.name || CC_DIV_LABELS[key])}</span>
+            <span class="cc-state-dot ${isActive ? "is-active" : ""}">${isActive ? "ACTIVE" : "IDLE"}</span>
+          </div>
+          <div class="cc-stepper">${stepsHtml}</div>
+          <div class="cc-div-task">${esc(d.currentTask || "작업 대기")}</div>
+          <div class="cc-div-time tabular">${esc(fmtKstShort(d.updatedAt))}</div>
+        </div>
+      `;
+    }).join("");
+
+    const hoHtml = handoffs.length
+      ? handoffs.map((h) => {
+          const fromLabel = CC_DIV_LABELS[h.from] || h.from || "?";
+          const toLabel = CC_DIV_LABELS[h.to] || h.to || "?";
+          const prio = String(h.priority || "P1").toUpperCase();
+          const st = String(h.status || "OPEN").toUpperCase();
+          const stCls = st === "DONE" ? "cc-ho-done" : (st === "IN_PROGRESS" ? "cc-ho-prog" : "cc-ho-open");
+          const pCls = prio === "P0" ? "cc-ho-p0" : "cc-ho-p1";
+          return `
+            <div class="cc-handoff-card">
+              <div class="cc-handoff-top">
+                <span class="cc-handoff-route">${esc(fromLabel)} → ${esc(toLabel)}</span>
+                <div class="apr-badge-row">
+                  <span class="apr-pill ${pCls}">${esc(prio)}</span>
+                  <span class="apr-pill ${stCls}">${esc(st)}</span>
+                  ${h.targetRelease ? `<span class="apr-time">${esc(h.targetRelease)}</span>` : ""}
+                </div>
+              </div>
+              <div class="cc-handoff-title">${esc(h.title || h.id)}</div>
+              ${h.detail ? `<div class="cc-handoff-detail">${esc(h.detail)}</div>` : ""}
+            </div>
+          `;
+        }).join("")
+      : `<div class="apr-muted" style="padding:6px 0;">현재 등록된 부서 간 Handoff 티켓이 없습니다.</div>`;
+
+    return `
+      <div class="card cc-panel">
+        <div class="cc-head">
+          <div class="cc-head-left">
+            <h2 class="cc-title">전사 오케스트레이션 Command Center</h2>
+            <span class="cc-sync-meta tabular">${esc(syncLabel)}</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="cc-toggle-btn">${ui.showCommandCenter ? "접기" : "펼치기"}</button>
+        </div>
+        ${ui.showCommandCenter ? `
+          <div class="cc-body">
+            <div class="cc-pipeline tabular">
+              ${pipeSteps.map((s) => `
+                <div class="cc-pipe-step ${s.alert ? "is-alert" : (s.active ? "is-active" : "")}">
+                  <span class="cc-pipe-label">${esc(s.label)}</span>
+                  <span class="cc-pipe-count">${esc(s.count)}</span>
+                </div>
+              `).join("")}
+            </div>
+            <div>
+              <div class="cc-subhead"><span>5대 사업부 현황 (04_Bus/agent_status.json)</span></div>
+              <div class="cc-div-grid">${divCardsHtml}</div>
+            </div>
+            <div>
+              <div class="cc-subhead"><span>부서 간 Handoff 흐름 (04_Bus/handoffs.json)</span><span class="apr-time tabular">${handoffs.length}건</span></div>
+              <div class="cc-handoff-list">${hoHtml}</div>
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
   }
 
   function updateBadge(state) {
@@ -564,6 +723,8 @@ window.HSPC.ApprovalsController = (function () {
         </div>
       </div>
 
+      ${renderCommandCenter(state)}
+
       <div class="card apr-toolbar-card">
         <div class="apr-status-tabs">
           ${statusTabs.map((t) => `<button type="button" class="btn btn-sm apr-tab-btn ${ui.statusFilter === t.key ? "btn-primary" : ""}" data-apr-status="${t.key}">${esc(t.label)}</button>`).join("")}
@@ -615,6 +776,14 @@ window.HSPC.ApprovalsController = (function () {
     if (divSel) {
       divSel.addEventListener("change", () => {
         ui.divisionFilter = divSel.value || "ALL";
+        render(state);
+      });
+    }
+
+    const ccToggle = $("cc-toggle-btn");
+    if (ccToggle) {
+      ccToggle.addEventListener("click", () => {
+        ui.showCommandCenter = !ui.showCommandCenter;
         render(state);
       });
     }
@@ -779,6 +948,7 @@ window.HSPC.ApprovalsController = (function () {
     render,
     updateBadge,
     getPendingCount,
+    sendNtfyForNewPending,
     copyMarkdown,
     exportJson,
     normalizeItem,

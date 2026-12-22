@@ -889,7 +889,7 @@
     if (msgEl && msg) msgEl.textContent = msg;
   }
 
-  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "settings"];
+  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "orchestration", "settings"];
   const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals"];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
   const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
@@ -1050,6 +1050,12 @@
       localState.approvals,
       remoteState.approvals
     );
+    const localNotif = Array.isArray(localState.notifiedApprovalIds) ? localState.notifiedApprovalIds : [];
+    const remoteNotif = Array.isArray(remoteState.notifiedApprovalIds) ? remoteState.notifiedApprovalIds : [];
+    const notifSet = new Set([...localNotif, ...remoteNotif]);
+    merged.notifiedApprovalIds = Array.from(notifSet).slice(-200);
+    if (merged.notifiedApprovalIds.length > localNotif.length) changedLocal = true;
+    if (merged.notifiedApprovalIds.length > remoteNotif.length) needPush = true;
 
     // 섹션 단위 최신 타임스탬프 채택
     const pickSec = (secKey, prop) => {
@@ -1068,6 +1074,7 @@
     pickSec("dailyRecords", "weeklyEarningsHistory");
     pickSec("dailyRecords", "monthlyEarningsHistory");
     pickSec("settings", "consensusHistory");
+    pickSec("orchestration", "orchestration");
 
     merged.deletedIds = mergedDeleted;
     merged.sectionUpdatedAt = secOut;
@@ -1338,6 +1345,9 @@
           ApprovalsController.render(appState);
         }
       }
+      if (typeof ApprovalsController.sendNtfyForNewPending === "function") {
+        ApprovalsController.sendNtfyForNewPending(appState);
+      }
       if (result.needPushBack) {
         await pushApprovalsToLocalServer();
       }
@@ -1346,6 +1356,42 @@
       return false;
     } finally {
       approvalsSyncInFlight = false;
+    }
+  }
+
+  let busSyncInFlight = false;
+  let lastBusPullMs = 0;
+
+  async function syncBusFromLocalServer(force) {
+    if (!IS_LOCAL_SERVER) return false;
+    if (busSyncInFlight) return false;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastBusPullMs < 15000) return false;
+    busSyncInFlight = true;
+    lastBusPullMs = nowMs;
+    try {
+      const res = await fetch("/api/bus", { cache: "no-store" });
+      if (!res || !res.ok) return false;
+      const data = await res.json();
+      if (!data || !data.ok) return false;
+      const nextOrch = {
+        updatedAt: data.updatedAt || null,
+        agentStatus: data.agentStatus || null,
+        handoffs: Array.isArray(data.handoffs?.handoffs) ? data.handoffs.handoffs : (Array.isArray(data.handoffs) ? data.handoffs : [])
+      };
+      const changed = JSON.stringify(appState.orchestration || null) !== JSON.stringify(nextOrch);
+      appState.orchestration = nextOrch;
+      if (changed) {
+        saveState("orchestration");
+        if (ApprovalsController && $("view-approvals") && $("view-approvals").classList.contains("active")) {
+          ApprovalsController.render(appState);
+        }
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    } finally {
+      busSyncInFlight = false;
     }
   }
 
@@ -1558,6 +1604,7 @@
     else if (viewId === "view-approvals" && ApprovalsController) {
       ApprovalsController.render(appState);
       syncApprovalsFromLocalServer(true);
+      syncBusFromLocalServer(true);
     }
     else if (viewId === "view-timer") renderTimerView();
   }
@@ -4911,7 +4958,16 @@
     }
   }, 60000);
 
+  function handleHashDeepLink() {
+    if (window.location.hash === "#approvals") {
+      switchView("view-approvals");
+    }
+  }
+  window.addEventListener("hashchange", handleHashDeepLink);
+  handleHashDeepLink();
+
   Promise.resolve(tryLoadServerState()).finally(() => {
     syncApprovalsFromLocalServer(true);
+    syncBusFromLocalServer(true);
   });
 })();
