@@ -228,6 +228,10 @@ window.HSPC.IntradayEngine = (function () {
       baseTicks = Math.min(4, Math.max(1, Math.round(absW * 0.25)));
       capTicks = 12;
       volBoost = 1600;
+    } else if (type === "DISCLOSURE") {
+      baseTicks = Math.min(8, Math.max(1, Math.round(absW)));
+      capTicks = 20;
+      volBoost = 1800 + Math.round(absW * 350);
     } else if (type === "EARNINGS") {
       // 공식 실적발표 컨센서스 서프라이즈(%) 비례 강한 리레이팅 틱 반영
       baseTicks = Math.min(25, Math.max(4, Math.round(absW * 0.45)));
@@ -732,7 +736,7 @@ window.HSPC.IntradayEngine = (function () {
       lastBar.high = Math.max(lastBar.high, nextPrice);
       lastBar.low = Math.min(lastBar.low, nextPrice);
       lastBar.volume = Math.round((lastBar.volume || 0) + volBoost);
-      if (label && dir > 0) {
+      if (label && (dir > 0 || type === "DISCLOSURE")) {
         lastBar.eventTag = String(label).slice(0, 18);
       }
     }
@@ -749,6 +753,7 @@ window.HSPC.IntradayEngine = (function () {
       timeLabel: formatHHMM(nowMs),
       type,
       label: label || type,
+      weight: Number(weight) || 1,
       deltaWon: actualDelta
     });
     if (intra.events.length > 60) {
@@ -930,12 +935,33 @@ window.HSPC.IntradayEngine = (function () {
 
   function inferEventTypeFromTag(tag) {
     const s = String(tag || "");
+    if (s.includes("공시")) return "DISCLOSURE";
     if (s.includes("운동")) return "WORKOUT";
     if (s.includes("순공") || s.includes("타이머")) return "TIMER";
     if (s.includes("완료:")) return "TASK";
     if (s.includes("실적")) return "EARNINGS";
     if (s.includes("예상치")) return "CONSENSUS";
     return "STUDY";
+  }
+
+  function hasIntradayDiscontinuity(sessionObj) {
+    if (!sessionObj || !Array.isArray(sessionObj.bars) || sessionObj.bars.length === 0) return false;
+    const bars = sessionObj.bars;
+    for (let i = 1; i < bars.length; i++) {
+      if (!bars[i] || !bars[i - 1]) continue;
+      if (bars[i].open !== bars[i - 1].close) return true;
+      if (!bars[i].eventTag && Math.abs((bars[i].close || 0) - (bars[i].open || 0)) >= 150) return true;
+    }
+    const anchor = Number(sessionObj.fundamentalAnchor || 0);
+    if (anchor <= 0) return true;
+    const openP = Number(sessionObj.open || bars[0].open || 0);
+    const evSum = (Array.isArray(sessionObj.events) ? sessionObj.events : []).reduce((sum, ev) => {
+      if (!ev || ev.type === "OPEN") return sum;
+      return sum + (Number(ev.deltaWon) || 0);
+    }, 0);
+    const expectedAnchor = openP + evSum - Number(sessionObj.driftWonAccum || 0);
+    if (Math.abs(anchor - expectedAnchor) >= 50) return true;
+    return false;
   }
 
   // 특정 날짜(예: 2026-12-20~22)의 기존 events(유실 시 bars.eventTag 폴백)를 보존한 채 새 변동성 엔진으로 연쇄 재구성
@@ -974,9 +1000,11 @@ window.HSPC.IntradayEngine = (function () {
     const openPrice = clamp(roundTick10(prevClose + oldGap), lower, upper);
 
     const validSrcBars = sanitizeBarsForDate(srcBars, targetDateStr, oldPrevClose);
+    const forcedEnd = opts && Number(opts.targetEndTs) > 0 ? floorTo5Min(Number(opts.targetEndTs)) : 0;
+    const lastSrcTs = validSrcBars.length > 0 ? validSrcBars[validSrcBars.length - 1].ts : openTs;
     const endTs = dailyIdx >= 0
       ? closeTs
-      : (validSrcBars.length > 0 ? clamp(validSrcBars[validSrcBars.length - 1].ts, openTs, closeTs) : closeTs);
+      : clamp(Math.max(forcedEnd, lastSrcTs), openTs, closeTs);
 
     let rawEvents = Array.isArray(src.events)
       ? src.events.filter((ev) => ev && ev.type && ev.type !== "OPEN" && typeof ev.ts === "number")
@@ -1021,11 +1049,12 @@ window.HSPC.IntradayEngine = (function () {
       dayPrevClose: prevClose
     };
     const rebuiltBars = [firstBar];
+    const existingOpenEv = Array.isArray(src.events) ? src.events.find((ev) => ev && ev.type === "OPEN") : null;
     const rebuiltEvents = [{
       ts: openTs,
       timeLabel: firstBar.timeLabel,
       type: "OPEN",
-      label: "08:00 정규장 개장 (v9.5.1 재구성)",
+      label: (existingOpenEv && existingOpenEv.label) ? String(existingOpenEv.label) : "08:00 정규장 개장",
       deltaWon: openPrice - prevClose
     }];
 
@@ -1087,9 +1116,12 @@ window.HSPC.IntradayEngine = (function () {
         let rawDelta = Number(ev.deltaWon);
         let volBoost = 2200;
         if (!Number.isFinite(rawDelta) || rawDelta === 0) {
-          // 구 상한 벽 고착(actualDelta=0)으로 기록된 촉매도 가중치 기반 복원
-          const fallbackW = ev.type === "WORKOUT" ? 8000 : ev.type === "STUDY" ? 3 : ev.type === "TASK" ? 4 : 10;
-          const est = calcCatalystTicks(ev.type, isNegLabel ? -fallbackW : fallbackW, band.catalystMult);
+          // 구 상한 벽 고착(actualDelta=0) 또는 유실 복원 촉매 → ev.weight 우선, 없을 시 폴백 가중치 사용
+          const fallbackW = ev.type === "WORKOUT" ? 8000 : ev.type === "STUDY" ? 3 : ev.type === "TASK" ? 4 : ev.type === "DISCLOSURE" ? 1 : 10;
+          const evWeight = Number.isFinite(Number(ev.weight)) && Number(ev.weight) !== 0
+            ? Number(ev.weight)
+            : (isNegLabel ? -fallbackW : fallbackW);
+          const est = calcCatalystTicks(ev.type, evWeight, band.catalystMult);
           rawDelta = est.deltaWon;
           volBoost = est.volBoost;
         }
@@ -1101,8 +1133,8 @@ window.HSPC.IntradayEngine = (function () {
         bar.high = Math.max(bar.high, nextP);
         bar.low = Math.min(bar.low, nextP);
         bar.volume = Math.round(bar.volume + volBoost);
-        if (lbl && appliedDelta >= 0) bar.eventTag = lbl.slice(0, 18);
-        if (appliedDelta >= 0) lastActivityMs = ev.ts;
+        if (lbl && (appliedDelta !== 0 || ev.type === "DISCLOSURE")) bar.eventTag = lbl.slice(0, 18);
+        if (appliedDelta >= 0 || ev.type === "DISCLOSURE") lastActivityMs = Math.max(lastActivityMs, ev.ts);
         rebuiltEvents.push(Object.assign({}, ev, { deltaWon: appliedDelta }));
       });
 
@@ -1170,6 +1202,7 @@ window.HSPC.IntradayEngine = (function () {
     completeSessionBarsToClose,
     reconcileDailyWithIntraday,
     repairGapsInBars,
+    hasIntradayDiscontinuity,
     replayDateSession
   };
 })();

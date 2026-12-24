@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v9.8";
+  const APP_VERSION = "v9.8.1";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
   const LEGACY_STORAGE_KEYS = [
     "HSPC_TERMINAL_STATE_V5",
@@ -757,6 +757,16 @@
     if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
       parsed.workout = window.HSPC.createDefaultWorkoutState();
     }
+    // v9.8.1 Phase A: 부팅 시 오염된 당일 5분봉(불연속·fundamentalAnchor 괴리) 자동 결정론 복구
+    const IEBoot = window.HSPC.IntradayEngine;
+    if (IEBoot && parsed.intraday && parsed.intraday.date === todayStr && Array.isArray(parsed.intraday.bars) && parsed.intraday.bars.length > 0) {
+      const needRechain = !parsed.migrations.v981IntradayRechain || (typeof IEBoot.hasIntradayDiscontinuity === "function" && IEBoot.hasIntradayDiscontinuity(parsed.intraday));
+      if (needRechain && typeof IEBoot.replayDateSession === "function") {
+        IEBoot.replayDateSession(parsed, todayStr, { targetEndTs: parsed.intraday.lastBarTs });
+      }
+      parsed.migrations.v981IntradayRechain = true;
+    }
+
     // v9.8 Phase 0: 부팅 시 5분봉 → 일/주/월봉 SSOT 상시 정합화
     if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.reconcileDailyWithIntraday === "function") {
       window.HSPC.IntradayEngine.reconcileDailyWithIntraday(parsed);
@@ -869,8 +879,9 @@
         if (parsed && Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
           const needsV95Persist = !(parsed.migrations && parsed.migrations.v95Replay20261220);
           const needsV951Persist = !(parsed.migrations && parsed.migrations.v951ChainRepair20261220_22);
+          const needsV981Persist = !(parsed.migrations && parsed.migrations.v981IntradayRechain);
           const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist || needsV951Persist) {
+          if (migratedFrom || needsV95Persist || needsV951Persist || needsV981Persist) {
             window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
@@ -1088,7 +1099,14 @@
     merged.sectionUpdatedAt = secOut;
     merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
 
-    // v9.8 Phase 0: intraday / intradayHistory 타임스탬프 합집합 무손실 병합
+    // v9.8.1 Phase A: Event-Sourced 결정론적 intraday / intradayHistory 병합 (bars 단순 혼합 금지 + fundamentalAnchor 재계산)
+    const intradaySig = (obj) => {
+      if (!obj || !Array.isArray(obj.bars) || obj.bars.length === 0) return obj ? `${obj.date || ""}|0` : "null";
+      const last = obj.bars[obj.bars.length - 1];
+      const evs = Array.isArray(obj.events) ? obj.events : [];
+      return `${obj.date || ""}|${obj.prevClose || 0}|${obj.open || 0}|${obj.high || 0}|${obj.low || 0}|${obj.currentPrice || last.close || 0}|${obj.bars.length}|${last.ts || 0}|${obj.fundamentalAnchor || 0}|${evs.length}|${evs.reduce((s, e) => s + (Number(e && e.deltaWon) || 0), 0)}`;
+    };
+
     const mergeIntradayPair = (a, b, aSecTs, bSecTs) => {
       if (!a && !b) return null;
       if (!a) return JSON.parse(JSON.stringify(b));
@@ -1098,62 +1116,66 @@
       if (dA && dB && dA !== dB) {
         return JSON.parse(JSON.stringify(dA > dB ? a : b));
       }
-      const base = (bSecTs || 0) >= (aSecTs || 0) ? JSON.parse(JSON.stringify(b)) : JSON.parse(JSON.stringify(a));
-      const barMap = new Map();
-      const addBars = (arr) => {
-        (Array.isArray(arr) ? arr : []).forEach((bar) => {
-          if (!bar || typeof bar.ts !== "number") return;
-          const prev = barMap.get(bar.ts);
-          if (!prev) {
-            barMap.set(bar.ts, Object.assign({}, bar));
-          } else {
-            const prevTag = prev.eventTag && prev.eventTag !== "개장" && prev.eventTag !== "장마감";
-            const curTag = bar.eventTag && bar.eventTag !== "개장" && bar.eventTag !== "장마감";
-            if ((curTag && !prevTag) || (curTag === prevTag && (bar.volume || 0) > (prev.volume || 0))) {
-              barMap.set(bar.ts, Object.assign({}, bar));
-            }
-          }
-        });
-      };
-      addBars(a.bars);
-      addBars(b.bars);
-      const mergedBars = Array.from(barMap.values()).sort((x, y) => x.ts - y.ts);
+      const bWins = (bSecTs || 0) >= (aSecTs || 0);
+      const base = JSON.parse(JSON.stringify(bWins ? b : a));
 
+      // events 합집합 병합 (OPEN은 단일화, 나머지 ts|type|label 충돌 시 |deltaWon| 큰 항목 유지)
       const evtMap = new Map();
       const addEvts = (arr) => {
         (Array.isArray(arr) ? arr : []).forEach((ev) => {
           if (!ev) return;
-          const k = `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`;
-          if (!evtMap.has(k)) evtMap.set(k, Object.assign({}, ev));
+          const k = ev.type === "OPEN" ? `${ev.ts || 0}|OPEN` : `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`;
+          const prev = evtMap.get(k);
+          if (!prev || Math.abs(Number(ev.deltaWon) || 0) > Math.abs(Number(prev.deltaWon) || 0)) {
+            evtMap.set(k, Object.assign({}, ev));
+          }
         });
       };
       addEvts(a.events);
       addEvts(b.events);
       const mergedEvents = Array.from(evtMap.values()).sort((x, y) => (x.ts || 0) - (y.ts || 0)).slice(-60);
 
-      base.date = dA || dB || base.date || "";
-      base.bars = mergedBars;
-      base.events = mergedEvents;
-      if (mergedBars.length > 0) {
-        base.open = mergedBars[0].open;
-        base.currentPrice = mergedBars[mergedBars.length - 1].close;
-        base.high = Math.max(...mergedBars.map((x) => x.high));
-        base.low = Math.min(...mergedBars.map((x) => x.low));
-        base.lastBarTs = mergedBars[mergedBars.length - 1].ts;
-        if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.repairGapsInBars === "function") {
-          window.HSPC.IntradayEngine.repairGapsInBars(base);
-        }
+      // 공통 기준값 (prevClose / open / maxBarTs / lastActivityMs)
+      const aPrev = Number(a.prevClose || 0);
+      const bPrev = Number(b.prevClose || 0);
+      const prevClose = bWins ? (bPrev > 0 ? bPrev : aPrev) : (aPrev > 0 ? aPrev : bPrev);
+
+      const aBars = Array.isArray(a.bars) ? a.bars : [];
+      const bBars = Array.isArray(b.bars) ? b.bars : [];
+      const aOpen = Number((aBars[0] && aBars[0].open) || a.open || 0);
+      const bOpen = Number((bBars[0] && bBars[0].open) || b.open || 0);
+      const aOpenGap = Math.abs(aOpen - (aPrev || prevClose));
+      const bOpenGap = Math.abs(bOpen - (bPrev || prevClose));
+      let open = bWins ? (bOpen > 0 ? bOpen : aOpen) : (aOpen > 0 ? aOpen : bOpen);
+      if (aOpen > 0 && bOpen > 0 && aOpen !== bOpen) {
+        // 양쪽 시가 상이 시 장외 갭이 큰 유효 개장가(또는 동일 시 최신) 선택으로 대칭성 보장
+        open = aOpenGap > bOpenGap ? aOpen : (bOpenGap > aOpenGap ? bOpen : open);
       }
-      base.lastActivityMs = Math.max(Number(a.lastActivityMs || 0), Number(b.lastActivityMs || 0));
+
+      const aBarMaxTs = aBars.length ? Math.max(...aBars.map((x) => Number(x && x.ts) || 0)) : 0;
+      const bBarMaxTs = bBars.length ? Math.max(...bBars.map((x) => Number(x && x.ts) || 0)) : 0;
+      const maxBarTs = Math.max(Number(a.lastBarTs || 0), Number(b.lastBarTs || 0), aBarMaxTs, bBarMaxTs);
+      const lastActivityMs = Math.max(Number(a.lastActivityMs || 0), Number(b.lastActivityMs || 0));
+
+      // 폴백용 bars (events가 비어있는 레거시 히스토리의 eventTag 복원용으로만 유지)
+      const fallbackBars = aBars.length >= bBars.length ? aBars : bBars;
+
+      base.date = dA || dB || base.date || "";
+      base.prevClose = prevClose > 0 ? prevClose : base.prevClose;
+      base.open = open > 0 ? open : base.open;
+      base.events = mergedEvents;
+      base.bars = JSON.parse(JSON.stringify(fallbackBars));
+      base.lastBarTs = maxBarTs;
+      base.lastActivityMs = lastActivityMs;
       return base;
     };
+
+    const IE = window.HSPC.IntradayEngine;
     const lIntraTs = getSecTs(localState, "intraday");
     const rIntraTs = getSecTs(remoteState, "intraday");
     const chosenIntra = mergeIntradayPair(localState.intraday, remoteState.intraday, lIntraTs, rIntraTs);
     if (chosenIntra) {
       merged.intraday = chosenIntra;
-      if (localState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(localState.intraday)) changedLocal = true;
-      if (remoteState.intraday && JSON.stringify(chosenIntra) !== JSON.stringify(remoteState.intraday)) needPush = true;
     }
 
     // intradayHistory 날짜 키 합집합 무손실 병합 (배열 또는 객체 모두 지원)
@@ -1184,8 +1206,29 @@
         ? mergedHistArr
         : mergedHistObj;
     }
-    if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.reconcileDailyWithIntraday === "function") {
-      window.HSPC.IntradayEngine.reconcileDailyWithIntraday(merged);
+
+    // 결정론적 리플레이 실행 (양 기기 동일 OHLCV & fundamentalAnchor 보장)
+    if (IE && typeof IE.replayDateSession === "function") {
+      if (merged.intraday && merged.intraday.date && Array.isArray(merged.intraday.bars) && merged.intraday.bars.length > 0) {
+        IE.replayDateSession(merged, merged.intraday.date, { targetEndTs: merged.intraday.lastBarTs });
+      }
+      const histIter = Array.isArray(merged.intradayHistory)
+        ? merged.intradayHistory
+        : (merged.intradayHistory && typeof merged.intradayHistory === "object" ? Object.values(merged.intradayHistory) : []);
+      histIter.forEach((h) => {
+        if (h && h.date && Array.isArray(h.bars) && h.bars.length > 0 && typeof IE.hasIntradayDiscontinuity === "function" && IE.hasIntradayDiscontinuity(h)) {
+          IE.replayDateSession(merged, h.date, { targetEndTs: h.lastBarTs });
+        }
+      });
+    }
+    if (IE && typeof IE.reconcileDailyWithIntraday === "function") {
+      IE.reconcileDailyWithIntraday(merged);
+    }
+    // 리플레이 완료된 최종 결과 기준으로 changedLocal / needPush 판정 (무한 푸시 루프 방지)
+    if (merged.intraday) {
+      const finalSig = intradaySig(merged.intraday);
+      if (intradaySig(localState.intraday) !== finalSig) changedLocal = true;
+      if (intradaySig(remoteState.intraday) !== finalSig) needPush = true;
     }
 
     return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
@@ -4375,13 +4418,118 @@
       renderAll();
     });
 
+    // v9.8.1 Phase B: 데이터 입력 임시저장 실질 증분(delta) → 장중공시 촉매 산출
+    function computeDisclosureDelta(prevA, nextA) {
+      const p = prevA || {};
+      const n = nextA || {};
+      let totalWeight = 0;
+      const changedParts = [];
+      const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+      // R&D
+      const dPages = num(n.rnd?.completedPages) - num(p.rnd?.completedPages);
+      const dMin = num(n.rnd?.studyMinutes) - num(p.rnd?.studyMinutes);
+      if (dPages !== 0) {
+        totalWeight += dPages * 0.4;
+        changedParts.push(`학습 ${dPages >= 0 ? "+" : ""}${dPages}단위`);
+      }
+      if (dMin !== 0) {
+        totalWeight += (dMin / 30) * 0.5;
+        changedParts.push(`순공 ${dMin >= 0 ? "+" : ""}${dMin}분`);
+      }
+
+      // 헬스케어
+      const prevProt = num(p.healthcare?.proteinG);
+      const nextProt = num(n.healthcare?.proteinG);
+      const dProt = nextProt - prevProt;
+      if (dProt !== 0) {
+        totalWeight += dProt / 25;
+        if (prevProt < 120 && nextProt >= 120) totalWeight += 1.0;
+        else if (prevProt >= 120 && nextProt < 120) totalWeight -= 1.0;
+        changedParts.push(`단백질 ${nextProt}g`);
+      }
+      const prevKcal = num(p.healthcare?.kcal);
+      const nextKcal = num(n.healthcare?.kcal);
+      if (nextKcal > 3500 && prevKcal <= 3500) {
+        totalWeight -= 1.5;
+        changedParts.push(`식단 ${nextKcal}kcal`);
+      } else if (prevKcal > 3500 && nextKcal <= 3500) {
+        totalWeight += 1.5;
+        changedParts.push(`식단 ${nextKcal}kcal`);
+      }
+      const dVol = num(n.healthcare?.volumeKg) - num(p.healthcare?.volumeKg);
+      if (dVol !== 0) {
+        totalWeight += dVol / 3000;
+        changedParts.push(`운동 ${dVol >= 0 ? "+" : ""}${dVol}kg`);
+      }
+
+      // 자산관리
+      const dInc = num(n.finance?.income) - num(p.finance?.income);
+      const dExp = num(n.finance?.expense) - num(p.finance?.expense);
+      const dStk = num(n.finance?.stockDelta) - num(p.finance?.stockDelta);
+      if (dInc !== 0) {
+        totalWeight += dInc / 50000;
+        changedParts.push(`수입 ${dInc >= 0 ? "+" : ""}${Math.round(dInc / 10000)}만`);
+      }
+      if (dExp !== 0) {
+        totalWeight -= dExp / 30000;
+        changedParts.push(`지출 ${dExp >= 0 ? "+" : ""}${Math.round(dExp / 10000)}만`);
+      }
+      if (dStk !== 0) {
+        totalWeight += Math.max(-4, Math.min(4, dStk / 100000));
+        changedParts.push(`주식 ${dStk >= 0 ? "+" : ""}${Math.round(dStk / 10000)}만`);
+      }
+
+      // 미디어
+      const prevMedia = String(p.media?.workSummary || "").trim();
+      const nextMedia = String(n.media?.workSummary || "").trim();
+      if (!prevMedia && nextMedia) {
+        totalWeight += 1.5;
+        changedParts.push("미디어 작업");
+      } else if (prevMedia && !nextMedia) {
+        totalWeight -= 1.5;
+        changedParts.push("미디어 취소");
+      }
+
+      const netWeight = Math.max(-6, Math.min(6, Number(totalWeight.toFixed(2))));
+      if (changedParts.length === 0 || Math.abs(netWeight) < 0.25) {
+        return { shouldEmit: false, weight: 0, label: "" };
+      }
+      return {
+        shouldEmit: true,
+        weight: netWeight,
+        label: `장중공시: ${changedParts.slice(0, 2).join("·")}`
+      };
+    }
+
     $("btn-save-partial").addEventListener("click", () => {
       const d = JSON.parse(JSON.stringify(appState.activeDraft));
       appState.partialRecords = appState.partialRecords || {};
-      appState.partialRecords[d.date] = { date: d.date, dayOfWeek: d.dayOfWeek, actuals: d.actuals };
-      saveState("partialRecords");
+      const prevRec = appState.partialRecords[d.date];
+      const prevDisclosed = prevRec ? (prevRec.lastDisclosedActuals || prevRec.actuals || null) : null;
+      const todayStr = window.HSPC.getTodayLocalStr();
+      const IE = window.HSPC.IntradayEngine;
+
+      let disclosureMsg = "";
+      const sectionsToSave = ["partialRecords"];
+      if (d.date === todayStr && IE && typeof IE.pushCatalyst === "function") {
+        const delta = computeDisclosureDelta(prevDisclosed, d.actuals);
+        if (delta.shouldEmit) {
+          IE.pushCatalyst(appState, "DISCLOSURE", delta.weight, delta.label);
+          sectionsToSave.push("intraday");
+          disclosureMsg = ` + ${delta.label} 반영`;
+        }
+      }
+
+      appState.partialRecords[d.date] = {
+        date: d.date,
+        dayOfWeek: d.dayOfWeek,
+        actuals: d.actuals,
+        lastDisclosedActuals: JSON.parse(JSON.stringify(d.actuals))
+      };
+      saveState(sectionsToSave);
       renderAll();
-      alert(`${d.date} 임시저장 완료`);
+      alert(`${d.date} 임시저장 완료${disclosureMsg}`);
     });
 
     $("btn-commit-day").addEventListener("click", () => {
