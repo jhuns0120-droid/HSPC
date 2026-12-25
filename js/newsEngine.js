@@ -531,7 +531,9 @@ window.HSPC.NewsEngine = (function () {
   }
 
   function getUnreadCount(state) {
-    return ensureNews(state).filter((n) => n && !n.read).length;
+    const baseUnread = ensureNews(state).filter((n) => n && !n.read).length;
+    const colUnread = Array.isArray(state.agentColumns) ? state.agentColumns.filter((c) => c && !c.read).length : 0;
+    return baseUnread + colUnread;
   }
 
   function renderNewsView(state, activeFilter, callbacks) {
@@ -543,11 +545,12 @@ window.HSPC.NewsEngine = (function () {
     const cols = Array.isArray(state.agentColumns) ? state.agentColumns.map((c) => Object.assign({
       category: "column",
       outlet: c.author || "에이전트",
-      read: true,
       summary: c.body || "",
-      strengths: Array.isArray(c.highlights) ? c.highlights : [],
-      weaknesses: []
-    }, c)) : [];
+      strengths: Array.isArray(c.highlights) ? c.highlights : (Array.isArray(c.strengths) ? c.strengths : []),
+      weaknesses: Array.isArray(c.risks) ? c.risks : (Array.isArray(c.weaknesses) ? c.weaknesses : [])
+    }, c, {
+      read: Boolean(c && c.read)
+    })) : [];
     const list = ensureNews(state).concat(cols).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const unreadCnt = list.filter((n) => !n.read).length;
     if (unreadEl) unreadEl.textContent = unreadCnt > 0 ? `미열람 ${unreadCnt}건` : "모두 읽음";

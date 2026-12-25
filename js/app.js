@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0";
+  const APP_VERSION = "v10.0.1";
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -716,7 +716,7 @@
                   sourceTaskId: t.id,
                   pillarId: t.pillarId,
                   div: t.div,
-                  text: `${baseTitle} (이월)`,
+                  text: baseTitle,
                   done: false,
                   parentId: targetParentId,
                   estPages: est,
@@ -732,7 +732,7 @@
                   sourceTaskId: t.id,
                   pillarId: t.pillarId,
                   div: t.div,
-                  text: `${baseTitle} (이월)`,
+                  text: baseTitle,
                   done: false,
                   parentId: targetParentId,
                   estPages: rem,
@@ -843,6 +843,23 @@
       }
       parsed.migrations.v981IntradayRechain = true;
     }
+
+    // v10.0.1: 부팅 시 기존 저장 데이터의 레거시 꼬리표 자동 스트립
+    const stripCarryTag = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach((it) => {
+        if (it && typeof it.text === "string" && /\(\uC774\uC6D4\)/.test(it.text)) {
+          it.text = it.text.replace(/\s*\(\uC774\uC6D4\)\s*/g, " ").trim();
+        }
+      });
+    };
+    const p27Strip = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade;
+    if (p27Strip) {
+      Object.values(p27Strip.quarters || {}).forEach(stripCarryTag);
+      Object.values(p27Strip.months || {}).forEach(stripCarryTag);
+      Object.values(p27Strip.weeks || {}).forEach(stripCarryTag);
+    }
+    stripCarryTag(parsed.carryOverTray);
 
     // v9.8 Phase 0: 부팅 시 5분봉 → 일/주/월봉 SSOT 상시 정합화
     if (window.HSPC.IntradayEngine && typeof window.HSPC.IntradayEngine.reconcileDailyWithIntraday === "function") {
@@ -1190,10 +1207,15 @@
       merged.fy2026ClosingSnapshot = JSON.parse(JSON.stringify(rSnap || lSnap || null));
     }
 
-    // agentColumns: id/eventKey 합집합 + date 내림차순 최대 60건
+    // agentColumns: id/eventKey 합집합 + date 내림차순 최대 60건 (신규 유입 시 changedLocal = true 보장)
+    const prevColKeySet = new Set((Array.isArray(localState.agentColumns) ? localState.agentColumns : []).map((c) => (c && (c.id || c.eventKey)) || "").filter(Boolean));
     merged.agentColumns = mergeByKey(localState.agentColumns, remoteState.agentColumns, (c) => (c && (c.id || c.eventKey)) || "", newsRemoteNewer)
       .sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))
       .slice(0, 60);
+    if (merged.agentColumns.some((c) => { const k = (c && (c.id || c.eventKey)) || ""; return k && !prevColKeySet.has(k); }) ||
+        merged.agentColumns.length !== prevColKeySet.size) {
+      changedLocal = true;
+    }
 
     // offDays: 날짜 키 합집합, 동일 날짜 충돌 시 updatedAt 최신값
     merged.offDays = {};
@@ -1600,7 +1622,28 @@
     try {
       if (hasCloud) {
         try {
-          const data = await CS.pullState();
+          const bundle = typeof CS.pullBundle === "function" ? await CS.pullBundle() : { state: await CS.pullState(), agentColumns: [] };
+          const data = bundle ? bundle.state : null;
+          const remoteCols = bundle && Array.isArray(bundle.agentColumns) ? bundle.agentColumns : [];
+          if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
+            if (remoteCols.length > 0) {
+              data.agentColumns = mergeByKey(data.agentColumns, remoteCols, (c) => (c && (c.id || c.eventKey)) || "", true)
+                .sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))
+                .slice(0, 60);
+            }
+          } else if (remoteCols.length > 0) {
+            const prevLen = (appState.agentColumns || []).length;
+            const prevKeys = new Set((appState.agentColumns || []).map((c) => (c && (c.id || c.eventKey)) || "").filter(Boolean));
+            const mergedCols = mergeByKey(appState.agentColumns, remoteCols, (c) => (c && (c.id || c.eventKey)) || "", true)
+              .sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))
+              .slice(0, 60);
+            if (mergedCols.length !== prevLen || mergedCols.some((c) => !prevKeys.has((c && (c.id || c.eventKey)) || ""))) {
+              appState.agentColumns = mergedCols;
+              window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
+              if ($("view-news") && $("view-news").classList.contains("active")) renderNewsView();
+              updateNewsNavBadge();
+            }
+          }
           const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
 
           if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
@@ -1935,10 +1978,17 @@
       onToggleExpand: (id) => {
         const list = NewsEngine.ensureNews(appState);
         const found = list.find((n) => n && n.id === id);
+        let dirty = false;
         if (found && !found.read) {
           found.read = true;
-          saveState("news");
+          dirty = true;
         }
+        const colFound = (appState.agentColumns || []).find((c) => c && c.id === id);
+        if (colFound && !colFound.read) {
+          colFound.read = true;
+          dirty = true;
+        }
+        if (dirty) saveState("news");
         expandedNewsId = expandedNewsId === id ? null : id;
         updateNewsNavBadge();
         renderNewsView();
@@ -3888,27 +3938,24 @@
       : "";
 
     const selBlk = Calendar.ROUTINE_BLOCKS.find((b) => b.id === activeRoutineBlockId) || null;
-    const popHtml = selBlk ? `
+    const popHtml = (selBlk && Array.isArray(selBlk.items) && selBlk.items.length > 0) ? `
       <div class="rs-popover">
         <div class="rs-pop-head">
           <strong>${selBlk.label} (${String(Math.floor(selBlk.startMin / 60)).padStart(2, "0")}:${String(selBlk.startMin % 60).padStart(2, "0")}~${String(Math.floor(selBlk.endMin / 60)).padStart(2, "0")}:${String(selBlk.endMin % 60).padStart(2, "0")})</strong>
           <button type="button" class="pt-mini-btn" id="btn-rs-close">닫기</button>
         </div>
-        ${(selBlk.items || []).length ? `<div class="rs-pop-list">
+        <div class="rs-pop-list">
           ${selBlk.items.map((it) => {
             const checked = Boolean(rcDay[it.id] && rcDay[it.id].done);
             return `<label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${it.id}" data-rs-habit="${it.habitId || ""}" /><span>${it.label}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>`;
           }).join("")}
-        </div>` : `<div class="page-subtitle">세부 체크 항목 없음 · 드리프트 ${selBlk.drift === "pause" ? "정지" : selBlk.drift === "on" ? "활성" : "장외"}</div>`}
+        </div>
       </div>` : "";
 
     mount.innerHTML = `
       <div class="rs-head">
         <strong>일간 루틴 스펙트럼</strong>
-        <span class="tabular" style="font-size:12px;color:var(--text-secondary);">
-          ${isExam ? `<span class="badge badge-warn">시험일 면제</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : `공부 가용 <strong>${Math.floor(availMin / 60)}h ${availMin % 60}m</strong> / 9h`}
-          ${busyMerged.length ? ` · 보호구간 ${busyMerged.length}개` : ""}
-        </span>
+        ${isExam ? `<span class="badge badge-warn">시험일</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : ""}
       </div>
       <div class="rs-track">${barsHtml}${busyHtml}${nowMarker}</div>
       <div class="rs-scale tabular"><span>07:00</span><span>10:00</span><span>13:00</span><span>16:00</span><span>20:00</span><span>24:00</span></div>
@@ -4132,6 +4179,42 @@
       const st = clone();
       const f = Engine.computeWeeklyFinancials([], st.dailyRecords, st.company, st.weeklyEarningsHistory, 10000);
       return Number.isFinite(f.kpis.netCashFlow);
+    });
+    check("16. Incline Bench Press 복구 (workout+p3-1)", () => {
+      const st = clone();
+      st.workout = { history: [{ date: "2027-01-05", exercises: [{ name: "Incline Bench Press", sets: [{ weightKg: 85, reps: 5, done: true }] }] }] };
+      const best = window.HSPC.MandalaRules.computeBestLiftWeightKg(st, "bench");
+      const m = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
+      return best.bestWeightKg === 85 && m["p3-1"].pct === Math.round((85 / 90) * 100);
+    });
+    check("17. 일요일 알바 22:30 및 편집·삭제 오버라이드", () => {
+      const m0 = Calendar.getEventsForMonth(2026, 12, [], [], {});
+      const sun0 = (m0.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
+      const mDel = Calendar.getEventsForMonth(2026, 12, [], [], { "sun-work-2026-12-27": Date.now() });
+      const sunDel = (mDel.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
+      const mOvr = Calendar.getEventsForMonth(2026, 12, [{ id: "sun-work-2026-12-27", date: "2026-12-27", title: "알바(조정)", type: "work", startTime: "13:15", endTime: "19:00", overridesAuto: "sun-work" }], [], {});
+      const sunOvr = (mOvr.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
+      return Boolean(sun0 && sun0.endTime === "22:30" && !sunDel && sunOvr && sunOvr.endTime === "19:00");
+    });
+    check("18. WBS 간트 Summary/Activity 범위 산출", () => {
+      const st = clone();
+      const model = window.HSPC.GanttChart.buildWbsModel(st.plans["2027"]);
+      const p1 = model.summaries.find((s) => s.pillarId === 1);
+      return model.summaries.length === 8 && model.weeks.length >= 52 && Boolean(p1 && p1.startCol >= 0 && p1.endCol >= p1.startCol && p1.activities.length > 0);
+    });
+    check("19. agent_columns 60건 상한 무손실 병합", () => {
+      const l = clone(); const r = clone();
+      l.agentColumns = Array.from({ length: 40 }, (_, i) => ({ id: `col-l-${i}`, date: `2026-12-${String((i % 28) + 1).padStart(2, "0")}`, headline: `L${i}` }));
+      r.agentColumns = Array.from({ length: 40 }, (_, i) => ({ id: `col-r-${i}`, date: `2027-01-${String((i % 28) + 1).padStart(2, "0")}`, headline: `R${i}` }));
+      const res = mergeStates(l, r);
+      return res.changedLocal === true && res.merged.agentColumns.length === 60 && res.merged.agentColumns[0].date.startsWith("2027-01");
+    });
+    check("20. 레거시 꼬리표 부팅 자동 스트립", () => {
+      const st = clone();
+      st.plans["2027"].cascade.weeks["2026-12-W52"].push({ id: "tmp-strip", pillarId: 1, div: "rnd", text: "테스트 (\uC774\uC6D4)", done: false });
+      const norm = normalizeState(st);
+      const found = (norm.plans["2027"].cascade.weeks["2026-12-W52"] || []).find((x) => x.id === "tmp-strip");
+      return Boolean(found && found.text === "테스트");
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
@@ -4419,8 +4502,9 @@
       const y2 = m1 === 12 ? y1 + 1 : y1;
       const m2 = m1 === 12 ? 1 : m1 + 1;
       const annualEvs = PlanController ? PlanController.getAllAnnualEvents(appState) : [];
-      const map1 = Calendar.getEventsForMonth(y1, m1, appState.customEvents, annualEvs);
-      const map2 = Calendar.getEventsForMonth(y2, m2, appState.customEvents, annualEvs);
+      const delCustom = (appState.deletedIds && appState.deletedIds.customEvents) || {};
+      const map1 = Calendar.getEventsForMonth(y1, m1, appState.customEvents, annualEvs, delCustom);
+      const map2 = Calendar.getEventsForMonth(y2, m2, appState.customEvents, annualEvs, delCustom);
       const upcoming = [];
       const pushFromMap = (mp) => {
         mp.forEach((evs, dt) => {
@@ -4488,7 +4572,7 @@
   function renderCalendar() {
     $("cal-month-title").textContent = `${calYear}년 ${calMonth}월`;
     const annualEvs = PlanController ? PlanController.getAllAnnualEvents(appState) : [];
-    const eventsMap = Calendar.getEventsForMonth(calYear, calMonth, appState.customEvents, annualEvs);
+    const eventsMap = Calendar.getEventsForMonth(calYear, calMonth, appState.customEvents, annualEvs, (appState.deletedIds && appState.deletedIds.customEvents) || {});
     const todayStr = window.HSPC.getTodayLocalStr();
 
     const recMap = new Map(appState.dailyRecords.map((r) => [r.date, r]));
@@ -4587,18 +4671,37 @@
     }
 
     evs.forEach((e) => {
+      const canEdit = !e.auto || Boolean(e.editable);
+      const safeId = escapeHtmlSafe(e.id || "");
       blocks.push(`
         <div class="alert-box" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
           <div>
-            <span class="cal-ev ${escapeHtmlSafe(e.type)}" style="display:inline-block;margin-right:6px;">${e.auto ? "정기/거시" : "사용자"}</span>
+            <span class="cal-ev ${escapeHtmlSafe(e.type)}" style="display:inline-block;margin-right:6px;">${e.auto ? (e.editable ? "고정" : "정기/거시") : "사용자"}</span>
             <strong>${escapeHtmlSafe(e.title)}</strong>
             ${e.desc ? `<div class="page-subtitle" style="margin-top:2px;">${escapeHtmlSafe(e.desc)}</div>` : ""}
           </div>
-          ${!e.auto ? `<button class="btn btn-sm" data-del-ev="${escapeHtmlSafe(e.id)}">삭제</button>` : ""}
+          ${canEdit ? `<div class="btn-row"><button type="button" class="btn btn-sm" data-edit-ev="${safeId}">편집</button><button type="button" class="btn btn-sm" data-del-ev="${safeId}">삭제</button></div>` : ""}
         </div>`);
     });
 
-    $("cal-selected-list").innerHTML = blocks.length ? blocks.join("") : `<div class="page-subtitle">등록된 일정이나 기록이 없습니다.</div>`;
+    $("cal-selected-list").innerHTML = blocks.length ? blocks.join("") : `<div class="page-subtitle">일정 없음</div>`;
+
+    document.querySelectorAll("[data-edit-ev]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const eid = btn.dataset.editEv;
+        const target = evs.find((x) => x && x.id === eid);
+        if (!target) return;
+        editingCalEventId = eid;
+        $("cal-add-drawer").style.display = "block";
+        $("cal-new-date").value = target.date || calSelectedDate;
+        $("cal-new-title").value = target.title || "";
+        if ($("cal-new-type")) $("cal-new-type").value = target.type || "custom";
+        if ($("cal-new-start")) $("cal-new-start").value = target.startTime || "13:15";
+        if ($("cal-new-end")) $("cal-new-end").value = target.endTime || "22:30";
+        if ($("cal-new-pre")) $("cal-new-pre").value = String(Number(target.preTravelMin) || 0);
+        if ($("cal-new-post")) $("cal-new-post").value = String(Number(target.postTravelMin) || 0);
+      });
+    });
 
     document.querySelectorAll("[data-del-ev]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -4610,6 +4713,7 @@
         appState.customEvents = (appState.customEvents || []).filter((c) => c.id !== delId);
         saveState("settings");
         renderCalendar();
+        renderDailyRoutineSpectrum();
       });
     });
   }
@@ -4621,6 +4725,7 @@
       $("btn-news-mark-all").addEventListener("click", () => {
         if (!NewsEngine) return;
         NewsEngine.ensureNews(appState).forEach((n) => { if (n) n.read = true; });
+        (appState.agentColumns || []).forEach((c) => { if (c) c.read = true; });
         saveState("news");
         renderNewsView();
       });
@@ -5454,14 +5559,22 @@
     $("cal-prev-month").addEventListener("click", () => { calMonth -= 1; if (calMonth === 0) { calMonth = 12; calYear -= 1; } renderCalendar(); });
     $("cal-next-month").addEventListener("click", () => { calMonth += 1; if (calMonth === 13) { calMonth = 1; calYear += 1; } renderCalendar(); });
     $("cal-go-today").addEventListener("click", () => { const now = new Date(); calYear = now.getFullYear(); calMonth = now.getMonth() + 1; calSelectedDate = window.HSPC.getTodayLocalStr(); renderCalendar(); });
-    $("btn-open-add-event").addEventListener("click", () => { $("cal-add-drawer").style.display = "block"; $("cal-new-date").value = calSelectedDate; });
-    $("btn-close-add-event").addEventListener("click", () => ($("cal-add-drawer").style.display = "none"));
+    let editingCalEventId = null;
+    $("btn-open-add-event").addEventListener("click", () => {
+      editingCalEventId = null;
+      $("cal-add-drawer").style.display = "block";
+      $("cal-new-date").value = calSelectedDate;
+    });
+    $("btn-close-add-event").addEventListener("click", () => {
+      editingCalEventId = null;
+      $("cal-add-drawer").style.display = "none";
+    });
     if ($("btn-cal-preset-pt")) {
       $("btn-cal-preset-pt").addEventListener("click", () => {
         $("cal-new-title").value = "알바";
         $("cal-new-type").value = "work";
         if ($("cal-new-start")) $("cal-new-start").value = "13:15";
-        if ($("cal-new-end")) $("cal-new-end").value = "21:30";
+        if ($("cal-new-end")) $("cal-new-end").value = "22:30";
         if ($("cal-new-pre")) $("cal-new-pre").value = "120";
         if ($("cal-new-post")) $("cal-new-post").value = "60";
       });
@@ -5476,7 +5589,16 @@
       const preTravelMin = $("cal-new-pre") ? Math.max(0, Number($("cal-new-pre").value) || 0) : 0;
       const postTravelMin = $("cal-new-post") ? Math.max(0, Number($("cal-new-post").value) || 0) : 0;
       appState.customEvents = appState.customEvents || [];
-      appState.customEvents.push({ id: "ev-" + Date.now(), date, title, type, category: type === "travel" ? "travel" : type, startTime, endTime, preTravelMin, postTravelMin, updatedAt: Date.now() });
+      const evId = editingCalEventId || ("ev-" + Date.now());
+      const overridesAuto = evId.startsWith("sun-work-") ? "sun-work" : "";
+      const newObj = { id: evId, date, title, type, category: type === "travel" ? "travel" : type, startTime, endTime, preTravelMin, postTravelMin, overridesAuto, updatedAt: Date.now() };
+      const existIdx = appState.customEvents.findIndex((x) => x && x.id === evId);
+      if (existIdx >= 0) appState.customEvents[existIdx] = newObj;
+      else appState.customEvents.push(newObj);
+      if (appState.deletedIds && appState.deletedIds.customEvents && appState.deletedIds.customEvents[evId]) {
+        delete appState.deletedIds.customEvents[evId];
+      }
+      editingCalEventId = null;
       $("cal-new-title").value = "";
       $("cal-add-drawer").style.display = "none";
       calSelectedDate = date;

@@ -26,7 +26,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
             </span>
             <div class="brand-title">HSPC</div>
-            <span class="brand-version" id="app-version-badge">v10.0</span>
+            <span class="brand-version" id="app-version-badge">v10.0.1</span>
           </div>
         </div>
         <nav class="nav-list" id="main-nav">
@@ -609,7 +609,6 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" id="fin-history-title">실적 히스토리</h2>
-            <span class="page-subtitle" id="fin-history-hint">행을 클릭하면 상단 손익계산서·지표가 해당 기간으로 전환됩니다.</span>
           </div>
           <div class="table-wrap">
             <table class="data-table tabular" id="weekly-history-table">
@@ -861,13 +860,6 @@
               <button class="div-tab-btn" data-plan-pane="plan-pane-habits">습관 트래커</button>
             </div>
           </div>
-          <div class="manda-legend" id="plan-div-legend">
-            <span class="manda-leg-item"><i style="background:#2563eb;"></i>R&D (1·2)</span>
-            <span class="manda-leg-item"><i style="background:#10b981;"></i>헬스케어 (3·4)</span>
-            <span class="manda-leg-item"><i style="background:#8b5cf6;"></i>경영지원 (5·8)</span>
-            <span class="manda-leg-item"><i style="background:#f59e0b;"></i>미디어 (7)</span>
-            <span class="manda-leg-item"><i style="background:#e11d48;"></i>자산관리 (6)</span>
-          </div>
         </div>
 
         <!-- v10.0 전략 HUD (D-Day · 정규주차 · 5대 사업부 페이스 칩 · 경고 배지) -->
@@ -920,7 +912,7 @@
             <div id="pe-formula-box" class="manda-drawer-meta" style="display:none;margin-bottom:10px;"></div>
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);margin-bottom:10px;cursor:pointer;">
               <input type="checkbox" id="pe-manual-override" style="width:auto;" />
-              수동 진행률 오버라이드 (외부 합격·별도 실적 시 자동 판정 대신 슬라이더 값 사용)
+              수동 진행률
             </label>
             <div class="btn-row" style="justify-content:space-between;">
               <div class="btn-row">
@@ -943,8 +935,7 @@
         <div class="div-pane" id="plan-pane-gantt">
           <div class="card">
             <div class="card-header" style="margin-bottom:10px;">
-              <h2 class="card-title">2027 52W 간트 타임라인</h2>
-              <span class="badge badge-neutral">클릭 시 해당 주간 보드 이동</span>
+              <h2 class="card-title">2027 WBS 간트</h2>
             </div>
             <div id="plan-gantt-container"></div>
           </div>

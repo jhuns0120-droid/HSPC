@@ -818,7 +818,7 @@ window.HSPC.WorkoutController = (function () {
     };
     const latPrimary = toKpiObj("latpulldown", ["latpulldown", "랫풀다운", "latpull"], ["onearm", "원암", "single", "싱글", "armpulldown", "암풀다운"]);
     const latFallback = null;
-    const benchBest = toKpiObj("bench", ["benchpress", "벤치프레스"], ["incline", "decline", "dumbbell", "덤벨", "인클라인"]);
+    const benchBest = toKpiObj("bench", ["benchpress", "벤치프레스"], ["decline", "dumbbell", "덤벨", "디클라인"]);
     const squatBest = toKpiObj("squat", ["barbellsquat", "바벨스쿼트", "squat", "스쿼트"], ["bulgarian", "split", "불가리안", "스플릿", "goblet", "고블릿"]);
     const calcPct = (val, target) => (val > 0 ? Math.min(999, Math.round((val / target) * 100)) : 0);
 
@@ -875,21 +875,21 @@ window.HSPC.WorkoutController = (function () {
         return `
           <div class="wo-kpi-item">
             <span>${label}</span>
-            <strong>양측 미기록</strong>
-            <small class="wo-kpi-sub">참고: 원암 ${fallbackData.bestSet} · 목표 ${targetKg}kg</small>
+            <div class="wo-kpi-main"><strong>-</strong></div>
+            <small class="wo-kpi-meta">목표 ${targetKg}kg</small>
           </div>
         `;
       }
       const subTag = data.matchedName && data.matchedName !== label ? ` <em class="wo-kpi-match">${escapeHtml(data.matchedName.replace(/\s*Press$/i, ""))}</em>` : "";
       const mainPct = calcPct(data.bestWeightKg || 0, targetKg);
-      const estText = data.bestWeightKg > 0
-        ? `달성 ${mainPct}% · 목표 ${targetKg}kg${data.est1rm > 0 ? ` · 참고 추정 1RM ${data.est1rm}kg` : ""}`
-        : `목표 ${targetKg}kg (미기록)`;
       return `
         <div class="wo-kpi-item">
           <span>${label}${subTag}</span>
-          <strong>${data.bestSet || "-"}</strong>
-          <small>${estText}</small>
+          <div class="wo-kpi-main">
+            <strong>${data.bestSet || "-"}</strong>
+            ${data.bestWeightKg > 0 ? `<span class="wo-kpi-pct">${mainPct}%</span>` : ""}
+          </div>
+          <small class="wo-kpi-meta">목표 ${targetKg}kg${data.est1rm > 0 ? ` · 추정 1RM ${data.est1rm}kg` : ""}</small>
         </div>
       `;
     };
@@ -905,8 +905,8 @@ window.HSPC.WorkoutController = (function () {
           ${renderKpiItem("벤치프레스", benchBest, 90, null)}
           ${renderKpiItem("스쿼트", squatBest, 130, null)}
         </div>
-        ${showProtWarn ? `<div class="wo-prot-warn">전일(${prevDateStr.slice(5)}) 단백질 조기 경보: ${prevProtG}g / 최소 권고 120g (${isSelRest ? "휴식일 포함" : "운동일"})</div>` : ""}
-        ${showSleepWarn ? `<div class="wo-prot-warn is-sleep">수면 피로 경보: 볼륨 -15% 권고 (${curSleepMin > 0 && curSleepMin < 360 ? `수면 ${Math.round(curSleepMin / 60 * 10) / 10}h` : `3일 평균 규칙성 ${Math.round(avg3Reg)}`})</div>` : ""}
+        ${showProtWarn ? `<div class="wo-prot-warn">전일 단백질 ${prevProtG}g (&lt;120g)</div>` : ""}
+        ${showSleepWarn ? `<div class="wo-prot-warn is-sleep">수면 저하 · 볼륨 -15%</div>` : ""}
       </div>
     `;
 

@@ -1836,22 +1836,22 @@ textarea {
   padding: 6px;
   border-radius: 10px;
   background: #ffffff;
-  border: 3px solid var(--border-strong);
+  border: 1px solid #e6e0e2;
 }
 
-.manda-div-rnd   { border-color: #2563eb; background: #f8fbff; }
-.manda-div-hc    { border-color: #10b981; background: #f4fdf9; }
-.manda-div-infra { border-color: #475569; background: #f8fafc; }
-.manda-div-media { border-color: #f59e0b; background: #fffdf5; }
-.manda-div-fin   { border-color: #e11d48; background: #fff7f8; }
-.manda-div-core  { border-color: #0f172a; background: #f1f5f9; }
+.manda-div-rnd,
+.manda-div-hc,
+.manda-div-infra,
+.manda-div-media,
+.manda-div-fin   { border-color: #e6e0e2; background: #ffffff; }
+.manda-div-core  { border: 1.5px solid #8C0027; background: #f7f2f3; }
 
 .manda-cell {
   position: relative;
   min-height: 58px;
   padding: 9px 7px 9px;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e6e0e2;
   background: #ffffff;
   display: flex;
   flex-direction: column;
@@ -1867,13 +1867,13 @@ textarea {
 }
 
 .manda-cell:hover {
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 2px 8px rgba(140, 0, 39, 0.12);
   transform: translateY(-1px);
   z-index: 2;
 }
 
 .manda-cell.is-selected {
-  outline: 2px solid var(--accent);
+  outline: 2px solid #8C0027;
   outline-offset: -1px;
 }
 
@@ -1885,14 +1885,25 @@ textarea {
   font-family: "Paperlogy", sans-serif;
   font-weight: 900;
   font-size: 11.5px;
-  color: #ffffff;
-  border-color: transparent;
+  background: #faf5f6;
+  color: #8C0027;
+  border: 1px solid #e8d3d7;
+  border-bottom: 2px solid #8C0027;
+}
+
+.manda-cell.is-core-sub {
+  background: #faf5f6;
+  color: #1e1a1c;
+  border-left: 2px solid #8C0027;
 }
 
 .manda-cell.is-core-center {
   font-family: "Paperlogy", sans-serif;
   font-weight: 900;
   font-size: 12.5px;
+  background: #8C0027;
+  color: #ffffff;
+  border-color: #8C0027;
   background: #0f172a;
   color: #ffffff;
   border-color: #0f172a;
@@ -7050,12 +7061,15 @@ textarea {
 }
 .hud-warn.is-soft { background: #fffbeb; color: #92400e; border-color: #fde68a; }
 
-/* 2) Living Mandalart 4단계 히트맵 & 드로어 메타 */
-.manda-cell.manda-heat-0 { background: #ffffff; }
-.manda-cell.manda-heat-1 { background: #f8fafc; }
-.manda-cell.manda-heat-2 { background: #eff6ff; border-color: #bfdbfe; }
-.manda-cell.manda-heat-3 { background: #ecfdf5; border-color: #6ee7b7; }
-.manda-cell.manda-heat-na { background: #f1f5f9; color: #64748b; border-style: dashed; }
+/* 2) Living Mandalart 4단계 크림슨 톤온톤 히트맵 & 드로어 메타 */
+.manda-cell.manda-heat-0 { background: #ffffff; border-color: #e6e0e2; }
+.manda-cell.manda-heat-1 { background: #fdf4f5; border-color: #f3dcdf; }
+.manda-cell.manda-heat-2 { background: #f7dbe0; border-color: #e5b3bc; }
+.manda-cell.manda-heat-3 { background: #8C0027; border-color: #8C0027; color: #ffffff; }
+.manda-cell.manda-heat-3 .manda-live-tag { color: #fde2e7; }
+.manda-cell.manda-heat-3 .manda-prog-fill { background: #ffffff; }
+.manda-cell.manda-heat-3 .manda-type-dot { background: #ffffff; }
+.manda-cell.manda-heat-na { background: #f4f2f3; color: #787174; border-style: dashed; }
 .manda-drawer-meta {
   padding: 10px 12px;
   border-radius: 10px;
@@ -7066,7 +7080,7 @@ textarea {
   color: #334155;
 }
 
-/* 3) 2027 52W 간트차트 */
+/* 3) 2027 WBS 2단 계층형 간트차트 (연간 52W 연속 가로 스크롤) */
 .gantt-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -7084,74 +7098,126 @@ textarea {
 }
 .gantt-leg-today {
   display: inline-block;
-  width: 3px;
+  width: 2px;
   height: 12px;
   background: #8C0027;
   vertical-align: middle;
   margin-right: 4px;
 }
-.gantt-scroll {
+.gantt-exam-diamond { color: #8C0027; font-style: normal; font-size: 9px; line-height: 1; }
+.wbs-scroll {
   overflow-x: auto;
-  border: 1px solid var(--border, #e2e8f0);
+  border: 1px solid #e6e0e2;
   border-radius: 12px;
   background: #ffffff;
 }
-.gantt-row {
-  display: grid;
-  border-bottom: 1px solid #f1f5f9;
+.wbs-canvas { position: relative; }
+.wbs-body { position: relative; }
+.wbs-row {
+  display: flex;
   align-items: stretch;
+  border-bottom: 1px solid #f1ecee;
 }
-.gantt-row:last-child { border-bottom: none; }
-.gantt-head-row { background: #f8fafc; position: sticky; top: 0; z-index: 2; }
-.gantt-lane-label {
+.wbs-row:last-child { border-bottom: none; }
+.wbs-row.is-summary { background: #faf7f8; }
+.wbs-row.is-activity { background: #ffffff; }
+.wbs-head-months, .wbs-head-weeks { background: #f8f5f6; }
+.wbs-label-cell {
+  width: 210px;
+  flex-shrink: 0;
+  position: sticky;
+  left: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  background: #f8fafc;
-  border-right: 1px solid #e2e8f0;
-  position: sticky;
-  left: 0;
-  z-index: 1;
-}
-.gantt-lane-label i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.gantt-wk-head {
+  padding: 7px 10px;
   border: none;
-  background: transparent;
-  padding: 6px 2px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #334155;
+  border-right: 1px solid #e6e0e2;
+  background: inherit;
+  text-align: left;
+  font-size: 12px;
+  color: #1e1a1c;
   cursor: pointer;
-  border-right: 1px solid #f1f5f9;
+}
+.wbs-head-corner { font-weight: 700; color: #64748b; cursor: default; background: #f8f5f6; }
+.wbs-label-cell.is-indent { padding-left: 24px; font-size: 11.5px; color: #475569; }
+.wbs-chev { width: 12px; color: #8C0027; font-weight: 900; flex-shrink: 0; }
+.wbs-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbs-row.is-summary .wbs-title { font-weight: 700; }
+.wbs-pct { font-size: 11px; color: #8C0027; flex-shrink: 0; }
+.wbs-track-cell { position: relative; flex-shrink: 0; min-height: 30px; display: flex; align-items: center; }
+.wbs-flex-row { display: flex; align-items: stretch; }
+.wbs-month-cell {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+  text-align: center;
+  padding: 4px 0;
+  border-right: 1px solid #e6e0e2;
+}
+.wbs-head-cell {
+  flex-shrink: 0;
+  border: none;
+  border-right: 1px solid #f1ecee;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-}
-.gantt-wk-head.is-today { background: #fff1f2; color: #8C0027; box-shadow: inset 2px 0 0 #8C0027, inset -2px 0 0 #8C0027; }
-.gantt-wk-head.is-deload { background: #f0f9ff; }
-.gantt-wk-head.is-rest { background: #f1f5f9; color: #64748b; }
-.gantt-exam-diamond { color: #8C0027; font-style: normal; font-size: 10px; line-height: 1; }
-.gantt-deload-tag, .gantt-rest-tag { font-style: normal; font-size: 9px; padding: 0 4px; border-radius: 4px; background: #e2e8f0; color: #334155; }
-.gantt-cell {
-  padding: 8px 4px;
-  border-right: 1px solid #f1f5f9;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
   justify-content: center;
-  gap: 3px;
+  gap: 1px;
 }
-.gantt-cell:hover { background: #f8fafc; }
-.gantt-cell.is-today { box-shadow: inset 2px 0 0 rgba(140, 0, 39, 0.45); background: rgba(140, 0, 39, 0.03); }
-.gantt-bar-wrap { position: relative; height: 14px; border-radius: 4px; overflow: hidden; background: #f8fafc; }
-.gantt-bar-plan { position: absolute; top: 0; left: 0; height: 6px; border-radius: 3px; }
-.gantt-bar-actual { position: absolute; bottom: 0; left: 0; height: 6px; border-radius: 3px; }
-.gantt-cell-pct { font-size: 10px; color: #475569; text-align: center; }
-.gantt-rest-dash { font-size: 10px; color: #94a3b8; text-align: center; }
+.wbs-head-cell.is-today { background: #fdecef; color: #8C0027; }
+.wbs-head-cell.is-deload { background: #f4f7fb; }
+.wbs-head-cell.is-rest { background: #f1f0f1; color: #787174; }
+.wbs-today-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #8C0027;
+  z-index: 2;
+  pointer-events: none;
+}
+.wbs-bar {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+}
+.wbs-bar.is-summary-bar {
+  height: 16px;
+  background: rgba(140, 0, 39, 0.14);
+  border: 1px solid rgba(140, 0, 39, 0.35);
+}
+.wbs-bar.is-summary-bar .wbs-bar-fill { height: 100%; background: #8C0027; display: block; }
+.wbs-bar.is-activity-bar {
+  height: 12px;
+  background: #ede9ea;
+  border: 1px solid #d5ccd0;
+}
+.wbs-bar.is-activity-bar .wbs-bar-fill { height: 100%; background: rgba(140, 0, 39, 0.72); display: block; }
+.wbs-bar-txt {
+  position: absolute;
+  right: 5px;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #1e1a1c;
+  line-height: 1;
+}
 
 /* 4) 미완료 정리함 */
 .carry-tray-box {
@@ -7201,14 +7267,19 @@ textarea {
   border: none;
   border-right: 1px solid rgba(255, 255, 255, 0.7);
   cursor: pointer;
+  font-family: "Paperlogy", sans-serif;
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 900;
   color: #0f172a;
   padding: 0 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: opacity 0.15s ease-out;
+}
+.rs-seg span {
+  font-family: "Paperlogy", sans-serif;
+  font-weight: 900;
 }
 .rs-seg:hover { opacity: 0.88; }
 .rs-study { background: #dbeafe; color: #1e3a8a; }
@@ -7291,13 +7362,31 @@ textarea {
   border-color: rgba(140, 0, 39, 0.55);
   color: #fecdd3;
 }
+.wo-kpi-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+.wo-kpi-pct {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fda4af;
+}
+.wo-kpi-meta {
+  display: block;
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
 
 @media (max-width: 1024px) {
   .fin-v10-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
   .fin-v10-grid { grid-template-columns: 1fr; }
-  .rs-seg span { font-size: 9px; }
+  .rs-seg span { font-size: 9px; font-family: "Paperlogy", sans-serif; font-weight: 900; }
   .plan-strategy-hud { flex-direction: column; align-items: flex-start; }
-  .gantt-lane-label { padding: 6px; font-size: 11px; }
+  .wbs-label-cell { width: 150px; padding: 6px; font-size: 11px; }
+  .wbs-label-cell.is-indent { padding-left: 16px; }
 }

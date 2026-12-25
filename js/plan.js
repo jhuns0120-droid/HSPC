@@ -239,8 +239,7 @@ window.HSPC.PlanController = (function () {
           clockwiseIds.forEach((pid, idx) => {
             const p = pillarById.get(pid);
             const [r, c] = RING_SLOTS[idx];
-            const divInfo = DIVS[p?.div || "core"];
-            innerCells[r][c] = `<div class="manda-cell is-core-sub" style="border-left:3px solid ${divInfo.color};">${p ? p.title : ""}</div>`;
+            innerCells[r][c] = `<div class="manda-cell is-core-sub">${p ? p.title : ""}</div>`;
           });
           blocksHtml.push(`<div class="manda-block manda-div-core">${innerCells.flat().join("")}</div>`);
         } else {
@@ -249,9 +248,8 @@ window.HSPC.PlanController = (function () {
             blocksHtml.push(`<div class="manda-block"></div>`);
             continue;
           }
-          const divInfo = DIVS[p.div] || DIVS.core;
           const innerCells = Array.from({ length: 3 }, () => Array(3).fill(""));
-          innerCells[1][1] = `<div class="manda-cell is-pillar-center" style="background:${divInfo.color};">${p.title}</div>`;
+          innerCells[1][1] = `<div class="manda-cell is-pillar-center">${p.title}</div>`;
 
           RING_SLOTS.forEach(([r, c], idx) => {
             const item = p.items[idx] || { id: `p${p.id}-${idx}`, text: "", type: "milestone", progress: 0 };
@@ -2171,7 +2169,7 @@ window.HSPC.PlanController = (function () {
         const actionTag = doneU === 0 ? "정리함 이동" : `잔여 ${rem}단위 이관`;
         return `• ${t.text} (${actionTag})`;
       }).join("\n");
-      if (!confirm(`[${fromWKey}] 미완료 ${candidates.length}건을 미완료 정리함으로 보낼까요?\n\n${preview}\n\n※ (이월) 태그 오염 없이 정리함에서 [이번 주 편입]/[SRS 이관]/[보관(종결)]할 수 있습니다.`)) {
+      if (!confirm(`[${fromWKey}] 미완료 ${candidates.length}건을 미완료 정리함으로 이동할까요?\n\n${preview}`)) {
         return;
       }
 
@@ -2181,7 +2179,7 @@ window.HSPC.PlanController = (function () {
         const est = getNodeEstPages(t);
         const doneU = getTaskDoneUnits(t);
         const rem = est > 0 ? Math.max(0, est - doneU) : 0;
-        const baseTitle = String(t.text || "").replace(/\s*\(이월\)\s*$/, "");
+        const baseTitle = String(t.text || "").replace(/\s*\(\uC774\uC6D4\)\s*$/g, "");
         state.carryOverTray.push({
           id: `tray-${t.id}-${Date.now()}-${idx}`,
           sourceTaskId: t.id,

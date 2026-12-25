@@ -494,7 +494,7 @@ window.HSPC.IntradayEngine = (function () {
         prevClose,
         blendedTechScore,
         intraTech.volMult,
-        effInactivityBias,
+        inactivityBias,
         eventTag,
         extraVol,
         band
@@ -1131,7 +1131,7 @@ window.HSPC.IntradayEngine = (function () {
         prevClose,
         blendedTechScore,
         intraTech.volMult,
-        effInactivityBias,
+        inactivityBias,
         eventTag,
         extraVol,
         band

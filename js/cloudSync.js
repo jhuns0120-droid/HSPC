@@ -11,6 +11,7 @@ window.HSPC.CloudSync = (function () {
   const APPROVALS_FILENAME = "approvals.json";
   const AGENT_STATUS_FILENAME = "agent_status.json";
   const HANDOFFS_FILENAME = "handoffs.json";
+  const AGENT_COLUMNS_FILENAME = "agent_columns.json";
   const API_BASE = "https://api.github.com/gists";
 
   function loadConfig() {
@@ -107,17 +108,22 @@ window.HSPC.CloudSync = (function () {
     if (!res.ok) throw new Error(`클라우드 불러오기 실패 (HTTP ${res.status})`);
     const data = await res.json();
     const files = data?.files || {};
-    const [state, approvals, agentStatus, handoffs] = await Promise.all([
+    const [state, approvals, agentStatus, handoffs, rawColumns] = await Promise.all([
       readGistFileJson(files, GIST_FILENAME),
       readGistFileJson(files, APPROVALS_FILENAME),
       readGistFileJson(files, AGENT_STATUS_FILENAME),
-      readGistFileJson(files, HANDOFFS_FILENAME)
+      readGistFileJson(files, HANDOFFS_FILENAME),
+      readGistFileJson(files, AGENT_COLUMNS_FILENAME)
     ]);
+    const agentColumns = Array.isArray(rawColumns)
+      ? rawColumns
+      : (rawColumns && Array.isArray(rawColumns.columns) ? rawColumns.columns : []);
     return {
       state,
       approvals,
       agentStatus,
       handoffs,
+      agentColumns,
       updatedAt: data?.updated_at || new Date().toISOString()
     };
   }

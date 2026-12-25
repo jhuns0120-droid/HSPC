@@ -60,7 +60,7 @@ window.HSPC.MandalaRules = (function () {
       return (n.includes("lat pull") && n.includes("down")) || n.includes("랫풀다운") || n.includes("랫 풀 다운");
     }
     if (liftKey === "bench") {
-      if (n.includes("incline") || n.includes("decline") || n.includes("dumbbell") || n.includes("덤벨") || n.includes("인클라인") || n.includes("디클라인")) return false;
+      if (n.includes("decline") || n.includes("dumbbell") || n.includes("덤벨") || n.includes("디클라인")) return false;
       return n.includes("bench press") || n.includes("벤치프레스") || n.includes("벤치 프레스");
     }
     if (liftKey === "squat") {

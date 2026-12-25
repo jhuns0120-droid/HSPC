@@ -29,16 +29,17 @@ window.HSPC.Calendar = (function () {
 
   const ROUTINE_BLOCKS = [
     { id: "wake", startMin: 420, endMin: 480, label: "기상", kind: "routine", drift: "off", items: [
-      { id: "wake_bed", label: "침대 정리·방향제", optional: false, habitId: null },
+      { id: "wake_bed", label: "침대 정리 및 방향제", optional: false, habitId: null },
       { id: "supp_am", label: "아르기닌+유산균+물 300ml", optional: false, habitId: "hb-supp-am" },
       { id: "wake_weigh", label: "체중 측정", optional: false, habitId: "hb-weigh" },
-      { id: "wake_data", label: "데이터 입력 (체중·수면·주식)", optional: false, habitId: "hb-stock" },
-      { id: "wake_body", label: "바디 체크·샤워·스무디", optional: false, habitId: null }
+      { id: "wake_data", label: "데이터 입력 (체중·수면시간·전일 주식 변동)", optional: false, habitId: "hb-stock" },
+      { id: "wake_body", label: "바디 체크", optional: false, habitId: null },
+      { id: "wake_shower", label: "샤워", optional: false, habitId: null },
+      { id: "wake_smoothie", label: "프로틴 스무디", optional: false, habitId: "hb-prot" }
     ]},
-    { id: "s1", startMin: 480, endMin: 600, label: "공부1", kind: "study", drift: "on", items: [
-      { id: "s1_const", label: "아침 헌법 워밍업 포함", optional: true, habitId: null }
-    ]},
+    { id: "s1", startMin: 480, endMin: 600, label: "공부1", kind: "study", drift: "on", items: [] },
     { id: "brk", startMin: 600, endMin: 660, label: "아침", kind: "meal", drift: "pause", items: [
+      { id: "brk_meal", label: "아침", optional: false, habitId: null },
       { id: "supp_brk", label: "비타민+실리마린+오메가3", optional: false, habitId: "hb-supp-brk" },
       { id: "brk_brush", label: "양치질", optional: false, habitId: null }
     ]},
@@ -48,12 +49,13 @@ window.HSPC.Calendar = (function () {
     { id: "snk2", startMin: 930, endMin: 960, label: "간식", kind: "meal", drift: "pause", items: [] },
     { id: "s4", startMin: 960, endMin: 1050, label: "공부4", kind: "study", drift: "on", items: [] },
     { id: "din", startMin: 1050, endMin: 1110, label: "저녁", kind: "meal", drift: "pause", items: [
-      { id: "din_brush", label: "저녁 식사·양치질", optional: false, habitId: null }
+      { id: "din_meal", label: "저녁", optional: false, habitId: null },
+      { id: "din_brush", label: "양치질", optional: false, habitId: null }
     ]},
     { id: "s5", startMin: 1110, endMin: 1200, label: "공부5", kind: "study", drift: "on", items: [] },
     { id: "wo", startMin: 1200, endMin: 1320, label: "운동+샤워", kind: "workout", drift: "off", items: [
-      { id: "wo_main", label: "2027 1st Routine 5분할", optional: false, habitId: null },
-      { id: "wo_cardio", label: "유산소 (선택)", optional: true, habitId: "hb-cardio" }
+      { id: "wo_ex", label: "운동", optional: false, habitId: null },
+      { id: "wo_shower", label: "샤워", optional: false, habitId: null }
     ]},
     { id: "bed", startMin: 1320, endMin: 1440, label: "취침", kind: "routine", drift: "off", items: [
       { id: "bed_pocari", label: "[포카리]", optional: true, habitId: null },
@@ -61,7 +63,7 @@ window.HSPC.Calendar = (function () {
       { id: "bed_commit", label: "데이터 입력 실적 확정", optional: false, habitId: null },
       { id: "bed_brush", label: "양치질", optional: false, habitId: null },
       { id: "bed_plan", label: "계획 및 패치사항 정리", optional: false, habitId: null },
-      { id: "bed_media", label: "[미디어] (30분 적립)", optional: true, habitId: "hb-media" },
+      { id: "bed_media", label: "[미디어]", optional: true, habitId: "hb-media" },
       { id: "bed_read", label: "[독서]", optional: true, habitId: null }
     ]}
   ];
@@ -100,11 +102,14 @@ window.HSPC.Calendar = (function () {
   function computeMergedBusyIntervals(dateStr, state) {
     const raw = [];
     const dow = new Date(`${dateStr}T09:00:00`).getDay();
-    // 일요일 고정 알바 (13:15~21:30, 전 120분 / 후 60분 이동)
-    if (dow === 0) {
-      raw.push([Math.max(0, 795 - 120), Math.min(1440, 1290 + 60)]);
-    }
     const customs = (state && Array.isArray(state.customEvents)) ? state.customEvents : [];
+    const sunId = `sun-work-${dateStr}`;
+    const sunDeleted = Boolean(state && state.deletedIds && state.deletedIds.customEvents && state.deletedIds.customEvents[sunId]);
+    const sunOverridden = customs.some((e) => e && (e.id === sunId || (e.date === dateStr && e.overridesAuto === "sun-work")));
+    // 일요일 고정 알바 (13:15~22:30, 전 120분 / 후 60분 이동 · 사용자 수정/삭제 오버라이드 존중)
+    if (dow === 0 && !sunDeleted && !sunOverridden) {
+      raw.push([Math.max(0, 795 - 120), Math.min(1440, 1350 + 60)]);
+    }
     customs.forEach((ev) => {
       if (!ev || ev.date !== dateStr) return;
       const st = parseHHMM(ev.startTime);
@@ -237,7 +242,19 @@ window.HSPC.Calendar = (function () {
     const events = [];
 
     if (dow === 0) {
-      events.push({ title: "알바", type: "work", auto: true, startTime: "13:15", endTime: "21:30", preTravelMin: 120, postTravelMin: 60, desc: "고정 아르바이트 근무 (13:15~21:30 · 이동 전120/후60분)" });
+      events.push({
+        id: `sun-work-${dateStr}`,
+        date: dateStr,
+        title: "알바",
+        type: "work",
+        auto: true,
+        editable: true,
+        startTime: "13:15",
+        endTime: "22:30",
+        preTravelMin: 120,
+        postTravelMin: 60,
+        desc: "13:15~22:30"
+      });
     }
     if (dow === 1) {
       events.push({ title: "인바디 실적발표", type: "ir", auto: true, desc: "직전 주(W-1) 체성분 후행 확정 공시" });
@@ -275,21 +292,29 @@ window.HSPC.Calendar = (function () {
     return events;
   }
 
-  function getEventsForMonth(year, month1Based, customEvents = [], annualEvents = []) {
+  function getEventsForMonth(year, month1Based, customEvents = [], annualEvents = [], deletedCustomIds = {}) {
     const map = new Map();
     const daysInMonth = new Date(year, month1Based, 0).getDate();
+    const delMap = deletedCustomIds && typeof deletedCustomIds === "object" ? deletedCustomIds : {};
 
     function pushEvent(dateStr, ev) {
       if (!map.has(dateStr)) map.set(dateStr, []);
       map.get(dateStr).push(ev);
     }
 
-    // 1) 정기 실적발표 (인바디/주간/월간/분기/연간)
+    // 1) 정기 실적발표 (인바디/주간/월간/분기/연간) 및 일요일 알바 (사용자 편집/삭제 오버라이드 존중)
     for (let day = 1; day <= daysInMonth; day++) {
       const dt = new Date(year, month1Based - 1, day, 9, 0, 0);
       const dStr = toDateStr(dt);
       const earnings = getEarningsForDate(dStr);
-      earnings.forEach((e) => pushEvent(dStr, e));
+      earnings.forEach((e) => {
+        if (e.id && e.id.startsWith("sun-work-")) {
+          if (delMap[e.id]) return;
+          const overridden = (customEvents || []).some((c) => c && (c.id === e.id || (c.date === dStr && c.overridesAuto === "sun-work")));
+          if (overridden) return;
+        }
+        pushEvent(dStr, e);
+      });
     }
 
     // 2) 한국 금통위 & 미국 FOMC
@@ -340,17 +365,20 @@ window.HSPC.Calendar = (function () {
     (customEvents || [])
       .filter((c) => c.date && c.date.startsWith(prefix))
       .forEach((c) => {
-        const timeNote = c.startTime && c.endTime ? ` (${c.startTime}~${c.endTime} · 이동 전${Number(c.preTravelMin || 0)}/후${Number(c.postTravelMin || 0)}분)` : "";
+        const timeNote = c.startTime && c.endTime ? `${c.startTime}~${c.endTime}` : "";
         pushEvent(c.date, {
           id: c.id,
+          date: c.date,
           title: c.title,
           type: c.type || "custom",
           startTime: c.startTime || "",
           endTime: c.endTime || "",
           preTravelMin: Number(c.preTravelMin) || 0,
           postTravelMin: Number(c.postTravelMin) || 0,
+          overridesAuto: c.overridesAuto || "",
           auto: false,
-          desc: (c.desc || "") + timeNote
+          editable: true,
+          desc: c.desc || timeNote
         });
       });
 

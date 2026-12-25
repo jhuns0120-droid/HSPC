@@ -379,7 +379,7 @@ window.HSPC.StudyController = (function () {
             <div style="flex:1;min-width:0;font-size:13px;">${l.round || ""} (${l.minutes || 90}분)${l.memo ? ` · ${l.memo}` : ""}</div>
             <button type="button" class="btn btn-sm" data-del-psat="${l.id}">삭제</button>
           </div>
-        `).join("") : `<div class="page-subtitle" style="text-align:center;padding:18px;">아직 기록된 PSAT 오프라인 실전이 없습니다. 종이 시험지 풀이 후 점수와 오답 유형을 기록하면 R&D 실적과 주간 계획에 자동 반영됩니다.</div>`}
+        `).join("") : `<div class="page-subtitle" style="text-align:center;padding:18px;">기록 없음</div>`}
       </div>
     `;
 
@@ -924,7 +924,7 @@ window.HSPC.StudyController = (function () {
       const pastCntText = linked.items.length ? `기출 ${linked.items.length}문항` : `확인 ${qs.length}문항`;
 
       cardsHtml.push(`
-        <div class="study-unit-card ${rounds > 0 ? "is-mastered" : ""}" style="border-top:3px solid ${trackInfo.color};">
+        <div class="study-unit-card ${rounds > 0 ? "is-mastered" : ""}" style="border-top:3px solid var(--accent, #8C0027);">
           <div class="study-unit-top">
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span class="badge ${rounds > 0 ? "badge-up" : "badge-neutral"}">STEP ${idx + 1}</span>
@@ -941,7 +941,7 @@ window.HSPC.StudyController = (function () {
             <span>${rec.nextReviewDate ? `다음 복습 ${rec.nextReviewDate.slice(5)}` : "미학습"}</span>
             <strong>최고 ${best}%</strong>
           </div>
-          <div class="pt-kpi-bar" style="margin-bottom:12px;"><div class="pt-kpi-fill" style="width:${best}%;background:${rounds > 0 ? "#10b981" : trackInfo.color};"></div></div>
+          <div class="pt-kpi-bar" style="margin-bottom:12px;"><div class="pt-kpi-fill" style="width:${best}%;background:${rounds > 0 ? "#10b981" : "var(--accent, #8C0027)"};"></div></div>
           <button class="btn btn-primary btn-sm" style="width:100%;" data-start-unit="${u.id}">학습</button>
         </div>`);
 
