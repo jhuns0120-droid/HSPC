@@ -497,13 +497,13 @@ window.HSPC.WorkoutController = (function () {
           osc.stop(now + startOff + dur + 0.02);
         };
         if (kind === "pre10") {
-          playTone(660, 0, 0.08, 0.07);
-          playTone(660, 0.18, 0.08, 0.07);
+          playTone(660, 0, 0.11, 0.38);
+          playTone(660, 0.18, 0.11, 0.38);
         } else if (kind === "count") {
-          playTone(784, 0, 0.08, 0.08);
+          playTone(784, 0, 0.11, 0.42);
         } else {
-          playTone(880, 0, 0.14, 0.13);
-          playTone(1318.5, 0.16, 0.28, 0.13);
+          playTone(880, 0, 0.16, 0.72);
+          playTone(1318.5, 0.18, 0.32, 0.72);
         }
       }
     } catch (_) {}
@@ -775,47 +775,51 @@ window.HSPC.WorkoutController = (function () {
       </div>
     ` : "";
 
-    // v9.8 Phase 2 (ho-20261222-009 + ho-20261223-002): 2027 3대 중량 목표 · 주기화 · 단백질 조기 경보 배너
-    const computeBestLift = (includeKws, excludeKws = []) => {
+    // v10.0 SSOT: MandalaRules.computeBestLiftWeightKg 공유 (실수행 bestWeightKg 기준, 워밍업/원암/불가리안/인클라인 제외)
+    const mr = window.HSPC.MandalaRules;
+    const toKpiObj = (liftKey, fallbackInclude, fallbackExclude) => {
+      if (mr && typeof mr.computeBestLiftWeightKg === "function") {
+        const res = mr.computeBestLiftWeightKg(state, liftKey);
+        return {
+          bestWeightKg: res.bestWeightKg || 0,
+          bestSet: res.bestWeightKg > 0 ? `${res.bestWeightKg}kg × ${res.bestReps}` : "",
+          matchedName: res.bestName || "",
+          est1rm: res.est1rmKg || 0
+        };
+      }
       let bestSetW = 0;
       let bestSetR = 0;
-      let bestSetScore = 0;
       let bestSetEx = "";
       let bestEst1rm = 0;
       (wo.history || []).forEach((rec) => {
         (rec.exercises || []).forEach((ex) => {
           const nm = String(ex.name || "").toLowerCase().replace(/\s+/g, "");
-          if (!includeKws.some((kw) => nm.includes(kw))) return;
-          if (excludeKws.some((kw) => nm.includes(kw))) return;
+          if (!fallbackInclude.some((kw) => nm.includes(kw))) return;
+          if (fallbackExclude.some((kw) => nm.includes(kw))) return;
           (ex.sets || []).forEach((s) => {
+            if (!s || s.done === false || s.isWarmup || String(s.setType || "").toUpperCase() === "W") return;
             const w = Number(s?.weightKg ?? s?.weight ?? 0);
             const r = Number(s?.reps ?? 0);
-            if (s && s.done !== false && w > 0 && r > 0) {
-              const score = w * (1 + Math.min(r, 10) / 30);
-              if (w > bestSetW || (w === bestSetW && r > bestSetR) || (bestSetW === 0 && score > bestSetScore)) {
+            if (w > 0 && r > 0) {
+              if (w > bestSetW || (w === bestSetW && r > bestSetR)) {
                 bestSetW = w;
                 bestSetR = r;
-                bestSetScore = score;
                 bestSetEx = ex.name || "";
               }
-              if (r >= 1 && r <= 10) {
-                const est = r === 1 ? w : w * (1 + r / 30);
+              if (r <= 10) {
+                const est = Math.round(w * (1 + r / 30) * 10) / 10;
                 if (est > bestEst1rm) bestEst1rm = est;
               }
             }
           });
         });
       });
-      return {
-        bestSet: bestSetW > 0 ? `${bestSetW}kg × ${bestSetR}` : "",
-        matchedName: bestSetEx,
-        est1rm: bestEst1rm > 0 ? Math.round(bestEst1rm * 10) / 10 : 0
-      };
+      return { bestWeightKg: bestSetW, bestSet: bestSetW > 0 ? `${bestSetW}kg × ${bestSetR}` : "", matchedName: bestSetEx, est1rm: bestEst1rm };
     };
-    const latPrimary = computeBestLift(["latpulldown", "랫풀다운", "latpull"], ["onearm", "원암", "single", "싱글", "armpulldown", "암풀다운"]);
-    const latFallback = !latPrimary.bestSet ? computeBestLift(["onearmlatpulldown", "원암랫풀다운", "onearmlatpull"]) : null;
-    const benchBest = computeBestLift(["inclinebenchpress", "benchpress", "벤치프레스", "벤치"], ["dumbbell", "덤벨"]);
-    const squatBest = computeBestLift(["barbellsquat", "바벨스쿼트", "스쿼트", "squat"], ["bulgarian", "split", "불가리안", "스플릿", "goblet", "고블릿"]);
+    const latPrimary = toKpiObj("latpulldown", ["latpulldown", "랫풀다운", "latpull"], ["onearm", "원암", "single", "싱글", "armpulldown", "암풀다운"]);
+    const latFallback = null;
+    const benchBest = toKpiObj("bench", ["benchpress", "벤치프레스"], ["incline", "decline", "dumbbell", "덤벨", "인클라인"]);
+    const squatBest = toKpiObj("squat", ["barbellsquat", "바벨스쿼트", "squat", "스쿼트"], ["bulgarian", "split", "불가리안", "스플릿", "goblet", "고블릿"]);
     const calcPct = (val, target) => (val > 0 ? Math.min(999, Math.round((val / target) * 100)) : 0);
 
     const selYM = String(ui.selectedDate || todayStr).slice(0, 7);
@@ -851,12 +855,20 @@ window.HSPC.WorkoutController = (function () {
       return null;
     };
     const selRec = findDateRec(ui.selectedDate);
-    const hcRec = selRec?.actuals?.healthcare || selRec?.healthcare || null;
-    const hasDietInput = Boolean(
-      hcRec && (Number(hcRec.proteinG ?? hcRec.protein ?? 0) > 0 || Number(hcRec.calories ?? hcRec.kcal ?? 0) > 0 || (Array.isArray(hcRec.meals) && hcRec.meals.length > 0))
-    );
-    const protG = Math.round(Number(hcRec?.proteinG ?? hcRec?.protein ?? 0));
-    const showProtWarn = hasDietInput && protG < 120;
+    const prevDateObj = new Date(`${ui.selectedDate}T09:00:00`);
+    prevDateObj.setDate(prevDateObj.getDate() - 1);
+    const prevDateStr = `${prevDateObj.getFullYear()}-${String(prevDateObj.getMonth() + 1).padStart(2, "0")}-${String(prevDateObj.getDate()).padStart(2, "0")}`;
+    const prevRec = findDateRec(prevDateStr);
+    const prevHc = prevRec?.actuals?.healthcare || prevRec?.healthcare || null;
+    const hasPrevDiet = Boolean(prevHc && Number(prevHc.proteinG ?? prevHc.protein ?? 0) > 0);
+    const prevProtG = Math.round(Number(prevHc?.proteinG ?? prevHc?.protein ?? 0));
+    const showProtWarn = hasPrevDiet && prevProtG < 120;
+
+    // v10.0 보수적 수면 경보 (당일 <360m OR 최근 3일 평균 규칙성 <45 → 볼륨 -15% 권고)
+    const curSleepMin = Number(selRec?.actuals?.infra?.totalSleepMinutes || 0);
+    const rec3 = ((state?.dailyRecords || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-3));
+    const avg3Reg = rec3.length ? rec3.reduce((s, r) => s + Number(r.actuals?.infra?.regularityScore || 50), 0) / rec3.length : 50;
+    const showSleepWarn = (curSleepMin > 0 && curSleepMin < 360) || (rec3.length >= 2 && avg3Reg < 45);
 
     const renderKpiItem = (label, data, targetKg, fallbackData) => {
       if (!data.bestSet && fallbackData && fallbackData.bestSet) {
@@ -869,9 +881,10 @@ window.HSPC.WorkoutController = (function () {
         `;
       }
       const subTag = data.matchedName && data.matchedName !== label ? ` <em class="wo-kpi-match">${escapeHtml(data.matchedName.replace(/\s*Press$/i, ""))}</em>` : "";
-      const estText = data.est1rm > 0
-        ? `추정 1RM ${data.est1rm}kg · 목표 ${targetKg}kg (${calcPct(data.est1rm, targetKg)}%)`
-        : `목표 ${targetKg}kg`;
+      const mainPct = calcPct(data.bestWeightKg || 0, targetKg);
+      const estText = data.bestWeightKg > 0
+        ? `달성 ${mainPct}% · 목표 ${targetKg}kg${data.est1rm > 0 ? ` · 참고 추정 1RM ${data.est1rm}kg` : ""}`
+        : `목표 ${targetKg}kg (미기록)`;
       return `
         <div class="wo-kpi-item">
           <span>${label}${subTag}</span>
@@ -892,7 +905,8 @@ window.HSPC.WorkoutController = (function () {
           ${renderKpiItem("벤치프레스", benchBest, 90, null)}
           ${renderKpiItem("스쿼트", squatBest, 130, null)}
         </div>
-        ${showProtWarn ? `<div class="wo-prot-warn">${isSelRest ? "휴식일" : "당일"} 단백질 조기 경보: 현재 ${protG}g / 최소 권고 120g (부족 ${Math.max(0, 120 - protG)}g)</div>` : ""}
+        ${showProtWarn ? `<div class="wo-prot-warn">전일(${prevDateStr.slice(5)}) 단백질 조기 경보: ${prevProtG}g / 최소 권고 120g (${isSelRest ? "휴식일 포함" : "운동일"})</div>` : ""}
+        ${showSleepWarn ? `<div class="wo-prot-warn is-sleep">수면 피로 경보: 볼륨 -15% 권고 (${curSleepMin > 0 && curSleepMin < 360 ? `수면 ${Math.round(curSleepMin / 60 * 10) / 10}h` : `3일 평균 규칙성 ${Math.round(avg3Reg)}`})</div>` : ""}
       </div>
     `;
 
@@ -1311,6 +1325,8 @@ window.HSPC.WorkoutController = (function () {
             ${[60, 90, 120, 150].map((sec) => `<button type="button" class="wo-preset-btn ${ex.restSec === sec ? "is-active" : ""}" data-wo-rest-preset="${sec}">${sec}s</button>`).join("")}
           </div>
           <div class="wo-ex-nav-btns">
+            <button type="button" class="wo-chip-btn" id="wo-btn-prev-best" title="이전 기록 최고 중량으로 미완료 세트 채우기">전회차 최고 불러오기</button>
+            <button type="button" class="wo-chip-btn" id="wo-btn-plus-25" title="미완료 세트 +2.5kg 증량">+2.5kg 점진과부하</button>
             <button type="button" class="wo-chip-btn" id="wo-prev-ex" ${ui.activeExIdx === 0 ? "disabled" : ""}>‹ 이전</button>
             <button type="button" class="wo-chip-btn" id="wo-next-ex" ${isLastEx ? "disabled" : ""}>다음 ›</button>
           </div>
@@ -1960,6 +1976,54 @@ window.HSPC.WorkoutController = (function () {
           render(state);
         });
       });
+      const prevBestBtn = $("wo-btn-prev-best");
+      if (prevBestBtn) {
+        prevBestBtn.addEventListener("click", () => {
+          blurActiveInput();
+          const prev = getLastExerciseRecord(wo, ex.name);
+          if (!prev || !Array.isArray(prev.sets) || !prev.sets.length) {
+            alert("이전 수행 기록이 없습니다.");
+            return;
+          }
+          let bestW = 0;
+          let bestR = 0;
+          prev.sets.forEach((ps) => {
+            if (!ps) return;
+            const w = Number(ps.weightKg ?? ps.weight ?? 0);
+            const r = Number(ps.reps ?? 0);
+            if (w > bestW || (w === bestW && r > bestR)) {
+              bestW = w;
+              bestR = r;
+            }
+          });
+          if (bestW <= 0) {
+            alert("불러올 유효 중량 기록이 없습니다.");
+            return;
+          }
+          ex.sets.forEach((s) => {
+            if (!s.done) {
+              s.weightKg = bestW;
+              if (bestR > 0 && !s.reps) s.reps = bestR;
+            }
+          });
+          hooks.onMutate();
+          render(state);
+        });
+      }
+      const plus25Btn = $("wo-btn-plus-25");
+      if (plus25Btn) {
+        plus25Btn.addEventListener("click", () => {
+          blurActiveInput();
+          ex.sets.forEach((s) => {
+            if (!s.done) {
+              const cur = Number(s.weightKg) || 0;
+              s.weightKg = Math.round((cur + 2.5) * 10) / 10;
+            }
+          });
+          hooks.onMutate();
+          render(state);
+        });
+      }
       const addSetBtn = $("wo-btn-add-set");
       if (addSetBtn) {
         addSetBtn.addEventListener("click", () => {

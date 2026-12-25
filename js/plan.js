@@ -106,9 +106,12 @@ window.HSPC.PlanController = (function () {
       return { label: `${(cur / 10000).toFixed(2)}만/${(item.targetVal / 10000)}만`, pct, detail: `현재 주가 ${cur.toLocaleString()}원 / 목표 ${item.targetVal.toLocaleString()}원 (${pct}%)` };
     }
     if (item.liveKey === "revenue") {
-      const closed = (state.weeklyEarningsHistory || []).reduce((s, w) => s + (w.incomeStatement?.revenue || 0), 0);
+      // v10.0 결함 수정: FY2027 연간 매출만 집계 (2026년 확정분 제외)
+      const closed = (state.weeklyEarningsHistory || [])
+        .filter((w) => w && String(w.closedAt || "") >= "2027-01-01")
+        .reduce((s, w) => s + (w.incomeStatement?.revenue || 0), 0);
       const pct = Math.min(100, Math.round((closed / item.targetVal) * 100));
-      return { label: `${(closed / 100000000).toFixed(1)}억/40억`, pct, detail: `확정 누적 매출 ${(closed / 100000000).toFixed(2)}억원 / 목표 40억원 (${pct}%)` };
+      return { label: `${(closed / 100000000).toFixed(1)}억/40억`, pct, detail: `FY2027 확정 누적 매출 ${(closed / 100000000).toFixed(2)}억원 / 목표 40억원 (${pct}%)` };
     }
     if (item.liveKey === "weight") {
       const recs = state.dailyRecords || [];
@@ -140,12 +143,85 @@ window.HSPC.PlanController = (function () {
     return null;
   }
 
+  function renderStrategyHud(state) {
+    const hud = $("plan-strategy-hud");
+    if (!hud) return;
+    const plan = getPlan(state);
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const canonWk = (window.HSPC.WeekUtils && window.HSPC.WeekUtils.toCanonicalWeekKey)
+      ? window.HSPC.WeekUtils.toCanonicalWeekKey(todayStr)
+      : "2026-52W";
+
+    const upcomingExams = ((plan.annualEvents || []).filter((e) => e && e.category === "exam" && (e.endDate || e.startDate) >= todayStr))
+      .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)));
+    const nextExam = upcomingExams[0] || null;
+    let dDayTxt = "일정 없음";
+    if (nextExam) {
+      const diff = Math.round((new Date(nextExam.startDate + "T09:00:00") - new Date(todayStr + "T09:00:00")) / 86400000);
+      dDayTxt = diff === 0 ? "D-DAY" : (diff > 0 ? `D-${diff}` : `D+${Math.abs(diff)}`);
+    }
+
+    const wKey = getCurrentPlanWeekKey(todayStr);
+    const wList = (plan.cascade && plan.cascade.weeks && plan.cascade.weeks[wKey]) || [];
+    const divPct = (dk) => {
+      const sub = wList.filter((t) => t && getNodePillar(t).div === dk);
+      if (!sub.length) return null;
+      if (dk === "rnd") {
+        const k = computeWeekUnitKpi(sub);
+        return k.pct;
+      }
+      return Math.round((sub.filter((t) => t.done).length / sub.length) * 100);
+    };
+
+    const warnBadges = [];
+    const recs = ((state.dailyRecords || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date))));
+    const prevRec = recs.slice().reverse().find((r) => r.date < todayStr) || recs[recs.length - 1];
+    if (prevRec && Number(prevRec.actuals?.healthcare?.proteinG || 0) > 0 && Number(prevRec.actuals.healthcare.proteinG) < 120) {
+      warnBadges.push(`<span class="hud-warn">단백질 ${Math.round(prevRec.actuals.healthcare.proteinG)}g (&lt;120g)</span>`);
+    }
+    const cashGuard = window.HSPC.Engine && window.HSPC.Engine.computeIntegratedCashGuard
+      ? window.HSPC.Engine.computeIntegratedCashGuard(state)
+      : null;
+    if (cashGuard && cashGuard.cashPct < 12.0) {
+      warnBadges.push(`<span class="hud-warn">통합현금 ${cashGuard.cashPct.toFixed(1)}% (&lt;12%)</span>`);
+    }
+    const wkMeta = (window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[wKey]) || {};
+    if (!wkMeta.examProtectedMedia) {
+      const mDates = Object.keys(state.mediaMonthlySnapshots || {}).sort();
+      const lastM = mDates[mDates.length - 1];
+      if (!lastM || ((new Date(todayStr + "T09:00:00") - new Date(lastM + "-28T09:00:00")) / 86400000) > 35) {
+        warnBadges.push(`<span class="hud-warn is-soft">미디어 30일+ 공백</span>`);
+      }
+    }
+    const isOff = Boolean(state.offDays && state.offDays[todayStr] && state.offDays[todayStr].enabled);
+    if (isOff) warnBadges.push(`<span class="badge badge-info">오늘 Off-day</span>`);
+
+    const chips = ["rnd", "hc", "infra", "fin", "media"].map((dk) => {
+      const info = DIVS[dk] || DIVS.rnd;
+      const pct = divPct(dk);
+      return `<span class="hud-chip tabular"><i style="background:${info.color};"></i>${info.name} <strong>${pct === null ? "-" : `${pct}%`}</strong></span>`;
+    }).join("");
+
+    hud.innerHTML = `
+      <div class="hud-left">
+        <span class="hud-exam-badge tabular">${nextExam ? `${nextExam.title} <strong>${dDayTxt}</strong>` : dDayTxt}</span>
+        <span class="badge badge-neutral tabular">${canonWk}</span>
+      </div>
+      <div class="hud-right">
+        <div class="hud-chips">${chips}</div>
+        ${warnBadges.length ? `<div class="hud-warns">${warnBadges.join("")}</div>` : ""}
+      </div>`;
+  }
+
   function renderMandalart(state) {
     const plan = getPlan(state);
     $("plan-manda-title").textContent = `${plan.year} 만다라트 계획표`;
     const grid = $("manda-grid");
     if (!grid) return;
 
+    const autoMap = (window.HSPC.MandalaRules && typeof window.HSPC.MandalaRules.evaluateAll === "function")
+      ? window.HSPC.MandalaRules.evaluateAll(state, plan)
+      : {};
     const pillarByCoord = new Map();
     plan.pillars.forEach((p) => pillarByCoord.set(`${p.blockRow},${p.blockCol}`, p));
 
@@ -178,9 +254,16 @@ window.HSPC.PlanController = (function () {
           innerCells[1][1] = `<div class="manda-cell is-pillar-center" style="background:${divInfo.color};">${p.title}</div>`;
 
           RING_SLOTS.forEach(([r, c], idx) => {
-            const item = p.items[idx] || { text: "", type: "milestone", progress: 0 };
+            const item = p.items[idx] || { id: `p${p.id}-${idx}`, text: "", type: "milestone", progress: 0 };
+            const ruleRes = autoMap[item.id || `p${p.id}-${idx}`] || null;
             const live = computeLiveMetric(item, state);
-            const prog = live ? live.pct : Number(item.progress || 0);
+            const isNa = Boolean(ruleRes && ruleRes.isNa);
+            const prog = isNa ? 0 : (ruleRes ? ruleRes.pct : (live ? live.pct : Number(item.progress || 0)));
+            const heatCls = isNa
+              ? "manda-heat-na"
+              : prog >= 90 ? "manda-heat-3"
+              : prog >= 50 ? "manda-heat-2"
+              : prog >= 1 ? "manda-heat-1" : "manda-heat-0";
             const isDim = typeFilter !== "all" && item.type !== typeFilter;
             const isSel = selectedCell && selectedCell.pillarId === p.id && selectedCell.itemIdx === idx;
             const typeCls = `manda-type-${item.type || "milestone"}`;
@@ -189,12 +272,15 @@ window.HSPC.PlanController = (function () {
             const displayHtml = parenMatch
               ? `<span>${parenMatch[1]}</span><span class="manda-paren">${parenMatch[2]}</span>`
               : `<span>${rawText}</span>`;
+            const subTag = isNa
+              ? `<span class="manda-live-tag">N/A</span>`
+              : (live ? `<span class="manda-live-tag tabular">${live.label}</span>` : `<span class="manda-live-tag tabular">${prog}%</span>`);
             innerCells[r][c] = `
-              <div class="manda-cell ${isDim ? "is-dimmed" : ""} ${isSel ? "is-selected" : ""}" data-pid="${p.id}" data-idx="${idx}" title="${item.memo || item.text}">
+              <div class="manda-cell ${heatCls} ${isDim ? "is-dimmed" : ""} ${isSel ? "is-selected" : ""}" data-pid="${p.id}" data-idx="${idx}" title="${window.HSPC.escapeHtml ? window.HSPC.escapeHtml((ruleRes && ruleRes.formula) || item.memo || item.text) : (item.memo || item.text)}">
                 <span class="manda-type-dot ${typeCls}"></span>
                 ${displayHtml}
-                ${live ? `<span class="manda-live-tag tabular">${live.label}</span>` : ""}
-                ${prog > 0 ? `<div class="manda-prog-bar"><div class="manda-prog-fill" style="width:${prog}%;"></div></div>` : ""}
+                ${subTag}
+                ${!isNa && prog > 0 ? `<div class="manda-prog-bar"><div class="manda-prog-fill" style="width:${prog}%;"></div></div>` : ""}
               </div>`;
           });
           blocksHtml.push(`<div class="manda-block manda-div-${p.div}">${innerCells.flat().join("")}</div>`);
@@ -222,13 +308,29 @@ window.HSPC.PlanController = (function () {
     if (!item) return;
 
     const divInfo = DIVS[pillar.div] || DIVS.core;
+    const ruleRes = (window.HSPC.MandalaRules && typeof window.HSPC.MandalaRules.evaluateCell === "function")
+      ? window.HSPC.MandalaRules.evaluateCell(pillar.id, selectedCell.itemIdx, item, state, plan)
+      : null;
     $("plan-cell-editor").style.display = "block";
-    $("plan-editor-heading").textContent = `[${divInfo.name}] ${pillar.title} — 세부 항목 편집`;
+    $("plan-editor-heading").textContent = `[${divInfo.name}] ${pillar.title} — ${item.text || "세부 항목"}`;
     $("pe-text").value = item.text || "";
     $("pe-type").value = item.type || "milestone";
-    $("pe-progress").value = String(item.progress || 0);
-    $("pe-prog-val").textContent = String(item.progress || 0);
+    const shownProg = ruleRes && !item.manualOverride ? ruleRes.autoPct : (Number(item.progress) || 0);
+    $("pe-progress").value = String(shownProg);
+    $("pe-prog-val").textContent = String(shownProg);
     $("pe-memo").value = item.memo || "";
+    if ($("pe-manual-override")) $("pe-manual-override").checked = Boolean(item.manualOverride);
+
+    const fBox = $("pe-formula-box");
+    if (fBox && ruleRes) {
+      fBox.style.display = "block";
+      fBox.innerHTML = `
+        <div><strong>자동 판정식:</strong> ${ruleRes.formula}</div>
+        <div><strong>실측:</strong> ${ruleRes.actualText} · <strong>목표:</strong> ${ruleRes.targetText} · <strong>출처:</strong> <code>${ruleRes.source}</code></div>
+        <div><strong>비고:</strong> ${ruleRes.detail}${ruleRes.isNa ? " (현재 비시즌/예외 N/A)" : ` (자동 ${ruleRes.autoPct}%)`}</div>`;
+    } else if (fBox) {
+      fBox.style.display = "none";
+    }
 
     const live = computeLiveMetric(item, state);
     const liveBox = $("pe-live-kpi-box");
@@ -290,6 +392,8 @@ window.HSPC.PlanController = (function () {
   }
 
   function getNodeEstPages(node) {
+    // v10.0 불변 원칙: R&D 외 사업부(hc/fin/media/infra)는 estPages 영구 제외
+    if (!node || (node.div && node.div !== "rnd")) return 0;
     if (Number.isFinite(Number(node.estPages))) return Math.max(0, Math.round(Number(node.estPages)));
     return 0;
   }
@@ -658,6 +762,7 @@ window.HSPC.PlanController = (function () {
           <button class="pt-mini-btn" data-act="move-up" data-level="${level}" data-id="${node.id}" title="위로">▲</button>
           <button class="pt-mini-btn" data-act="move-down" data-level="${level}" data-id="${node.id}" title="아래로">▼</button>
           <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}">편집</button>
+          ${level === "W" ? `<button class="pt-mini-btn" data-act="jump" data-level="${level}" data-id="${node.id}" title="실행 화면 이동">${node.div === "rnd" ? "학습→" : node.div === "hc" ? "운동→" : node.div === "fin" ? "자산→" : node.div === "media" ? "기록→" : "실적→"}</button>` : ""}
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="spawn" data-level="${level}" data-id="${node.id}">+ 하위</button>` : ""}
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="link" data-level="${level}" data-id="${node.id}">${isSrc ? "연결 중..." : "연결"}</button>` : ""}
           ${level !== "Q" && node.parentId ? `<button class="pt-mini-btn" data-act="unlink" data-level="${level}" data-id="${node.id}">선 해제</button>` : ""}
@@ -840,6 +945,16 @@ window.HSPC.PlanController = (function () {
       } else {
         return;
       }
+    } else if (act === "jump") {
+      const targetView = node.div === "rnd" ? "view-study"
+        : node.div === "hc" ? "view-workout"
+        : node.div === "fin" ? "view-finance"
+        : node.div === "media" ? "view-reports"
+        : "view-reports";
+      if (hooks && typeof hooks.onJumpView === "function") {
+        hooks.onJumpView(targetView, node);
+      }
+      return;
     } else if (act === "edit") {
       const nextText = prompt("계획 내용을 수정하세요:", node.text || "");
       if (nextText === null || !nextText.trim()) return;
@@ -1733,18 +1848,135 @@ window.HSPC.PlanController = (function () {
         } else {
           const prev = plan.habitLogs[wKey][hid] === true;
           plan.habitLogs[wKey][hid] = !prev;
+          // hb-off <-> state.offDays 1:1 양방향 동기화
+          if (hid === "hb-off") {
+            const todayStr = window.HSPC.getTodayLocalStr();
+            state.offDays = state.offDays || {};
+            state.offDays[todayStr] = { enabled: !prev, updatedAt: Date.now() };
+            if (hooks && typeof hooks.onOffDayToggle === "function") hooks.onOffDayToggle(todayStr, !prev);
+          }
         }
         hooks.onMutate();
-        renderHabits(state);
+        render(state);
       });
+    });
+  }
+
+  function renderCarryOverTray(state) {
+    const ids = ["plan-carry-tray-cascade", "plan-carry-tray-daily"];
+    const tray = Array.isArray(state.carryOverTray) ? state.carryOverTray : [];
+    const delMap = (state.deletedIds && state.deletedIds.carryOverTray) || {};
+    const activeItems = tray.filter((it) => it && it.id && !delMap[it.id]);
+
+    ids.forEach((cid) => {
+      const box = $(cid);
+      if (!box) return;
+      if (!activeItems.length) {
+        box.innerHTML = "";
+        return;
+      }
+      const curWKey = `${activeM}-${activeW}`;
+      box.innerHTML = `
+        <details class="carry-tray-box" open>
+          <summary class="carry-tray-sum">미완료 정리함 <span class="badge badge-warn tabular">${activeItems.length}건</span></summary>
+          <div class="carry-tray-list">
+            ${activeItems.map((it) => `
+              <div class="carry-tray-item">
+                <div class="carry-tray-info">
+                  <span class="pt-div-dot" style="background:${(DIVS[it.div] || DIVS.rnd).color};"></span>
+                  <strong>${window.HSPC.escapeHtml ? window.HSPC.escapeHtml(it.text) : it.text}</strong>
+                  <span class="page-subtitle tabular">${it.fromWKey || ""} · ${it.estPages ? `${it.estPages}단위` : "일반"}</span>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="pt-mini-btn is-primary" data-tray-act="adopt" data-tray-id="${it.id}" title="${curWKey}에 편입">이번 주 편입</button>
+                  <button type="button" class="pt-mini-btn" data-tray-act="srs" data-tray-id="${it.id}">SRS 이관</button>
+                  <button type="button" class="pt-mini-btn" data-tray-act="archive" data-tray-id="${it.id}">보관(종결)</button>
+                </div>
+              </div>`).join("")}
+          </div>
+        </details>`;
+
+      box.querySelectorAll("[data-tray-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tid = btn.dataset.trayId;
+          const act = btn.dataset.trayAct;
+          const idx = (state.carryOverTray || []).findIndex((x) => x && x.id === tid);
+          if (idx < 0) return;
+          const it = state.carryOverTray[idx];
+          if (act === "adopt") {
+            const plan = getPlan(state);
+            plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+            plan.cascade.weeks[curWKey] = plan.cascade.weeks[curWKey] || [];
+            if (curWKey === "2027-02-W4" && it.pillarId === 1 && /1[7-9]|2[0-6]/.test(String(it.text || ""))) {
+              alert("2027-08W Hard Guard: 시험 주간에는 신규 PSAT 회차를 편입할 수 없습니다.");
+              return;
+            }
+            plan.cascade.weeks[curWKey].push({
+              id: `adopt-${it.id}-${Date.now()}`,
+              pillarId: it.pillarId || 1,
+              div: it.div || "rnd",
+              text: String(it.text || "").replace(/\s*\(이월\)\s*$/, ""),
+              done: false,
+              parentId: null,
+              estPages: it.div === "rnd" ? (Number(it.estPages) || 0) : undefined,
+              targetVolumeKg: it.targetVolumeKg,
+              dayHint: it.dayHint || "월"
+            });
+          } else if (act === "srs") {
+            state.study = state.study || {};
+            state.study.srs = state.study.srs || {};
+            state.study.srs[`tray-${tid}`] = {
+              id: `tray-${tid}`,
+              label: it.text,
+              dueMs: Date.now() + 86400000,
+              intervalDays: 1,
+              fromTray: true
+            };
+          }
+          state.carryOverTray.splice(idx, 1);
+          if (hooks && typeof hooks.onTrayDelete === "function") {
+            hooks.onTrayDelete(tid);
+          } else {
+            state.deletedIds = state.deletedIds || {};
+            state.deletedIds.carryOverTray = state.deletedIds.carryOverTray || {};
+            state.deletedIds.carryOverTray[tid] = Date.now();
+          }
+          hooks.onMutate();
+          render(state);
+        });
+      });
+    });
+  }
+
+  function renderGantt(state) {
+    const c = $("plan-gantt-container");
+    if (!c || !window.HSPC.GanttChart) return;
+    const plan = getPlan(state);
+    window.HSPC.GanttChart.render(c, state, plan, {
+      onSelectWeek: (mKey, wCode) => {
+        activeM = mKey;
+        activeW = wCode;
+        activeQ = mKey === "2026-12" ? "Q1" : `Q${Math.ceil((parseInt(mKey.slice(5, 7), 10) || 1) / 3)}`;
+        userManuallySelectedPeriod = true;
+        document.querySelectorAll("#plan-q-pills .tf-btn").forEach((b) => b.classList.toggle("active", b.dataset.pq === activeQ));
+        document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.planPane === "plan-pane-daily"));
+        ["plan-pane-manda", "plan-pane-gantt", "plan-pane-cascade", "plan-pane-daily", "plan-pane-habits"].forEach((id) => {
+          if ($(id)) $(id).classList.toggle("active", id === "plan-pane-daily");
+        });
+        activeSubPane = "plan-pane-daily";
+        render(state);
+      }
     });
   }
 
   function render(state) {
     if (!state) return;
     if ($("plan-year-select")) $("plan-year-select").value = activeYear;
+    renderStrategyHud(state);
     renderPlanStats(state);
+    renderCarryOverTray(state);
     renderMandalart(state);
+    if (activeSubPane === "plan-pane-gantt") renderGantt(state);
     renderCascade(state);
     renderDailyGuide(state);
     renderHabits(state);
@@ -1773,7 +2005,7 @@ window.HSPC.PlanController = (function () {
     document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((b) => b.classList.remove("active"));
-        ["plan-pane-manda", "plan-pane-cascade", "plan-pane-daily", "plan-pane-habits"].forEach((id) => {
+        ["plan-pane-manda", "plan-pane-gantt", "plan-pane-cascade", "plan-pane-daily", "plan-pane-habits"].forEach((id) => {
           if ($(id)) $(id).classList.remove("active");
         });
         btn.classList.add("active");
@@ -1814,6 +2046,7 @@ window.HSPC.PlanController = (function () {
       item.type = $("pe-type").value;
       item.progress = parseInt($("pe-progress").value, 10) || 0;
       item.memo = $("pe-memo").value.trim();
+      item.manualOverride = Boolean($("pe-manual-override") && $("pe-manual-override").checked);
       hooks.onMutate();
       renderPlanStats(state);
       renderMandalart(state);
@@ -1924,79 +2157,50 @@ window.HSPC.PlanController = (function () {
       plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       const fromWKey = `${activeM}-${activeW}`;
       const fromList = plan.cascade.weeks[fromWKey] || [];
-      const nextWKey = getNextPlanWeekKey(plan, fromWKey);
-      if (!nextWKey) return alert("이월할 다음 주차가 없습니다.");
-      const nextList = plan.cascade.weeks[nextWKey] || [];
-
       const candidates = fromList.filter((t) => {
         if (!t) return false;
-        if (t.carriedTo === nextWKey && hasCarriedCopy(nextList, t.id)) return false;
         const est = getNodeEstPages(t);
         const rem = getTaskRemainingUnits(t);
         return (!t.done || (est > 0 && rem > 0));
       });
-      if (!candidates.length) return alert(`${fromWKey}에 이월할 미완료 과제가 없습니다.`);
+      if (!candidates.length) return alert(`${fromWKey}에 정리함으로 이동할 미완료 과제가 없습니다.`);
 
       const preview = candidates.map((t) => {
         const doneU = getTaskDoneUnits(t);
         const rem = getTaskRemainingUnits(t);
-        const actionTag = doneU === 0 ? "이동" : `잔여 ${rem}단위 이월`;
+        const actionTag = doneU === 0 ? "정리함 이동" : `잔여 ${rem}단위 이관`;
         return `• ${t.text} (${actionTag})`;
       }).join("\n");
-      if (!confirm(`[${fromWKey} → ${nextWKey}] 미완료 ${candidates.length}건을 이월할까요?\n\n${preview}\n\n※ 0% 미수행 과제는 차주로 이동하고, 부분 수행 과제는 잔여 단위만 차주로 넘깁니다.`)) {
+      if (!confirm(`[${fromWKey}] 미완료 ${candidates.length}건을 미완료 정리함으로 보낼까요?\n\n${preview}\n\n※ (이월) 태그 오염 없이 정리함에서 [이번 주 편입]/[SRS 이관]/[보관(종결)]할 수 있습니다.`)) {
         return;
       }
 
-      plan.cascade.weeks[nextWKey] = nextList;
-      const nextMonthKey = nextWKey.slice(0, 7);
-      const curMonthKey = fromWKey.slice(0, 7);
-      const nextMonthNodes = plan.cascade.months[nextMonthKey] || [];
+      state.carryOverTray = Array.isArray(state.carryOverTray) ? state.carryOverTray : [];
       const movedIds = new Set();
-
       candidates.forEach((t, idx) => {
         const est = getNodeEstPages(t);
         const doneU = getTaskDoneUnits(t);
         const rem = est > 0 ? Math.max(0, est - doneU) : 0;
-        const targetParentId = nextMonthKey === curMonthKey
-          ? t.parentId
-          : ((nextMonthNodes.find((mn) => mn && mn.pillarId === t.pillarId) || {}).id || null);
-
         const baseTitle = String(t.text || "").replace(/\s*\(이월\)\s*$/, "");
+        state.carryOverTray.push({
+          id: `tray-${t.id}-${Date.now()}-${idx}`,
+          sourceTaskId: t.id,
+          fromWKey,
+          pillarId: t.pillarId,
+          div: t.div,
+          text: baseTitle,
+          estPages: t.div === "rnd" ? (doneU === 0 ? est : rem) : 0,
+          targetVolumeKg: t.targetVolumeKg,
+          dayHint: t.dayHint || "월",
+          createdAt: Date.now()
+        });
         if (doneU === 0) {
-          // 0% 미수행 과제는 원본을 fromList에서 제거하고 차주로 실제 이동(Move)
-          nextList.push({
-            id: `carry-${t.id}-${Date.now()}-${idx}`,
-            sourceTaskId: t.id,
-            pillarId: t.pillarId,
-            div: t.div,
-            text: `${baseTitle} (이월)`,
-            done: false,
-            parentId: targetParentId,
-            estPages: est,
-            targetVolumeKg: t.targetVolumeKg,
-            dayHint: t.dayHint || "월",
-            carriedFrom: fromWKey
-          });
           movedIds.add(t.id);
         } else if (est > 0 && rem > 0) {
-          // 부분 수행 과제는 기수행 단위로 정산 후 잔여분만 차주로 이월
-          nextList.push({
-            id: `carry-${t.id}-${Date.now()}-${idx}`,
-            sourceTaskId: t.id,
-            pillarId: t.pillarId,
-            div: t.div,
-            text: `${baseTitle} (이월)`,
-            done: false,
-            parentId: targetParentId,
-            estPages: rem,
-            dayHint: t.dayHint || "월",
-            carriedFrom: fromWKey
-          });
-          t.carriedTo = nextWKey;
-          t.carriedOutUnits = rem;
           t.estPages = doneU;
           t.doneUnits = doneU;
           t.done = true;
+          t.carriedOutUnits = rem;
         }
       });
 
@@ -2004,27 +2208,39 @@ window.HSPC.PlanController = (function () {
         plan.cascade.weeks[fromWKey] = fromList.filter((t) => !t || !movedIds.has(t.id));
       }
 
-      // 차주로 자동 전환 및 UI(분기 필/드롭다운/수동 플래그) 일괄 동기화
-      const nextMatch = String(nextWKey).match(/^(\d{4}-\d{2})-(W\d+)$/);
-      if (nextMatch) {
-        activeM = nextMatch[1];
-        activeW = nextMatch[2];
-        if (activeM === "2026-12") activeQ = "Q1";
-        else {
-          const mm = parseInt(activeM.slice(5, 7), 10) || 1;
-          activeQ = `Q${Math.ceil(mm / 3)}`;
-        }
-        userManuallySelectedPeriod = true;
-        document.querySelectorAll("#plan-q-pills .tf-btn").forEach((b) => {
-          b.classList.toggle("active", b.dataset.pq === activeQ);
-        });
-        syncMonthDropdown();
-        syncWeekDropdown();
-      }
-
       hooks.onMutate();
       render(state);
-      alert(`${candidates.length}건이 ${nextWKey}로 이월되어 해당 주차로 이동했습니다.`);
+      alert(`${candidates.length}건이 미완료 정리함으로 이동되었습니다.`);
+    }
+
+    if ($("btn-daily-offday-toggle")) {
+      $("btn-daily-offday-toggle").addEventListener("click", () => {
+        const state = hooks.getState();
+        const todayStr = window.HSPC.getTodayLocalStr();
+        const curWKey = getCurrentPlanWeekKey(todayStr);
+        state.offDays = state.offDays || {};
+        const curOn = Boolean(state.offDays[todayStr] && state.offDays[todayStr].enabled);
+        if (!curOn) {
+          const wkMeta = window.HSPC.WeekUtils ? window.HSPC.WeekUtils.getWeekMetaForDate(todayStr) : null;
+          const usedThisWeek = Object.entries(state.offDays).filter(([d, v]) => {
+            if (!v || !v.enabled || d === todayStr) return false;
+            return wkMeta ? (d >= wkMeta.startDate && d <= wkMeta.endDate) : false;
+          }).length;
+          if (usedThisWeek >= 1 && !confirm(`이번 주에 이미 Off-day ${usedThisWeek}일이 지정되어 있습니다. 추가로 지정할까요?`)) {
+            return;
+          }
+        }
+        const nextOn = !curOn;
+        state.offDays[todayStr] = { enabled: nextOn, updatedAt: Date.now() };
+        const plan = getPlan(state);
+        plan.habitLogs = plan.habitLogs || {};
+        plan.habitLogs[curWKey] = plan.habitLogs[curWKey] || {};
+        plan.habitLogs[curWKey]["hb-off"] = nextOn;
+        if (hooks && typeof hooks.onOffDayToggle === "function") hooks.onOffDayToggle(todayStr, nextOn);
+        hooks.onMutate();
+        render(state);
+        alert(nextOn ? `${todayStr} 공부 Off-day 활성화 (당일 R&D 중립·드리프트 정지·hb-off 연동)` : `${todayStr} 공부 Off-day 해제`);
+      });
     }
 
     if ($("btn-plan-carry-next")) $("btn-plan-carry-next").addEventListener("click", carryOverUnfinishedTasks);
@@ -2090,6 +2306,10 @@ window.HSPC.PlanController = (function () {
       const lvl = $("plan-node-level").value;
       const pid = parseInt($("plan-node-pillar").value, 10) || 1;
       const pm = PILLAR_META[pid] || PILLAR_META[1];
+      const wKey = `${activeM}-${activeW}`;
+      if (lvl === "W" && wKey === "2027-02-W4" && pm.id === 1 && /1[7-9]|2[0-6]\s*(년|회|PSAT|언어|자료|상황|기출)/.test(text)) {
+        return alert("2027-08W(2/21~27) Hard Guard: 시험 주간에는 신규 PSAT 회차 배정이 금지됩니다.");
+      }
       const kpiTarget = parseFloat($("plan-node-kpi-target").value);
       const kpiUnit = $("plan-node-kpi-unit").value.trim();
 

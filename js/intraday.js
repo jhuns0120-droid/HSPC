@@ -49,11 +49,27 @@ window.HSPC.IntradayEngine = (function () {
     return "OPEN";
   }
 
-  // 장외 시간(20:00~07:59)만 보호 (일요일 예외 구간 없음)
-  function isProtectedSlot(ts) {
+  // 장외 시간(20:00~07:59) + v10.0 식사·간식·일정(전후 이동시간 병합)·Off-day·시험일 보호
+  function isProtectedSlot(ts, state) {
     const d = new Date(ts);
     const mins = d.getHours() * 60 + d.getMinutes();
-    return mins < 8 * 60 || mins >= 20 * 60;
+    if (mins < 8 * 60 || mins >= 20 * 60) return true;
+    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const Cal = window.HSPC.Calendar;
+    if (Cal) {
+      if (Array.isArray(Cal.PROTECTED_MEAL_SLOTS) && Cal.PROTECTED_MEAL_SLOTS.some(([s, e]) => mins >= s && mins < e)) {
+        return true;
+      }
+      if (state) {
+        if (state.offDays && state.offDays[dateStr] && state.offDays[dateStr].enabled) return true;
+        if (typeof Cal.isExamDate === "function" && Cal.isExamDate(dateStr, state)) return true;
+        if (typeof Cal.computeMergedBusyIntervals === "function") {
+          const busy = Cal.computeMergedBusyIntervals(dateStr, state);
+          if (busy.some(([s, e]) => mins >= s && mins < e)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   function mapTriggerToModeKey(trigger) {
@@ -232,6 +248,10 @@ window.HSPC.IntradayEngine = (function () {
       baseTicks = Math.min(8, Math.max(1, Math.round(absW)));
       capTicks = 20;
       volBoost = 1800 + Math.round(absW * 350);
+    } else if (type === "NEWS_STATS") {
+      baseTicks = Math.min(6, Math.max(1, Math.round(absW * 1.2)));
+      capTicks = 12;
+      volBoost = 2400 + Math.round(absW * 450);
     } else if (type === "EARNINGS") {
       // 공식 실적발표 컨센서스 서프라이즈(%) 비례 강한 리레이팅 틱 반영
       baseTicks = Math.min(25, Math.max(4, Math.round(absW * 0.45)));
@@ -251,7 +271,8 @@ window.HSPC.IntradayEngine = (function () {
     if (Engine && Engine.evaluatePreMarket && state.activeDraft && state.company) {
       try {
         const pre = Engine.evaluatePreMarket(state.activeDraft, baseClose, state.weeklyGuidance, state.company, {
-          marketEvents: state.marketEvents || []
+          marketEvents: state.marketEvents || [],
+          state
         });
         if (pre && typeof pre.expectedOpen === "number" && pre.expectedOpen > 0) {
           openPrice = roundTick10(pre.expectedOpen);
@@ -473,7 +494,7 @@ window.HSPC.IntradayEngine = (function () {
         prevClose,
         blendedTechScore,
         intraTech.volMult,
-        inactivityBias,
+        effInactivityBias,
         eventTag,
         extraVol,
         band
@@ -636,8 +657,8 @@ window.HSPC.IntradayEngine = (function () {
       }
 
       const inactiveMs = curTs - (intra.lastActivityMs || openTs);
-      // 30분 이상 미활동 + 정규장(08:00~20:00) → 완만한 기회비용 하향 드리프트 (앵커도 미세 하향)
-      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs)) {
+      // 30분 이상 미활동 + 정규장(08:00~20:00) 비보호 구간 → 기회비용 하향 드리프트 (보호구간은 정지)
+      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs, state)) {
         const slotIdx = Math.floor((curTs - openTs) / FIVE_MIN_MS);
         if (slotIdx % 4 === 0 && intra.fundamentalAnchor > driftFloor) {
           const nextAnchor = clamp(roundTick10(intra.fundamentalAnchor - 10), driftFloor, upper);
@@ -649,6 +670,12 @@ window.HSPC.IntradayEngine = (function () {
         }
         inactivityBias = -0.18;
       }
+
+      // v10.0 Implicit Consensus 완만한 자연 리레이팅 드리프트 (일간 최대 +0.15%, 보호구간 정지)
+      const impBias = (!isProtectedSlot(curTs, state) && Engine && typeof Engine.evaluateImplicitConsensus === "function")
+        ? Engine.evaluateImplicitConsensus(state).implicitDriftBias
+        : 0;
+      const effInactivityBias = inactivityBias + clamp(impBias * 200, -0.20, 0.30);
 
       // 5분봉 추세추종 + 일봉 추세 가중 결합
       const recent5m = intra.bars.slice(-130);
@@ -667,7 +694,7 @@ window.HSPC.IntradayEngine = (function () {
         intra.prevClose,
         blendedTechScore,
         intraTech.volMult,
-        inactivityBias,
+        effInactivityBias,
         eventTag,
         extraVol,
         band
@@ -935,6 +962,7 @@ window.HSPC.IntradayEngine = (function () {
 
   function inferEventTypeFromTag(tag) {
     const s = String(tag || "");
+    if (s.includes("분석") || s.includes("통계")) return "NEWS_STATS";
     if (s.includes("공시")) return "DISCLOSURE";
     if (s.includes("운동")) return "WORKOUT";
     if (s.includes("순공") || s.includes("타이머")) return "TIMER";
@@ -1103,7 +1131,7 @@ window.HSPC.IntradayEngine = (function () {
         prevClose,
         blendedTechScore,
         intraTech.volMult,
-        inactivityBias,
+        effInactivityBias,
         eventTag,
         extraVol,
         band

@@ -266,13 +266,43 @@ window.HSPC.WeekUtils = (function () {
     return m ? m[1].toUpperCase() : "";
   }
 
+  function toCanonicalWeekKey(dateStrOrCode, yearHint) {
+    if (!dateStrOrCode) return "";
+    const raw = String(dateStrOrCode).trim();
+    // Already canonical YYYY-NNW
+    if (/^\d{4}-\d{2}W$/.test(raw)) return raw;
+    // Plan key YYYY-MM-WNN
+    const pm = raw.match(/^(\d{4})-(\d{2})-W(\d{1,2})$/);
+    if (pm) {
+      if (window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[raw]) {
+        return window.HSPC.WEEK_META_2027[raw].canonicalKey;
+      }
+      if (pm[1] === "2026" && pm[2] === "12") return `2026-${String(parseInt(pm[3], 10)).padStart(2, "0")}W`;
+      return `${pm[1]}-${String(parseInt(pm[3], 10)).padStart(2, "0")}W`;
+    }
+    // Date string YYYY-MM-DD
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const m = getWeekMetaForDate(raw);
+      return `${m.year}-${String(m.weekNum).padStart(2, "0")}W`;
+    }
+    // Short week code e.g. 51W or 1W
+    const sm = raw.match(/^(\d{1,2})W$/i);
+    if (sm) {
+      const wn = parseInt(sm[1], 10);
+      const y = yearHint || (wn >= 51 ? 2026 : 2027);
+      return `${y}-${String(wn).padStart(2, "0")}W`;
+    }
+    return raw;
+  }
+
   return {
     addDaysStr,
     getWeekMetaForDate,
     getNextWeekMeta,
     getWeekMetaByCode,
     getDatesInWeek,
-    parseWeekCode
+    parseWeekCode,
+    toCanonicalWeekKey
   };
 })();
 
@@ -762,14 +792,32 @@ window.HSPC.createInitialState = function createInitialState() {
     // 인바디 시계열 (매주 월요일 측정치 + 4주 평균선 산출용)
     inbodySeries,
 
-    // 예적금 계좌 (2026-12-16 기준 + 매월 22일 자동 적립 규칙)
+    // 예적금 계좌 (v10.0 하위 속성 분리: youth 만기/ISA, housing 회차/공제, 월 72만 depositDeltaExcluded 제외)
     savingsAccounts: {
       asOfDate: "2026-12-16",
       monthlyDay: 22,
       accounts: [
-        { id: "youth", name: "청년도약계좌", balance: 18200000, monthlyDeposit: 700000 },
-        { id: "housing", name: "청약통장", balance: 6660000, monthlyDeposit: 20000 }
+        { id: "youth", name: "청년도약계좌", balance: 18200000, monthlyDeposit: 700000, maturityDate: "2029-06-22", isaTransferReady: true, assetClass: "saving" },
+        { id: "housing", name: "청약통장", balance: 6660000, monthlyDeposit: 20000, paidCount: 68, annualDeductionCap: 3000000, assetClass: "housing" }
       ]
+    },
+
+    // v10.0 신규 스키마 9종 계약 초기값
+    schemaVersion: 10,
+    fy2026ClosingSnapshot: null,
+    agentColumns: [],
+    offDays: {},
+    routineChecks: {},
+    mediaMonthlySnapshots: {},
+    inbodyUnavailable: {},
+    carryOverTray: [],
+    deletedIds: { customEvents: {}, timerLogs: {}, reports: {}, approvals: {}, carryOverTray: {} },
+    financeMeta: {
+      availableCashKrw: 0,
+      idleCashKrw: 0,
+      stockPortfolioValue: 0,
+      usdKrwRef: 1380,
+      rewardSpentByMonth: {}
     },
 
     // 공시 및 증권가 리포트 보관함
@@ -798,14 +846,18 @@ window.HSPC.createInitialState = function createInitialState() {
     marketEvents: [],
     news: [],
 
-    // 기준일은 항상 오늘(getTodayLocalStr)로 시작
+    // 기준일은 항상 오늘(getTodayLocalStr)로 시작 · 요일별 루틴 자동 매칭 (Pull 고정 제거)
     activeDraft: {
       date: todayStr,
       dayOfWeek: DAYS[new Date(todayStr + "T09:00:00").getDay()],
       reRatingTrigger: "AUTO",
       actuals: {
         rnd: { guidancePages: 54, completedPages: null, isConstitutionalLaw: true, studyMinutes: null, note: "" },
-        healthcare: { workedOut: false, routineName: "Pull day", volumeKg: 0, upperVolumeKg: 0, volumeDeltaKg: 0, weightKg: null, kcal: null, carbG: null, proteinG: null, fatG: null, isMondayInbody: false, inbodyW1: { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }, note: "" },
+        healthcare: {
+          workedOut: false,
+          routineName: ({ 1: "Pull", 2: "Push", 3: "Legs", 5: "Upper", 6: "Lower" })[new Date(todayStr + "T09:00:00").getDay()] || "휴식",
+          volumeKg: 0, upperVolumeKg: 0, volumeDeltaKg: 0, weightKg: null, kcal: null, carbG: null, proteinG: null, fatG: null, isMondayInbody: false, inbodyW1: { muscleKg: 31.8, fatKg: 13.5, fatPct: 19.4 }, note: ""
+        },
         finance: { income: null, expense: null, fixedExpense: 0, stockDelta: null, partTimeMinutes: 0, depositDeltaExcluded: 0, note: "" },
         media: { workSummary: "", views: 0, watchHours: 0, subscribersDelta: 0 },
         infra: { sleepTime: "01:00", wakeTime: "08:30", sleepSlots: new Array(48).fill(false), totalSleepMinutes: null, napMinutes: 0, regularityScore: null, note: "" }

@@ -7,7 +7,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#8C0027" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%231428a0'/%3E%3Cpath d='M36 132 L78 88 L108 114 L156 60' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M124 60 H156 V92' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%238C0027'/%3E%3Cpath d='M36 132 L78 88 L108 114 L156 60' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M124 60 H156 V92' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%238C0027'/%3E%3Cpath d='M36 132 L78 88 L108 114 L156 60' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M124 60 H156 V92' fill='none' stroke='white' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <title>HSPC</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
@@ -25,7 +26,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
             </span>
             <div class="brand-title">HSPC</div>
-            <span class="brand-version" id="app-version-badge">v9.8.1</span>
+            <span class="brand-version" id="app-version-badge">v10.0</span>
           </div>
         </div>
         <nav class="nav-list" id="main-nav">
@@ -194,6 +195,9 @@
             <button class="btn btn-primary btn-sm" id="btn-duo-input">오늘 실적 입력 →</button>
           </div>
         </div>
+
+        <!-- v10.0 일간 루틴 스펙트럼 1단 진행바 (07:00~24:00 원본 시간표 + 일정/이동시간 반영) -->
+        <div class="routine-spectrum-card" id="daily-routine-spectrum"></div>
 
         <div class="dashboard-split">
           <div class="card">
@@ -570,10 +574,18 @@
 
       <!-- VIEW 5: 재무제표 -->
       <section class="view-section" id="view-finance">
-        <div class="fin-period-bar">
-          <span class="fin-period-label">조회 기간</span>
-          <div class="tf-pills" id="fin-scope-pills"></div>
+        <div class="fin-period-bar" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="fin-period-label">조회 기간</span>
+            <div class="tf-pills" id="fin-scope-pills"></div>
+          </div>
+          <div class="tf-pills" id="fin-fy-pills">
+            <button type="button" class="tf-btn active" data-fy="ALL">전체 누적 (IPO~)</button>
+            <button type="button" class="tf-btn" data-fy="FY2027">FY2027 연간</button>
+          </div>
         </div>
+
+        <div id="fin-v10-cards" style="margin-bottom:14px;"></div>
 
         <div class="grid-2 finance-cards-grid" style="margin-bottom:14px;">
           <div class="card">
@@ -660,6 +672,24 @@
                 <div class="field"><label>골격근량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-muscle" placeholder="예: 32.0" /></div>
                 <div class="field"><label>체지방률 (%)</label><input type="text" inputmode="decimal" id="rep-ib-fatpct" placeholder="예: 19.2" /></div>
                 <div class="field"><label>체지방량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-fatkg" placeholder="예: 13.3" /></div>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                <input type="checkbox" id="rep-ib-unavailable" style="width:auto;" />
+                이번 주 인바디 측정 불가 (예외 이월 · Δ=0 중립 처리)
+              </label>
+            </div>
+
+            <!-- v10.0 미디어 월간 스냅샷 4칸 간편 입력 -->
+            <div class="subcard" id="media-snapshot-card" style="margin-bottom:10px;">
+              <h3>미디어 월간 스냅샷 (4칸)</h3>
+              <div class="rep-guidance-grid cols-4">
+                <div class="field"><label>월(YYYY-MM)</label><input type="month" id="media-snap-ym" /></div>
+                <div class="field"><label>롱폼 업로드(편)</label><input type="number" min="0" id="media-snap-uploads" placeholder="0" /></div>
+                <div class="field"><label>누적 조회수</label><input type="number" min="0" id="media-snap-views" placeholder="0" /></div>
+                <div class="field"><label>구독자 / 수익($)</label><div style="display:flex;gap:4px;"><input type="number" min="0" id="media-snap-subs" placeholder="구독" style="min-width:0;" /><input type="number" min="0" step="0.1" id="media-snap-usd" placeholder="$" style="min-width:0;" /></div></div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+                <button type="button" class="btn btn-sm btn-primary" id="btn-save-media-snap">미디어 스냅샷 저장</button>
               </div>
             </div>
 
@@ -788,13 +818,18 @@
 
           <div class="subcard" id="cal-add-drawer" style="display:none;margin-bottom:12px;">
             <h3>새 일정 추가 <button class="btn btn-sm" id="btn-close-add-event">닫기</button></h3>
-            <div class="top-control-fields">
+            <div class="top-control-fields" style="flex-wrap:wrap;gap:8px;">
               <div class="field"><label>일자</label><input type="date" id="cal-new-date" /></div>
               <div class="field field-grow"><label>제목</label><input type="text" id="cal-new-title" /></div>
               <div class="field">
                 <label>구분</label>
-                <select id="cal-new-type"><option value="custom">개인일정</option><option value="work">근무·고정</option><option value="ir">IR</option><option value="macro">거시경제</option></select>
+                <select id="cal-new-type"><option value="custom">개인일정</option><option value="work">근무·고정</option><option value="travel">여행</option><option value="ir">IR</option><option value="macro">거시경제</option></select>
               </div>
+              <div class="field"><label>시작</label><input type="time" id="cal-new-start" value="13:15" /></div>
+              <div class="field"><label>종료</label><input type="time" id="cal-new-end" value="15:00" /></div>
+              <div class="field" style="max-width:96px;"><label>전 이동(분)</label><input type="number" id="cal-new-pre" min="0" max="240" value="30" /></div>
+              <div class="field" style="max-width:96px;"><label>후 이동(분)</label><input type="number" id="cal-new-post" min="0" max="240" value="30" /></div>
+              <button type="button" class="btn btn-sm" id="btn-cal-preset-pt">알바 프리셋</button>
               <button class="btn btn-primary btn-sm" id="btn-save-cal-event">저장</button>
             </div>
           </div>
@@ -820,6 +855,7 @@
             </select>
             <div class="div-tabs" id="plan-sub-tabs" style="margin-bottom:0;">
               <button class="div-tab-btn active" data-plan-pane="plan-pane-manda">만다라트</button>
+              <button class="div-tab-btn" data-plan-pane="plan-pane-gantt">52W 간트</button>
               <button class="div-tab-btn" data-plan-pane="plan-pane-cascade">분기 · 월간 · 주간</button>
               <button class="div-tab-btn" data-plan-pane="plan-pane-daily">일간 가이드</button>
               <button class="div-tab-btn" data-plan-pane="plan-pane-habits">습관 트래커</button>
@@ -833,6 +869,9 @@
             <span class="manda-leg-item"><i style="background:#e11d48;"></i>자산관리 (6)</span>
           </div>
         </div>
+
+        <!-- v10.0 전략 HUD (D-Day · 정규주차 · 5대 사업부 페이스 칩 · 경고 배지) -->
+        <div class="plan-strategy-hud" id="plan-strategy-hud"></div>
 
         <!-- 달성 통계 요약 -->
         <div class="plan-stats-bar tabular" id="plan-stats-bar"></div>
@@ -878,6 +917,11 @@
             </div>
             <div class="field"><label>메모</label><input type="text" id="pe-memo" placeholder="메모" /></div>
             <div id="pe-live-kpi-box" class="page-subtitle" style="margin-bottom:10px;display:none;"></div>
+            <div id="pe-formula-box" class="manda-drawer-meta" style="display:none;margin-bottom:10px;"></div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);margin-bottom:10px;cursor:pointer;">
+              <input type="checkbox" id="pe-manual-override" style="width:auto;" />
+              수동 진행률 오버라이드 (외부 합격·별도 실적 시 자동 판정 대신 슬라이더 값 사용)
+            </label>
             <div class="btn-row" style="justify-content:space-between;">
               <div class="btn-row">
                 <select id="pe-send-level" style="width:auto;height:32px;">
@@ -895,8 +939,20 @@
           </div>
         </div>
 
+        <!-- 하위 탭 1.5: 2027 52W 간트차트 -->
+        <div class="div-pane" id="plan-pane-gantt">
+          <div class="card">
+            <div class="card-header" style="margin-bottom:10px;">
+              <h2 class="card-title">2027 52W 간트 타임라인</h2>
+              <span class="badge badge-neutral">클릭 시 해당 주간 보드 이동</span>
+            </div>
+            <div id="plan-gantt-container"></div>
+          </div>
+        </div>
+
         <!-- 하위 탭 2: 분기 > 월간 > 주간 구조도 (칸 생성 · 연결선 · 정량 KPI 자동집계) -->
         <div class="div-pane" id="plan-pane-cascade">
+          <div id="plan-carry-tray-cascade"></div>
           <div class="card">
             <div class="plan-tree-toolbar">
               <div class="btn-row">
@@ -915,7 +971,7 @@
                   이번 주 연결만 보기
                 </label>
                 <button class="btn btn-sm" id="btn-plan-fill-master" title="비어있는 분기/월간/주간을 2027 마스터 플랜으로 자동 채웁니다">마스터 보충</button>
-                <button class="btn btn-sm" id="btn-plan-carry-next" title="현재 주차 미완료 과제를 다음 주로 이월합니다">미완료 → 차주 이월</button>
+                <button class="btn btn-sm" id="btn-plan-carry-next" title="현재 주차 미완료 과제를 미완료 정리함으로 이동합니다">미완료 → 정리함</button>
                 <button class="btn btn-sm" id="btn-q-to-report">분기→가이던스</button>
                 <button class="btn btn-sm" id="btn-m-to-report">월간→가이던스</button>
                 <button class="btn btn-sm" id="btn-w-to-report">주간→코멘트</button>
@@ -982,9 +1038,12 @@
               <div class="btn-row">
                 <select id="plan-daily-m-select" style="width:auto;height:32px;"></select>
                 <select id="plan-daily-w-select" style="width:auto;height:32px;"></select>
-                <button class="btn btn-sm" id="btn-daily-carry-next">미완료 → 차주 이월</button>
+                <button class="btn btn-sm" id="btn-daily-offday-toggle">Off-day 토글</button>
+                <button class="btn btn-sm" id="btn-daily-carry-next">미완료 → 정리함</button>
               </div>
             </div>
+
+            <div id="plan-carry-tray-daily"></div>
 
             <!-- 오늘의 핵심 액션 요약 -->
             <div class="daily-today-hero" id="plan-daily-today-hero"></div>
@@ -1100,6 +1159,27 @@
               <button class="btn btn-energy btn-sm" id="btn-pwa-install" style="display:none;">앱 설치 (PWA)</button>
             </div>
             <div class="page-subtitle" id="settings-sync-info"></div>
+            <div class="v10-settings-extra">
+              <div class="storage-gauge-wrap">
+                <div class="storage-gauge-meta tabular"><span>저장소 사용량</span><strong id="storage-gauge-text">0 / 5,000 KB</strong></div>
+                <div class="storage-gauge-track"><div class="storage-gauge-fill" id="storage-gauge-fill" style="width:0%;"></div></div>
+              </div>
+              <div class="btn-row" style="flex-wrap:wrap;margin-top:8px;">
+                <button type="button" class="btn btn-sm" id="btn-backup-pre-v10-dl">v10.0 사전 백업 다운로드</button>
+                <button type="button" class="btn btn-sm" id="btn-backup-pre-v10-restore">v10.0 사전 백업 복원</button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-run-smoke-v10">v10.0 자가진단 실행</button>
+              </div>
+              <div id="smoke-v10-result" class="smoke-result-box" style="display:none;"></div>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1 / -1;">
+            <div class="card-header"><h2 class="card-title">에이전트 칼럼 주입 (JSON)</h2></div>
+            <textarea id="agent-col-json-input" class="study-prompt-preview" style="min-height:80px;" placeholder='{"id":"col-20261226-1","date":"2026-12-26","division":"rnd","author":"R&D Agent","impact":"bull","headline":"제목","body":"본문","highlights":["핵심1"]}'></textarea>
+            <div class="btn-row" style="justify-content:space-between;margin-top:8px;">
+              <span class="page-subtitle" id="agent-col-json-msg"></span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-inject-agent-col">칼럼 등록</button>
+            </div>
           </div>
 
           <div class="card">
@@ -1278,6 +1358,8 @@
   <script src="js/chart.js"></script>
   <script src="js/perfCharts.js"></script>
   <script src="js/calendar.js"></script>
+  <script src="js/mandalaRules.js"></script>
+  <script src="js/gantt.js"></script>
   <script src="js/plan.js"></script>
   <script src="js/workoutData.js"></script>
   <script src="js/workout.js"></script>

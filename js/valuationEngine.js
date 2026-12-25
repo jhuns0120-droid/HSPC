@@ -182,20 +182,23 @@ window.HSPC.Engine = (function () {
 
     const modeCfg = C.SENSITIVITY_MODES[modeKey] || C.SENSITIVITY_MODES.DAILY_FROZEN;
     const earnEv = findEffectiveEarningsEvent(opts.marketEvents || [], draft.date);
+    const impCons = opts.state ? evaluateImplicitConsensus(opts.state) : null;
     let reRatingGapPct = 0;
     if (earnEv && Number.isFinite(Number(earnEv.surprisePct))) {
       const s = Number(earnEv.surprisePct);
       if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = clamp((s / 100) * 0.18, -0.085, 0.085);
       else if (modeKey === "MONTHLY_RERATING") reRatingGapPct = clamp((s / 100) * 0.14, -0.055, 0.055);
       else reRatingGapPct = clamp((s / 100) * 0.09, -0.028, 0.028);
+      if (impCons) {
+        if (modeKey === "MONTHLY_RERATING") reRatingGapPct = clamp(reRatingGapPct + impCons.monthlyReratingBoost, -0.075, 0.075);
+        else if (modeKey === "WEEKLY_RERATING") reRatingGapPct = clamp(reRatingGapPct + impCons.weeklyReratingBoost, -0.038, 0.038);
+      }
       if (Math.abs(s) >= 2 && Math.abs(reRatingGapPct) < 0.004) {
         reRatingGapPct = Math.sign(s) * 0.004;
       }
-    } else {
-      if (modeKey === "WEEKLY_RERATING") reRatingGapPct = 0.012;
-      if (modeKey === "MONTHLY_RERATING") reRatingGapPct = 0.032;
-      if (modeKey === "QUARTERLY_RERATING") reRatingGapPct = 0.055;
-      if (modeKey === "CONSENSUS_PREVIEW") reRatingGapPct = 0.002;
+    } else if (modeKey === "CONSENSUS_PREVIEW") {
+      // v10.0 결함 수정: 실제 EARNINGS 이벤트가 없으면 강제 +1.2/+3.2/+5.5% 금지 (0.0 중립)
+      reRatingGapPct = 0.002;
     }
 
     const totalGapPct = clamp(sleepGapPct + buybackGapPct + reRatingGapPct, -modeCfg.maxMovePct, modeCfg.maxMovePct);
@@ -250,8 +253,9 @@ window.HSPC.Engine = (function () {
     let rndScore = 0;
     if (isPreview && rnd.studyMinutes == null && rnd.completedPages == null) {
       rndScore = 0;
-    } else if (guidancePages === 0 && studyMin === 0) {
-      rndScore = -0.05;
+    } else if (opts.isOffDay || opts.isExamDay || (guidancePages === 0 && studyMin === 0)) {
+      // v10.0 결함 수정: Off-day / 시험일 / 비가이던스 휴식일은 중립 0.0 (페널티 0)
+      rndScore = 0;
     } else {
       const studyComp = clamp((studyRatio - 0.85) * 1.1, -1, 1);
       const pageComp = clamp((pageRatio - 0.85) * 0.9, -1, 1);
@@ -261,7 +265,8 @@ window.HSPC.Engine = (function () {
 
     const targetKcal = weeklyGuidance.healthcare.targetKcal || 2553;
     const targetProtein = weeklyGuidance.healthcare.targetProteinG || 138;
-    const dailyVolTarget = (weeklyGuidance.healthcare.targetWeeklyVolumeKg || 55000) / 5;
+    const dailyVolTargetBase = (weeklyGuidance.healthcare.targetWeeklyVolumeKg || 55000) / 5;
+    const dailyVolTarget = opts.isDeloadWeek ? dailyVolTargetBase * 0.675 : dailyVolTargetBase;
     const kcalErr = targetKcal > 0 ? Math.abs((hc.kcal || 0) - targetKcal) / targetKcal : 0;
     const proteinRatio = targetProtein > 0 ? clamp((hc.proteinG || 0) / targetProtein, 0, 1.3) : 1;
     const dietScore = (isPreview && hc.kcal == null && hc.proteinG == null)
@@ -269,13 +274,16 @@ window.HSPC.Engine = (function () {
       : clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
 
     let workoutScore = 0;
-    if (isPreview && !hc.workedOut && hc.kcal == null && hc.proteinG == null) {
+    if (opts.isFullRestWeek || (hc.routineName && (hc.routineName.includes("완전휴식") || hc.routineName.includes("휴식")))) {
+      // v10.0 결함 수정: 완전휴식 주간/휴식 루틴은 중립 0.0 (페널티 0)
+      workoutScore = 0;
+    } else if (isPreview && !hc.workedOut && hc.kcal == null && hc.proteinG == null) {
       workoutScore = 0;
     } else if (hc.workedOut) {
       const volRatio = dailyVolTarget > 0 ? (hc.volumeKg || 0) / dailyVolTarget : 1;
       workoutScore = clamp((volRatio - 0.75) * 0.9 + 0.25, -0.5, 1);
     } else {
-      workoutScore = hc.routineName && hc.routineName.includes("휴식") ? 0.05 : -0.45;
+      workoutScore = -0.45;
     }
     const hcScore = (isPreview && !hc.workedOut && hc.kcal == null && hc.proteinG == null)
       ? 0
@@ -706,8 +714,8 @@ window.HSPC.Engine = (function () {
 
     // 자본 시트 정확한 수식 (Z, AA, AB, AC, AD, AE, AF, AG, AH, AI, AJ)
     const rndRev = Math.round((rndPages * coef.rndPerPage + (rndStudyMin / 60) * coef.rndPerStudyHour) * 100);
-    const deltaMuscle = (latestInbody.muscleKg || prevInbody.muscleKg) - prevInbody.muscleKg;
-    const deltaFat = (latestInbody.fatKg || prevInbody.fatKg) - prevInbody.fatKg;
+    const deltaMuscle = opts && opts.inbodyUnavailable ? 0 : ((latestInbody.muscleKg || prevInbody.muscleKg) - prevInbody.muscleKg);
+    const deltaFat = opts && opts.inbodyUnavailable ? 0 : ((latestInbody.fatKg || prevInbody.fatKg) - prevInbody.fatKg);
     const hcRev = Math.round((hcVolume * coef.hcPerVolumeKg + (coef.hcInbodyBase + coef.hcMuscleDeltaCoef * deltaMuscle - coef.hcFatDeltaCoef * deltaFat)) * 100);
 
     const sleepDeviation = Math.max(0, 7 - avgSleepH, avgSleepH - 9);
@@ -731,14 +739,23 @@ window.HSPC.Engine = (function () {
     const newShares = Math.max(100000, company.sharesOutstanding - additionalCancelShares);
     const newCash = Math.max(0, company.cashBalance + netIncome + depreciation - additionalBuybackKrw);
 
-    // 누적 재무지표: 전체 확정 주차 합산 (.slice(0,5) 절단 버그 제거 & 이중 집계 방지)
-    const closedWeeks = (weeklyHistory || []).filter((w) => w && w.incomeStatement && (!excludeClosedAt || w.closedAt !== excludeClosedAt));
+    // 누적 재무지표: fiscalYear === "FY2027" 선택 시 2027 확정분만 집계
+    const isFy2027 = opts && opts.fiscalYear === "FY2027";
+    const closedWeeks = (weeklyHistory || []).filter((w) => {
+      if (!w || !w.incomeStatement) return false;
+      if (excludeClosedAt && w.closedAt === excludeClosedAt) return false;
+      if (isFy2027 && String(w.closedAt || "") < "2027-01-01") return false;
+      return true;
+    });
     const isAlreadyClosed = !!(opts && opts.isAlreadyClosed);
     const sumClosedRev = closedWeeks.reduce((s, w) => s + Number(w.incomeStatement.revenue || 0), 0);
     const sumClosedNet = closedWeeks.reduce((s, w) => s + Number(w.incomeStatement.netIncome || 0), 0);
     const cumRevenue = sumClosedRev + (isAlreadyClosed ? 0 : revenue);
     const cumNetIncome = sumClosedNet + (isAlreadyClosed ? 0 : netIncome);
-    const elapsedDays = Math.max(35, closedWeeks.length * 7 + (isAlreadyClosed ? 0 : slice.length), (allRecords || []).length);
+    const fyPending = isFy2027 && closedWeeks.length < 4;
+    const elapsedDays = isFy2027
+      ? Math.max(7, closedWeeks.length * 7 + (isAlreadyClosed ? 0 : slice.length))
+      : Math.max(35, closedWeeks.length * 7 + (isAlreadyClosed ? 0 : slice.length), (allRecords || []).length);
 
     const eps = Math.round(((cumNetIncome / elapsedDays) * 365) / newShares);
     const per = eps > 0 ? Number((latestClose / eps).toFixed(2)) : 0;
@@ -781,9 +798,87 @@ window.HSPC.Engine = (function () {
         roe,
         ros,
         cumRevenue,
-        cumNetIncome
+        cumNetIncome,
+        fyPending,
+        fiscalYear: isFy2027 ? "FY2027" : "ALL"
       }
     };
+  }
+
+  // v10.0 숨겨진 시장 합의 (Implicit Consensus) 자연 리레이팅 — 내부 메모리 전용 (숫자 UI 비노출)
+  function evaluateImplicitConsensus(state) {
+    const hist = ((state && Array.isArray(state.weeklyEarningsHistory)) ? state.weeklyEarningsHistory : [])
+      .filter((w) => w && w.incomeStatement)
+      .slice()
+      .sort((a, b) => String(a.closedAt || "").localeCompare(String(b.closedAt || "")));
+    const recent4 = hist.slice(-4);
+    const prev4 = hist.slice(-8, -4);
+    const recs = (state && Array.isArray(state.dailyRecords)) ? state.dailyRecords : [];
+    const lastClose = recs.length ? Number(recs[recs.length - 1].market?.close || 10000) : 10000;
+    const shares = Math.max(1, Number(state?.company?.sharesOutstanding || C.CURRENT_SHARES || 813778));
+    const equity = Math.max(1, Number(state?.company?.equityBookValue || 14572827094));
+
+    if (!recent4.length) {
+      return { qualityScore: 0, hardBrake: false, implicitDriftBias: 0, weeklyReratingBoost: 0, monthlyReratingBoost: 0, opm4w: 0.45, roe4w: 20, consRatio: 0.5, _internalTargetPer: 4.0, _internalGap: 0 };
+    }
+    const rev4 = recent4.reduce((s, w) => s + Number(w.incomeStatement.revenue || 0), 0);
+    const op4 = recent4.reduce((s, w) => s + Number(w.incomeStatement.operatingProfit || 0), 0);
+    const net4 = recent4.reduce((s, w) => s + Number(w.incomeStatement.netIncome || 0), 0);
+    const days4 = Math.max(7, recent4.length * 7);
+    const annNet = (net4 / days4) * 365;
+    const roe4w = (annNet / equity) * 100;
+    const opm4w = rev4 > 0 ? (op4 / rev4) : 0;
+    const eps4 = annNet / shares;
+    const currentPer = eps4 > 0 ? (lastClose / eps4) : 2.2;
+
+    const prevNet = prev4.length ? prev4.reduce((s, w) => s + Number(w.incomeStatement.netIncome || 0), 0) / prev4.length : (net4 / recent4.length);
+    const curNetAvg = net4 / recent4.length;
+    const epsGrowth4w = Math.abs(prevNet) > 0 ? (curNetAvg - prevNet) / Math.abs(prevNet) : 0;
+    const profitableCnt = recent4.filter((w) => Number(w.incomeStatement.netIncome || 0) > 0).length;
+    const consistency4w = profitableCnt / recent4.length;
+
+    const roeFactor = clamp((roe4w - 20) / 40, -0.5, 1.0);
+    const opmFactor = clamp((opm4w - 0.45) / 0.25, -0.8, 0.8);
+    const epsFactor = clamp(epsGrowth4w / 0.25, -0.6, 0.8);
+    const consFactor = (consistency4w - 0.5) * 1.2;
+    const qualityScore = clamp(roeFactor * 0.30 + opmFactor * 0.30 + epsFactor * 0.20 + consFactor * 0.20, -1.0, 1.0);
+
+    const implicitTargetPer = clamp(4.0 + qualityScore * 3.5, 1.8, 7.5);
+    let implicitGap = clamp((implicitTargetPer - currentPer) / Math.max(1.0, currentPer), -0.35, 1.5);
+
+    const last2 = hist.slice(-2);
+    const twoNeg = last2.length === 2 && last2.every((w) => Number(w.incomeStatement.netIncome || 0) <= 0);
+    const hardBrake = opm4w < 0.35 || twoNeg;
+    if (hardBrake) implicitGap = Math.min(0, implicitGap);
+
+    return {
+      qualityScore,
+      hardBrake,
+      opm4w,
+      roe4w,
+      consRatio: consistency4w,
+      epsGrowth4w,
+      implicitDriftBias: clamp(implicitGap * 0.0012, -0.0010, 0.0015),
+      weeklyReratingBoost: clamp(implicitGap * 0.015, -0.012, 0.018),
+      monthlyReratingBoost: clamp(implicitGap * 0.032, -0.025, 0.035),
+      // 내부 계산용 전용 키 (UI 절대 비노출)
+      _internalTargetPer: implicitTargetPer,
+      _internalGap: implicitGap
+    };
+  }
+
+  // 통합 현금 12.0% 3단계 가드레일 (가용 / 유휴 분리 · 기준환율 표기)
+  function computeIntegratedCashGuard(state) {
+    const comp = (state && state.company) || {};
+    const finMeta = (state && state.financeMeta) || {};
+    const cash = Number(finMeta.availableCashKrw !== undefined ? finMeta.availableCashKrw : (comp.cashBalance || comp.cash || 0));
+    const idleCash = Number(finMeta.idleCashKrw || 0);
+    const stock = Number(finMeta.stockPortfolioValue !== undefined ? finMeta.stockPortfolioValue : (comp.stockPortfolioValue || 0));
+    const fxRate = Number(finMeta.usdKrwRef || 1380);
+    const total = cash + idleCash + stock;
+    const cashPct = total > 0 ? ((cash + idleCash) / total) * 100 : 12.0;
+    const tier = cashPct >= 15.0 ? "safe" : cashPct >= 12.0 ? "ok" : "warn";
+    return { cash, idleCash, stock, total, fxRate, cashPct, tier };
   }
 
   return {
@@ -795,6 +890,8 @@ window.HSPC.Engine = (function () {
     evaluatePreMarket,
     evaluateTechnicalSignal,
     evaluateFridayConsensus,
+    evaluateImplicitConsensus,
+    computeIntegratedCashGuard,
     scoreDivisions,
     simulateDailyMarket,
     computeWeeklyFinancials

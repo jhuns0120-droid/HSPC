@@ -214,7 +214,13 @@ window.HSPC.Templates = (function () {
       `3. CEO 코멘트`,
       `  ${ceoComment || "계획 대비 순공시간과 수면 규칙성 방어를 최우선 과제로 실행하겠습니다."}`,
       ``,
-      ...(macroGuidance ? [`4. 차기 ${periodType} 전략 가이던스`, `  ${macroGuidance}`] : guidanceLines)
+      ...(macroGuidance ? [`4. 차기 ${periodType} 전략 가이던스`, `  ${macroGuidance}`] : guidanceLines),
+      ...(opts && opts.mediaSnapshot ? [
+        ``,
+        `5. 미디어 KPI 보조 지표 (회계 매출 외 비재무 추적)`,
+        `  - 월간 롱폼 업로드: ${opts.mediaSnapshot.uploadsLongform || 0}편 | 누적 조회수: ${(opts.mediaSnapshot.cumViews || 0).toLocaleString()}회`,
+        `  - 현재 구독자: ${(opts.mediaSnapshot.currentSubscribers || 0).toLocaleString()}명 | 광고 수익: $${Number(opts.mediaSnapshot.adRevenueUsd || 0).toFixed(1)}`
+      ] : [])
     ].join("\n");
   }
 

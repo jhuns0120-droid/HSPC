@@ -448,12 +448,63 @@ window.HSPC.WORKOUT_BODY_PARTS = {
   Other: { ko: "전신", color: "#94a3b8", short: "전신" }
 };
 
+window.HSPC.WORKOUT_ROUTINES_2027_1ST = JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_SEED)).map((rt) => {
+  if (rt.id === "rt-pull") {
+    // v10.0: 2027 1st Routine Pull에 양측 Lat Pull Down 공식 편입 (3대 중량 120kg KPI 실수행 추적)
+    rt.exercises = rt.exercises.slice();
+    rt.exercises.splice(2, 0, {
+      id: "ex-27r1-pull-lat-pulldown",
+      name: "Lat Pull Down",
+      bodyPart: "Back",
+      isUpper: true,
+      defaultRestSec: 120,
+      isTopBackoff: true,
+      backoffRatio: 0.7,
+      setTemplate: [
+        { setType: "W", targetReps: "12" },
+        { setType: "TOP", targetReps: "고점" },
+        { setType: "BO", targetReps: "70% 근비대" },
+        { setType: "BO", targetReps: "70% 근비대" }
+      ]
+    });
+    rt.subtitle = "등(양측 랫풀다운 포함) · 후면어깨 · 이두 (6종목)";
+    rt.season = "2027 1st Routine";
+  } else if (rt.id === "rt-push") {
+    // Bench Press 실수행 중량 KPI 측정용 (인클라인 별도 보존)
+    rt.season = "2027 1st Routine";
+    if (!rt.exercises.some((e) => e.id === "ex-27r1-push-bench")) {
+      rt.exercises.splice(1, 0, {
+        id: "ex-27r1-push-bench",
+        name: "Bench Press",
+        bodyPart: "Chest",
+        isUpper: true,
+        defaultRestSec: 150,
+        isTopBackoff: true,
+        backoffRatio: 0.7,
+        setTemplate: [
+          { setType: "W", targetReps: "10" },
+          { setType: "TOP", targetReps: "고점" },
+          { setType: "BO", targetReps: "70% 근비대" },
+          { setType: "BO", targetReps: "70% 근비대" }
+        ]
+      });
+    }
+    rt.subtitle = "가슴(벤치프레스 포함) · 측면어깨 · 삼두 · 복근";
+  } else {
+    rt.season = "2027 1st Routine";
+  }
+  return rt;
+});
+
 window.HSPC.createDefaultWorkoutState = function () {
   return {
-    routines: JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_SEED)),
+    activeRoutinePlan: "2027 1st Routine",
+    routines: JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_2027_1ST)),
+    legacyRoutines2026: JSON.parse(JSON.stringify(window.HSPC.WORKOUT_ROUTINES_SEED)),
     history: [],
     restDays: [],
     activeSession: null,
-    ntfyTopic: ""
+    ntfyTopic: "",
+    injuryCount: 0
   };
 };

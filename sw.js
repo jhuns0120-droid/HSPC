@@ -4,7 +4,7 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261224-114306";
+const CACHE_NAME = "hspc-shell-20261226-065915";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
 const NET_TIMEOUT_MS = 3000;
@@ -29,6 +29,8 @@ const CORE_SHELL_URLS = [
   "./js/chart.js",
   "./js/perfCharts.js",
   "./js/calendar.js",
+  "./js/mandalaRules.js",
+  "./js/gantt.js",
   "./js/plan.js",
   "./js/workoutData.js",
   "./js/workout.js",

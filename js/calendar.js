@@ -11,6 +11,160 @@
 window.HSPC = window.HSPC || {};
 
 window.HSPC.Calendar = (function () {
+  // v10.0 기본 루틴 원본 시간표 (07:00~24:00 · 공부 5블럭 합계 540분)
+  const STUDY_BLOCKS = [
+    [480, 600],   // 08:00~10:00 (120m)
+    [660, 780],   // 11:00~13:00 (120m)
+    [810, 930],   // 13:30~15:30 (120m)
+    [960, 1050],  // 16:00~17:30 (90m)
+    [1110, 1200]  // 18:30~20:00 (90m)
+  ];
+
+  const PROTECTED_MEAL_SLOTS = [
+    [600, 660],   // 10:00~11:00 아침
+    [780, 810],   // 13:00~13:30 간식1
+    [930, 960],   // 15:30~16:00 간식2
+    [1050, 1110]  // 17:30~18:30 저녁
+  ];
+
+  const ROUTINE_BLOCKS = [
+    { id: "wake", startMin: 420, endMin: 480, label: "기상", kind: "routine", drift: "off", items: [
+      { id: "wake_bed", label: "침대 정리·방향제", optional: false, habitId: null },
+      { id: "supp_am", label: "아르기닌+유산균+물 300ml", optional: false, habitId: "hb-supp-am" },
+      { id: "wake_weigh", label: "체중 측정", optional: false, habitId: "hb-weigh" },
+      { id: "wake_data", label: "데이터 입력 (체중·수면·주식)", optional: false, habitId: "hb-stock" },
+      { id: "wake_body", label: "바디 체크·샤워·스무디", optional: false, habitId: null }
+    ]},
+    { id: "s1", startMin: 480, endMin: 600, label: "공부1", kind: "study", drift: "on", items: [
+      { id: "s1_const", label: "아침 헌법 워밍업 포함", optional: true, habitId: null }
+    ]},
+    { id: "brk", startMin: 600, endMin: 660, label: "아침", kind: "meal", drift: "pause", items: [
+      { id: "supp_brk", label: "비타민+실리마린+오메가3", optional: false, habitId: "hb-supp-brk" },
+      { id: "brk_brush", label: "양치질", optional: false, habitId: null }
+    ]},
+    { id: "s2", startMin: 660, endMin: 780, label: "공부2", kind: "study", drift: "on", items: [] },
+    { id: "snk1", startMin: 780, endMin: 810, label: "간식", kind: "meal", drift: "pause", items: [] },
+    { id: "s3", startMin: 810, endMin: 930, label: "공부3", kind: "study", drift: "on", items: [] },
+    { id: "snk2", startMin: 930, endMin: 960, label: "간식", kind: "meal", drift: "pause", items: [] },
+    { id: "s4", startMin: 960, endMin: 1050, label: "공부4", kind: "study", drift: "on", items: [] },
+    { id: "din", startMin: 1050, endMin: 1110, label: "저녁", kind: "meal", drift: "pause", items: [
+      { id: "din_brush", label: "저녁 식사·양치질", optional: false, habitId: null }
+    ]},
+    { id: "s5", startMin: 1110, endMin: 1200, label: "공부5", kind: "study", drift: "on", items: [] },
+    { id: "wo", startMin: 1200, endMin: 1320, label: "운동+샤워", kind: "workout", drift: "off", items: [
+      { id: "wo_main", label: "2027 1st Routine 5분할", optional: false, habitId: null },
+      { id: "wo_cardio", label: "유산소 (선택)", optional: true, habitId: "hb-cardio" }
+    ]},
+    { id: "bed", startMin: 1320, endMin: 1440, label: "취침", kind: "routine", drift: "off", items: [
+      { id: "bed_pocari", label: "[포카리]", optional: true, habitId: null },
+      { id: "supp_pm", label: "크레아틴", optional: false, habitId: "hb-supp-pm" },
+      { id: "bed_commit", label: "데이터 입력 실적 확정", optional: false, habitId: null },
+      { id: "bed_brush", label: "양치질", optional: false, habitId: null },
+      { id: "bed_plan", label: "계획 및 패치사항 정리", optional: false, habitId: null },
+      { id: "bed_media", label: "[미디어] (30분 적립)", optional: true, habitId: "hb-media" },
+      { id: "bed_read", label: "[독서]", optional: true, habitId: null }
+    ]}
+  ];
+
+  function parseHHMM(str) {
+    const m = String(str || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (h < 0 || h > 24 || mm < 0 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+
+  function mergeIntervals(intervals) {
+    const valid = (intervals || [])
+      .filter((x) => Array.isArray(x) && x[1] > x[0])
+      .map((x) => [Math.max(0, x[0]), Math.min(1440, x[1])])
+      .sort((a, b) => a[0] - b[0]);
+    if (!valid.length) return [];
+    const out = [valid[0].slice()];
+    for (let i = 1; i < valid.length; i++) {
+      const prev = out[out.length - 1];
+      if (valid[i][0] <= prev[1]) prev[1] = Math.max(prev[1], valid[i][1]);
+      else out.push(valid[i].slice());
+    }
+    return out;
+  }
+
+  function isExamDate(dateStr, state) {
+    const plans = (state && state.plans) || {};
+    return Object.values(plans).some((p) => (p && Array.isArray(p.annualEvents) ? p.annualEvents : []).some((ae) =>
+      ae && ae.category === "exam" && dateStr >= ae.startDate && dateStr <= (ae.endDate || ae.startDate)
+    ));
+  }
+
+  function computeMergedBusyIntervals(dateStr, state) {
+    const raw = [];
+    const dow = new Date(`${dateStr}T09:00:00`).getDay();
+    // 일요일 고정 알바 (13:15~21:30, 전 120분 / 후 60분 이동)
+    if (dow === 0) {
+      raw.push([Math.max(0, 795 - 120), Math.min(1440, 1290 + 60)]);
+    }
+    const customs = (state && Array.isArray(state.customEvents)) ? state.customEvents : [];
+    customs.forEach((ev) => {
+      if (!ev || ev.date !== dateStr) return;
+      const st = parseHHMM(ev.startTime);
+      const en = parseHHMM(ev.endTime);
+      if (st === null || en === null || en <= st) return;
+      const pre = Math.max(0, Number(ev.preTravelMin) || 0);
+      const post = Math.max(0, Number(ev.postTravelMin) || 0);
+      raw.push([Math.max(0, st - pre), Math.min(1440, en + post)]);
+    });
+    return mergeIntervals(raw);
+  }
+
+  function computeAvailableStudyMinutes(dateStr, state) {
+    const isOff = Boolean(state && state.offDays && state.offDays[dateStr] && state.offDays[dateStr].enabled);
+    if (isOff || isExamDate(dateStr, state)) return 0;
+    const busy = computeMergedBusyIntervals(dateStr, state);
+    let overlap = 0;
+    STUDY_BLOCKS.forEach(([bs, be]) => {
+      busy.forEach(([os, oe]) => {
+        const s = Math.max(bs, os);
+        const e = Math.min(be, oe);
+        if (e > s) overlap += (e - s);
+      });
+    });
+    return Math.max(0, 540 - overlap);
+  }
+
+  function computeWeeklyStudyAllocation(weekDates, targetMinutes, state, roundStep) {
+    const step = Number(roundStep) === 60 ? 60 : 30;
+    const tgt = Math.max(0, Math.round(Number(targetMinutes) || 0));
+    const avails = (weekDates || []).map((d) => ({ date: d, avail: computeAvailableStudyMinutes(d, state) }));
+    const totalAvail = avails.reduce((s, x) => s + x.avail, 0);
+    if (!totalAvail || !tgt) {
+      const zero = {};
+      avails.forEach((x) => { zero[x.date] = 0; });
+      return zero;
+    }
+    const alloc = avails.map((x) => {
+      const raw = Math.min(tgt * (x.avail / totalAvail), x.avail);
+      const rounded = Math.min(x.avail, Math.round(raw / step) * step);
+      return { date: x.date, avail: x.avail, minutes: rounded };
+    });
+    let diff = tgt - alloc.reduce((s, x) => s + x.minutes, 0);
+    let guard = 0;
+    while (Math.abs(diff) >= 1 && guard < 100) {
+      guard += 1;
+      const candidates = alloc
+        .filter((x) => (diff > 0 ? x.minutes < x.avail : x.minutes > 0))
+        .sort((a, b) => (diff > 0 ? (b.avail - b.minutes) - (a.avail - a.minutes) : b.minutes - a.minutes));
+      if (!candidates.length) break;
+      const pick = candidates[0];
+      const delta = diff > 0 ? Math.min(diff, pick.avail - pick.minutes) : -Math.min(Math.abs(diff), pick.minutes);
+      pick.minutes += delta;
+      diff -= delta;
+    }
+    const out = {};
+    alloc.forEach((x) => { out[x.date] = x.minutes; });
+    return out;
+  }
+
   // 한국은행 금통위 통화정책방향 결정회의 (2026~2027 공식 일정)
   const BOK_DATES = [
     "2026-01-15", "2026-02-26", "2026-04-10", "2026-05-28",
@@ -83,7 +237,7 @@ window.HSPC.Calendar = (function () {
     const events = [];
 
     if (dow === 0) {
-      events.push({ title: "알바", type: "work", auto: true, desc: "고정 아르바이트 근무 (13:15~21:30)" });
+      events.push({ title: "알바", type: "work", auto: true, startTime: "13:15", endTime: "21:30", preTravelMin: 120, postTravelMin: 60, desc: "고정 아르바이트 근무 (13:15~21:30 · 이동 전120/후60분)" });
     }
     if (dow === 1) {
       events.push({ title: "인바디 실적발표", type: "ir", auto: true, desc: "직전 주(W-1) 체성분 후행 확정 공시" });
@@ -186,12 +340,17 @@ window.HSPC.Calendar = (function () {
     (customEvents || [])
       .filter((c) => c.date && c.date.startsWith(prefix))
       .forEach((c) => {
+        const timeNote = c.startTime && c.endTime ? ` (${c.startTime}~${c.endTime} · 이동 전${Number(c.preTravelMin || 0)}/후${Number(c.postTravelMin || 0)}분)` : "";
         pushEvent(c.date, {
           id: c.id,
           title: c.title,
           type: c.type || "custom",
+          startTime: c.startTime || "",
+          endTime: c.endTime || "",
+          preTravelMin: Number(c.preTravelMin) || 0,
+          postTravelMin: Number(c.postTravelMin) || 0,
           auto: false,
-          desc: c.desc || ""
+          desc: (c.desc || "") + timeNote
         });
       });
 
@@ -199,6 +358,14 @@ window.HSPC.Calendar = (function () {
   }
 
   return {
-    getEventsForMonth
+    getEventsForMonth,
+    STUDY_BLOCKS,
+    PROTECTED_MEAL_SLOTS,
+    ROUTINE_BLOCKS,
+    mergeIntervals,
+    isExamDate,
+    computeMergedBusyIntervals,
+    computeAvailableStudyMinutes,
+    computeWeeklyStudyAllocation
   };
 })();

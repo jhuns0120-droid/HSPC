@@ -6988,3 +6988,316 @@ textarea {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * HSPC Corp. v10.0 — Strategy HUD, Living Mandalart Heatmap, 52W Gantt,
+ * Routine Spectrum, Carry-Over Tray, Finance v10 Cards, Smoke QA, Dark Inputs
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* 1) 계획 탭 전략 HUD */
+.plan-strategy-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-left: 4px solid #8C0027;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.hud-left, .hud-right, .hud-chips, .hud-warns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hud-exam-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #8C0027;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.hud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 11.5px;
+}
+.hud-chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.hud-warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+  font-size: 11px;
+  font-weight: 700;
+}
+.hud-warn.is-soft { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+
+/* 2) Living Mandalart 4단계 히트맵 & 드로어 메타 */
+.manda-cell.manda-heat-0 { background: #ffffff; }
+.manda-cell.manda-heat-1 { background: #f8fafc; }
+.manda-cell.manda-heat-2 { background: #eff6ff; border-color: #bfdbfe; }
+.manda-cell.manda-heat-3 { background: #ecfdf5; border-color: #6ee7b7; }
+.manda-cell.manda-heat-na { background: #f1f5f9; color: #64748b; border-style: dashed; }
+.manda-drawer-meta {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #334155;
+}
+
+/* 3) 2027 52W 간트차트 */
+.gantt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.gantt-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary, #475569);
+}
+.gantt-leg-today {
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  background: #8C0027;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.gantt-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 12px;
+  background: #ffffff;
+}
+.gantt-row {
+  display: grid;
+  border-bottom: 1px solid #f1f5f9;
+  align-items: stretch;
+}
+.gantt-row:last-child { border-bottom: none; }
+.gantt-head-row { background: #f8fafc; position: sticky; top: 0; z-index: 2; }
+.gantt-lane-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.gantt-lane-label i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.gantt-wk-head {
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  border-right: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.gantt-wk-head.is-today { background: #fff1f2; color: #8C0027; box-shadow: inset 2px 0 0 #8C0027, inset -2px 0 0 #8C0027; }
+.gantt-wk-head.is-deload { background: #f0f9ff; }
+.gantt-wk-head.is-rest { background: #f1f5f9; color: #64748b; }
+.gantt-exam-diamond { color: #8C0027; font-style: normal; font-size: 10px; line-height: 1; }
+.gantt-deload-tag, .gantt-rest-tag { font-style: normal; font-size: 9px; padding: 0 4px; border-radius: 4px; background: #e2e8f0; color: #334155; }
+.gantt-cell {
+  padding: 8px 4px;
+  border-right: 1px solid #f1f5f9;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.gantt-cell:hover { background: #f8fafc; }
+.gantt-cell.is-today { box-shadow: inset 2px 0 0 rgba(140, 0, 39, 0.45); background: rgba(140, 0, 39, 0.03); }
+.gantt-bar-wrap { position: relative; height: 14px; border-radius: 4px; overflow: hidden; background: #f8fafc; }
+.gantt-bar-plan { position: absolute; top: 0; left: 0; height: 6px; border-radius: 3px; }
+.gantt-bar-actual { position: absolute; bottom: 0; left: 0; height: 6px; border-radius: 3px; }
+.gantt-cell-pct { font-size: 10px; color: #475569; text-align: center; }
+.gantt-rest-dash { font-size: 10px; color: #94a3b8; text-align: center; }
+
+/* 4) 미완료 정리함 */
+.carry-tray-box {
+  margin-bottom: 12px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.carry-tray-sum { cursor: pointer; font-weight: 700; font-size: 13px; color: #78350f; display: flex; align-items: center; gap: 6px; }
+.carry-tray-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.carry-tray-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #fde68a;
+}
+.carry-tray-info { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+
+/* 5) 대시보드 일간 루틴 스펙트럼 1단 진행바 */
+.routine-spectrum-card {
+  background: #ffffff;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.rs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.rs-track {
+  position: relative;
+  height: 36px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+}
+.rs-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: none;
+  border-right: 1px solid rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0f172a;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity 0.15s ease-out;
+}
+.rs-seg:hover { opacity: 0.88; }
+.rs-study { background: #dbeafe; color: #1e3a8a; }
+.rs-meal { background: #fef3c7; color: #78350f; }
+.rs-routine { background: #e2e8f0; color: #1e293b; }
+.rs-workout { background: #d1fae5; color: #065f46; }
+.rs-seg.is-done { box-shadow: inset 0 -3px 0 #10b981; }
+.rs-seg.is-now, .rs-seg.is-sel { outline: 2px solid #8C0027; outline-offset: -2px; z-index: 2; }
+.rs-busy-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(-45deg, rgba(140, 0, 39, 0.16), rgba(140, 0, 39, 0.16) 5px, rgba(140, 0, 39, 0.06) 5px, rgba(140, 0, 39, 0.06) 10px);
+  pointer-events: none;
+  z-index: 1;
+}
+.rs-now-pin { position: absolute; top: 0; bottom: 0; width: 2px; background: #8C0027; z-index: 3; pointer-events: none; }
+.rs-scale { display: flex; justify-content: space-between; font-size: 10px; color: #64748b; margin-top: 4px; }
+.rs-popover {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+.rs-pop-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12.5px; }
+.rs-pop-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-chk-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  cursor: pointer;
+}
+.rs-chk-row input { width: auto; }
+
+/* 6) 자산관리 v10 4대 카드 & Net-Zero 4행 */
+.fin-v10-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.nz-4rows { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.nz-4rows > div { display: flex; justify-content: space-between; }
+
+/* 7) 설정 저장소 게이지 & 스모크 결과 */
+.v10-settings-extra { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cbd5e1; }
+.storage-gauge-meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+.storage-gauge-track { height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.storage-gauge-fill { height: 100%; background: #8C0027; transition: width 0.2s ease-out; }
+.storage-gauge-fill.is-warn { background: #dc2626; }
+.smoke-result-box {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.smoke-row { padding: 2px 0; }
+.smoke-row.is-pass { color: #047857; }
+.smoke-row.is-fail { color: #b91c1c; font-weight: 700; }
+
+/* 8) 운동 다크모드 입력창 크림슨 포커스 통일 */
+#view-workout input:focus,
+#view-workout select:focus,
+#view-workout textarea:focus {
+  border-color: #8C0027;
+  box-shadow: 0 0 0 2px rgba(140, 0, 39, 0.28);
+  outline: none;
+}
+.wo-prot-warn.is-sleep {
+  background: rgba(140, 0, 39, 0.2);
+  border-color: rgba(140, 0, 39, 0.55);
+  color: #fecdd3;
+}
+
+@media (max-width: 1024px) {
+  .fin-v10-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .fin-v10-grid { grid-template-columns: 1fr; }
+  .rs-seg span { font-size: 9px; }
+  .plan-strategy-hud { flex-direction: column; align-items: flex-start; }
+  .gantt-lane-label { padding: 6px; font-size: 11px; }
+}

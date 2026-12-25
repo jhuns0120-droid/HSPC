@@ -344,7 +344,15 @@ window.HSPC.StudyController = (function () {
         <div class="study-psat-kpi"><span>평균 점수</span><strong>${avgScore ? `${avgScore}점` : "-"}</strong></div>
       </div>
       <div class="card" style="padding:14px;margin-bottom:12px;">
-        <div class="study-sec-heading" style="font-size:14px;margin-bottom:8px;">오프라인 PSAT 실전 기록 추가 (B4 종이 시험지 90분 풀이 후 입력)</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div class="study-sec-heading" style="font-size:14px;margin:0;">원터치 오프라인 실전 기록</div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm btn-energy" data-offline-preset="psat90">PSAT 90분</button>
+            <button type="button" class="btn btn-sm btn-primary" data-offline-preset="met120">2차 백지 120분</button>
+            <button type="button" class="btn btn-sm" data-offline-preset="synoptic5">Synoptic_5</button>
+            <button type="button" class="btn btn-sm" data-offline-preset="const25">헌법 25분</button>
+          </div>
+        </div>
         <div class="study-psat-form-row">
           <select id="psat-area-sel" style="width:auto;">
             <option value="언어논리">언어논리</option>
@@ -355,15 +363,10 @@ window.HSPC.StudyController = (function () {
           <input type="number" id="psat-score-in" placeholder="점수" min="0" max="100" style="width:82px;" />
           <input type="number" id="psat-min-in" placeholder="소요(분)" min="1" max="180" value="90" style="width:88px;" />
           <select id="psat-tag-sel" style="width:auto;">
-            <option value="시간부족">오답: 시간부족</option>
-            <option value="선지함정">오답: 선지함정</option>
-            <option value="계산실수">오답: 계산실수</option>
-            <option value="독해오류">오답: 독해오류</option>
-            <option value="논리비약">오답: 논리비약</option>
-            <option value="안정권">특이사항 없음(안정권)</option>
+            ${(window.HSPC.PSAT_WRONG_TAGS || []).map((tg) => `<option value="${tg.code}">${tg.label}</option>`).join("")}
           </select>
           <input type="text" id="psat-memo-in" class="field-grow" placeholder="취약 유형·복기 메모 (선택)" />
-          <button type="button" class="btn btn-primary btn-sm" id="btn-psat-save">기록 저장 (+3단위)</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-psat-save">기록 저장 (+9단위)</button>
         </div>
       </div>
       <div class="study-pastdb-list">
@@ -380,6 +383,47 @@ window.HSPC.StudyController = (function () {
       </div>
     `;
 
+    grid.querySelectorAll("[data-offline-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.offlinePreset;
+        const cfg = {
+          psat90: { label: "PSAT 90분 실전", minutes: 90, units: 9, target: "psat", subject: $("psat-area-sel")?.value || "언어논리" },
+          met120: { label: "2차 백지답안 120분", minutes: 120, units: 12, target: "mock", subject: "2차 백지" },
+          synoptic5: { label: "Synoptic_5 일기도 작도", minutes: 60, units: 6, target: "mock", subject: "Synoptic_5" },
+          const25: { label: "헌법 25분 실전", minutes: 25, units: 3, target: "mock", subject: "헌법" }
+        }[preset];
+        if (!cfg) return;
+        const scoreStr = prompt(`[${cfg.label}] 점수(0~100)를 입력하세요 (취소 시 미입력 저장 없음):`, "80");
+        if (scoreStr === null) return;
+        const score = Math.max(0, Math.min(100, Number(scoreStr) || 0));
+        const tag = preset === "psat90" ? (prompt("오답태그 입력 (L1~L4, D1~D4, S1~S4):", "D1") || "D1").toUpperCase() : "";
+        if (cfg.target === "psat") {
+          st.psatLogs.push({ id: `psat-${Date.now()}`, date: today, area: cfg.subject, subject: cfg.subject, round: `${today} ${cfg.label}`, score, minutes: cfg.minutes, tag, wrongTags: tag ? [tag] : [], memo: "원터치 오프라인" });
+        } else {
+          st.mockLogs = Array.isArray(st.mockLogs) ? st.mockLogs : [];
+          st.mockLogs.push({ id: `mock-${Date.now()}`, date: today, type: cfg.subject, label: cfg.label, score, minutes: cfg.minutes, rubricScore: preset === "met120" ? 3.2 : undefined, pass: score >= 60, safe: score >= 80 });
+        }
+        if (state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
+          state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + cfg.minutes;
+        }
+        if (hooks && hooks.onLessonComplete) {
+          hooks.onLessonComplete({
+            unitId: `off-${preset}-${Date.now()}`,
+            sourceStudyKey: `offline:${preset}`,
+            title: cfg.label,
+            units: cfg.units,
+            planMatchKeywords: [cfg.subject, preset === "synoptic5" ? "일기도" : "기출"]
+          });
+        }
+        const totalMinNow = Number(state?.activeDraft?.actuals?.rnd?.studyMinutes || 0);
+        if (totalMinNow >= 480) {
+          alert(`${cfg.label} 기록 완료! 금일 누적 순공 ${Math.floor(totalMinNow / 60)}h ${totalMinNow % 60}m (8시간+ 보너스 구간 달성)`);
+        }
+        hooks.onMutate();
+        render(state);
+      });
+    });
+
     const saveBtn = $("btn-psat-save");
     if (saveBtn) {
       saveBtn.addEventListener("click", () => {
@@ -387,20 +431,24 @@ window.HSPC.StudyController = (function () {
         const round = ($("psat-round-in")?.value || "").trim() || `${today} 실전`;
         const score = Number($("psat-score-in")?.value);
         const minutes = Number($("psat-min-in")?.value) || 90;
-        const tag = $("psat-tag-sel")?.value || "시간부족";
+        const tag = $("psat-tag-sel")?.value || "L1";
         const memo = ($("psat-memo-in")?.value || "").trim();
         if (!Number.isFinite(score) || score < 0 || score > 100) {
           alert("0~100 사이의 점수를 입력하세요.");
           return;
         }
-        const logItem = { id: `psat-${Date.now()}`, date: today, area, round, score, minutes, tag, memo };
+        const units = Math.max(1, Math.round(minutes / 10));
+        const logItem = { id: `psat-${Date.now()}`, date: today, area, subject: area, round, score, minutes, tag, wrongTags: tag ? [tag] : [], memo };
         st.psatLogs.push(logItem);
+        if (state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
+          state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + minutes;
+        }
         if (hooks && hooks.onLessonComplete) {
           hooks.onLessonComplete({
             unitId: logItem.id,
             sourceStudyKey: `psat:${area}`,
             title: `PSAT ${area} ${round} (${score}점)`,
-            units: 3,
+            units,
             planMatchKeywords: ["PSAT", area, "기출"]
           });
         }
