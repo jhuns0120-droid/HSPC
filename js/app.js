@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0.1";
+  const APP_VERSION = "v10.0.2";
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -320,6 +320,7 @@
     if (!Array.isArray(parsed.agentColumns)) parsed.agentColumns = [];
     if (!parsed.offDays || typeof parsed.offDays !== "object") parsed.offDays = {};
     if (!parsed.routineChecks || typeof parsed.routineChecks !== "object") parsed.routineChecks = {};
+    if (!parsed.routineLayouts || typeof parsed.routineLayouts !== "object") parsed.routineLayouts = {};
     if (!parsed.mediaMonthlySnapshots || typeof parsed.mediaMonthlySnapshots !== "object") parsed.mediaMonthlySnapshots = {};
     if (!parsed.inbodyUnavailable || typeof parsed.inbodyUnavailable !== "object") parsed.inbodyUnavailable = {};
     if (!Array.isArray(parsed.carryOverTray)) parsed.carryOverTray = [];
@@ -1252,6 +1253,31 @@
         }
       });
       merged.routineChecks[d] = dest;
+    });
+
+    // routineLayouts: 날짜 키 합집합, updatedAt 최신값 우선 (reset: true 툼스톤 포함)
+    merged.routineLayouts = {};
+    const allLayoutDates = new Set([...Object.keys(localState.routineLayouts || {}), ...Object.keys(remoteState.routineLayouts || {})]);
+    allLayoutDates.forEach((d) => {
+      const lv = (localState.routineLayouts || {})[d];
+      const rv = (remoteState.routineLayouts || {})[d];
+      if (lv && !rv) {
+        merged.routineLayouts[d] = JSON.parse(JSON.stringify(lv));
+        needPush = true;
+      } else if (rv && !lv) {
+        merged.routineLayouts[d] = JSON.parse(JSON.stringify(rv));
+        changedLocal = true;
+      } else if (lv && rv) {
+        const lt = Number(lv.updatedAt || 0);
+        const rt = Number(rv.updatedAt || 0);
+        if (rt >= lt) {
+          merged.routineLayouts[d] = JSON.parse(JSON.stringify(rv));
+          if (rt > lt || Boolean(rv.reset) !== Boolean(lv.reset)) changedLocal = true;
+        } else {
+          merged.routineLayouts[d] = JSON.parse(JSON.stringify(lv));
+          needPush = true;
+        }
+      }
     });
 
     // mediaMonthlySnapshots: 월 키 합집합, updatedAt 최신값
@@ -3899,55 +3925,125 @@
   let activeRoutineBlockId = null;
   let finFiscalYear = "ALL";
 
-  // v10.0 일간 루틴 스펙트럼 1단 진행바 (07:00~24:00 · 공부 5블럭 교집합 차감 가용시간 · 체크 <-> 습관 1:1)
+  const RS_TRACK_START = 420;
+  const RS_TRACK_END = 1440;
+  const RS_TRACK_SPAN = RS_TRACK_END - RS_TRACK_START; // 1020분 (7~24)
+  const RS_DRAG_THRESHOLD_PX = 5;
+
+  function rsFmtHHMM(min) {
+    const m = Math.max(0, Math.min(1440, Math.round(min)));
+    return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  }
+
+  function rsSnap15(min) {
+    return Math.round(Number(min) / 15) * 15;
+  }
+
+  function rsFindNearestFreeSlot(candStart, dur, others, trackStart = RS_TRACK_START, trackEnd = RS_TRACK_END) {
+    const d = Math.max(15, Number(dur) || 15);
+    const clampedCand = Math.max(trackStart, Math.min(trackEnd - d, Number(candStart)));
+    const blocked = Calendar && Calendar.mergeIntervals
+      ? Calendar.mergeIntervals((others || []).map((o) => [Math.max(trackStart, Number(o.startMin)), Math.min(trackEnd, Number(o.endMin))]))
+      : [];
+    const gaps = [];
+    let cursor = trackStart;
+    blocked.forEach(([bs, be]) => {
+      if (bs - cursor >= d) gaps.push([cursor, bs]);
+      if (be > cursor) cursor = be;
+    });
+    if (trackEnd - cursor >= d) gaps.push([cursor, trackEnd]);
+    if (!gaps.length) return null;
+
+    let bestStart = null;
+    let bestDist = Infinity;
+    gaps.forEach(([gs, ge]) => {
+      const s = Math.max(gs, Math.min(ge - d, clampedCand));
+      const dist = Math.abs(s - clampedCand);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestStart = s;
+      }
+    });
+    return bestStart;
+  }
+
+  function rsClampResize(mode, origStart, origEnd, deltaMin, prevEnd, nextStart, trackStart = RS_TRACK_START, trackEnd = RS_TRACK_END) {
+    const minBound = prevEnd !== null && prevEnd !== undefined ? Math.max(trackStart, prevEnd) : trackStart;
+    const maxBound = nextStart !== null && nextStart !== undefined ? Math.min(trackEnd, nextStart) : trackEnd;
+    if (mode === "l") {
+      const ns = Math.max(minBound, Math.min(origEnd - 15, rsSnap15(origStart + deltaMin)));
+      return { startMin: ns, endMin: origEnd };
+    }
+    const ne = Math.max(origStart + 15, Math.min(maxBound, rsSnap15(origEnd + deltaMin)));
+    return { startMin: origStart, endMin: ne };
+  }
+
+  window.HSPC.RoutinePlannerUtils = {
+    snap15: rsSnap15,
+    findNearestFreeSlot: rsFindNearestFreeSlot,
+    clampResize: rsClampResize
+  };
+
+  // v10.0.2 일간 루틴 스펙트럼 자유 타임블록 플래너 (7~24 · 일정/이동 실제 블록 대체 · 공백 허용 · 15분 스냅 드래그/리사이즈)
   function renderDailyRoutineSpectrum(dateStr) {
     const mount = $("daily-routine-spectrum");
     if (!mount || !Calendar || !Array.isArray(Calendar.ROUTINE_BLOCKS)) return;
     const dStr = dateStr || window.HSPC.getTodayLocalStr();
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
-    const availMin = Calendar.computeAvailableStudyMinutes ? Calendar.computeAvailableStudyMinutes(dStr, appState) : 540;
     const isOff = Boolean(appState.offDays && appState.offDays[dStr] && appState.offDays[dStr].enabled);
     const isExam = Calendar.isExamDate ? Calendar.isExamDate(dStr, appState) : false;
     const rcDay = (appState.routineChecks && appState.routineChecks[dStr]) || {};
-    const busyMerged = Calendar.computeMergedBusyIntervals ? Calendar.computeMergedBusyIntervals(dStr, appState) : [];
-    const span = 1440 - 420; // 07:00 ~ 24:00 = 1020분
+    const layoutObj = appState.routineLayouts && appState.routineLayouts[dStr];
+    const isCustomLayout = Boolean(layoutObj && !layoutObj.reset && Array.isArray(layoutObj.blocks));
+    const timeline = Calendar.buildEffectiveDayTimeline
+      ? Calendar.buildEffectiveDayTimeline(dStr, appState)
+      : Calendar.ROUTINE_BLOCKS.map((b) => Object.assign({}, b, { baseId: b.id, locked: false }));
 
-    const barsHtml = Calendar.ROUTINE_BLOCKS.map((blk) => {
-      const leftPct = ((blk.startMin - 420) / span) * 100;
-      const widthPct = ((blk.endMin - blk.startMin) / span) * 100;
+    const gridLinesHtml = [];
+    for (let h = 8; h <= 23; h++) {
+      const lp = (((h - 7) / 17) * 100).toFixed(4);
+      gridLinesHtml.push(`<div class="rs-grid-line" style="left:${lp}%;"></div>`);
+    }
+
+    const scaleTicksHtml = [];
+    for (let h = 7; h <= 24; h++) {
+      if (h === 7) scaleTicksHtml.push(`<span class="rs-scale-tick is-first" style="left:0%;">7</span>`);
+      else if (h === 24) scaleTicksHtml.push(`<span class="rs-scale-tick is-last" style="right:0%;">24</span>`);
+      else scaleTicksHtml.push(`<span class="rs-scale-tick" style="left:${(((h - 7) / 17) * 100).toFixed(4)}%;">${h}</span>`);
+    }
+
+    const barsHtml = timeline.map((blk) => {
+      const leftPct = ((blk.startMin - RS_TRACK_START) / RS_TRACK_SPAN) * 100;
+      const widthPct = ((blk.endMin - blk.startMin) / RS_TRACK_SPAN) * 100;
       const isActive = nowMins >= blk.startMin && nowMins < blk.endMin;
+      const rangeTitle = `${blk.label} (${rsFmtHHMM(blk.startMin)}~${rsFmtHHMM(blk.endMin)})`;
+      if (blk.locked) {
+        return `<button type="button" class="rs-seg rs-${blk.kind} is-locked ${isActive ? "is-now" : ""}" style="left:${leftPct.toFixed(4)}%;width:${widthPct.toFixed(4)}%;" data-rs-locked="${escapeHtmlSafe(blk.eventId || "")}" title="${escapeHtmlSafe(rangeTitle)}"><span class="rs-lbl">${escapeHtmlSafe(blk.label)}</span></button>`;
+      }
       const isSel = activeRoutineBlockId === blk.id;
-      const doneCnt = (blk.items || []).filter((it) => rcDay[it.id] && rcDay[it.id].done).length;
-      const reqCnt = (blk.items || []).filter((it) => !it.optional).length;
+      const items = Array.isArray(blk.items) ? blk.items : [];
+      const doneCnt = items.filter((it) => rcDay[it.id] && rcDay[it.id].done).length;
+      const reqCnt = items.filter((it) => !it.optional).length;
       const isComplete = reqCnt > 0 && doneCnt >= reqCnt;
-      return `<button type="button" class="rs-seg rs-${blk.kind} ${isActive ? "is-now" : ""} ${isSel ? "is-sel" : ""} ${isComplete ? "is-done" : ""}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;" data-rs-block="${blk.id}" title="${blk.label} (${String(Math.floor(blk.startMin / 60)).padStart(2, "0")}:${String(blk.startMin % 60).padStart(2, "0")}~${String(Math.floor(blk.endMin / 60)).padStart(2, "0")}:${String(blk.endMin % 60).padStart(2, "0")})"><span>${blk.label}</span></button>`;
+      return `<div role="button" tabindex="0" class="rs-seg rs-${blk.kind} ${isActive ? "is-now" : ""} ${isSel ? "is-sel" : ""} ${isComplete ? "is-done" : ""}" style="left:${leftPct.toFixed(4)}%;width:${widthPct.toFixed(4)}%;" data-rs-block="${escapeHtmlSafe(blk.id)}" title="${escapeHtmlSafe(rangeTitle)}"><span class="rs-handle rs-handle-l" data-rs-resize="l"></span><span class="rs-lbl">${escapeHtmlSafe(blk.label)}</span><span class="rs-handle rs-handle-r" data-rs-resize="r"></span></div>`;
     }).join("");
 
-    const busyHtml = busyMerged.map(([s, e]) => {
-      const cs = Math.max(420, s);
-      const ce = Math.min(1440, e);
-      if (ce <= cs) return "";
-      const lp = ((cs - 420) / span) * 100;
-      const wp = ((ce - cs) / span) * 100;
-      return `<div class="rs-busy-overlay" style="left:${lp.toFixed(2)}%;width:${wp.toFixed(2)}%;" title="일정·이동시간 보호구간"></div>`;
-    }).join("");
-
-    const nowMarker = nowMins >= 420 && nowMins <= 1440
-      ? `<div class="rs-now-pin" style="left:${(((nowMins - 420) / span) * 100).toFixed(2)}%;"></div>`
+    const nowMarker = nowMins >= RS_TRACK_START && nowMins <= RS_TRACK_END
+      ? `<div class="rs-now-pin" style="left:${(((nowMins - RS_TRACK_START) / RS_TRACK_SPAN) * 100).toFixed(4)}%;"></div>`
       : "";
 
-    const selBlk = Calendar.ROUTINE_BLOCKS.find((b) => b.id === activeRoutineBlockId) || null;
+    const selBlk = timeline.find((b) => !b.locked && b.id === activeRoutineBlockId) || null;
     const popHtml = (selBlk && Array.isArray(selBlk.items) && selBlk.items.length > 0) ? `
       <div class="rs-popover">
         <div class="rs-pop-head">
-          <strong>${selBlk.label} (${String(Math.floor(selBlk.startMin / 60)).padStart(2, "0")}:${String(selBlk.startMin % 60).padStart(2, "0")}~${String(Math.floor(selBlk.endMin / 60)).padStart(2, "0")}:${String(selBlk.endMin % 60).padStart(2, "0")})</strong>
+          <strong>${escapeHtmlSafe(selBlk.label)} (${rsFmtHHMM(selBlk.startMin)}~${rsFmtHHMM(selBlk.endMin)})</strong>
           <button type="button" class="pt-mini-btn" id="btn-rs-close">닫기</button>
         </div>
         <div class="rs-pop-list">
           ${selBlk.items.map((it) => {
             const checked = Boolean(rcDay[it.id] && rcDay[it.id].done);
-            return `<label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${it.id}" data-rs-habit="${it.habitId || ""}" /><span>${it.label}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>`;
+            return `<label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${it.id}" data-rs-habit="${it.habitId || ""}" /><span>${escapeHtmlSafe(it.label)}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>`;
           }).join("")}
         </div>
       </div>` : "";
@@ -3955,18 +4051,195 @@
     mount.innerHTML = `
       <div class="rs-head">
         <strong>일간 루틴 스펙트럼</strong>
-        ${isExam ? `<span class="badge badge-warn">시험일</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : ""}
+        <div class="rs-head-actions">
+          ${isExam ? `<span class="badge badge-warn">시험일</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : ""}
+          ${isCustomLayout ? `<button type="button" class="pt-mini-btn" id="btn-rs-reset">기본값</button>` : ""}
+        </div>
       </div>
-      <div class="rs-track">${barsHtml}${busyHtml}${nowMarker}</div>
-      <div class="rs-scale tabular"><span>07:00</span><span>10:00</span><span>13:00</span><span>16:00</span><span>20:00</span><span>24:00</span></div>
+      <div class="rs-track-wrap">
+        <div class="rs-track">${gridLinesHtml.join("")}${barsHtml}${nowMarker}</div>
+      </div>
+      <div class="rs-scale tabular">${scaleTicksHtml.join("")}</div>
       ${popHtml}`;
 
-    mount.querySelectorAll("[data-rs-block]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        activeRoutineBlockId = activeRoutineBlockId === btn.dataset.rsBlock ? null : btn.dataset.rsBlock;
+    const resetBtn = $("btn-rs-reset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        appState.routineLayouts = appState.routineLayouts || {};
+        appState.routineLayouts[dStr] = { blocks: null, reset: true, updatedAt: Date.now() };
+        activeRoutineBlockId = null;
+        saveState(["settings"]);
         renderDailyRoutineSpectrum(dStr);
       });
+    }
+
+    mount.querySelectorAll("[data-rs-locked]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const dt = new Date(`${dStr}T09:00:00`);
+        calYear = dt.getFullYear();
+        calMonth = dt.getMonth() + 1;
+        calSelectedDate = dStr;
+        switchView("view-calendar");
+        renderCalendar();
+      });
     });
+
+    const trackWrap = mount.querySelector(".rs-track-wrap");
+    const trackEl = mount.querySelector(".rs-track");
+    mount.querySelectorAll("[data-rs-block]").forEach((el) => {
+      const blkId = el.dataset.rsBlock;
+      const blk = timeline.find((b) => !b.locked && b.id === blkId);
+      if (!blk) return;
+
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          if (Array.isArray(blk.items) && blk.items.length > 0) {
+            activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
+            renderDailyRoutineSpectrum(dStr);
+          }
+        }
+      });
+
+      el.addEventListener("pointerdown", (e) => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+        const resizeTarget = e.target && e.target.closest ? e.target.closest("[data-rs-resize]") : null;
+        const mode = resizeTarget ? resizeTarget.dataset.rsResize : "move";
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origStart = blk.startMin;
+        const origEnd = blk.endMin;
+        const origDur = origEnd - origStart;
+        const trackRect = trackEl ? trackEl.getBoundingClientRect() : { width: 1 };
+        const trackWidth = Math.max(1, trackRect.width);
+        const others = timeline.filter((o) => o.id !== blk.id);
+        const leftNeighbors = others.filter((o) => o.endMin <= origStart);
+        const rightNeighbors = others.filter((o) => o.startMin >= origEnd);
+        const prevEnd = leftNeighbors.length ? Math.max(...leftNeighbors.map((o) => o.endMin)) : null;
+        const nextStart = rightNeighbors.length ? Math.min(...rightNeighbors.map((o) => o.startMin)) : null;
+
+        let dragging = false;
+        let finalStart = origStart;
+        let finalEnd = origEnd;
+        let valid = true;
+        let chipEl = null;
+
+        try { el.setPointerCapture(e.pointerId); } catch (_) {}
+
+        function ensureChip() {
+          if (!chipEl && trackWrap) {
+            chipEl = document.createElement("div");
+            chipEl.className = "rs-drag-chip";
+            trackWrap.appendChild(chipEl);
+          }
+          return chipEl;
+        }
+
+        function cleanup() {
+          el.removeEventListener("pointermove", onMove);
+          el.removeEventListener("pointerup", onUp);
+          el.removeEventListener("pointercancel", onCancel);
+          el.classList.remove("is-dragging", "is-invalid");
+          if (chipEl && chipEl.parentNode) chipEl.parentNode.removeChild(chipEl);
+          chipEl = null;
+          try { if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+
+        function applyVisual(s, en, isValid) {
+          const lp = ((s - RS_TRACK_START) / RS_TRACK_SPAN) * 100;
+          const wp = ((en - s) / RS_TRACK_SPAN) * 100;
+          el.style.left = `${lp.toFixed(4)}%`;
+          el.style.width = `${wp.toFixed(4)}%`;
+          el.classList.toggle("is-invalid", !isValid);
+          const chip = ensureChip();
+          if (chip) {
+            chip.textContent = `${rsFmtHHMM(s)}~${rsFmtHHMM(en)}`;
+            const centerPct = Math.max(8, Math.min(92, lp + wp / 2));
+            chip.style.left = `${centerPct.toFixed(4)}%`;
+          }
+        }
+
+        function onMove(ev) {
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (!dragging && Math.hypot(dx, dy) < RS_DRAG_THRESHOLD_PX) return;
+          if (!dragging) {
+            dragging = true;
+            el.classList.add("is-dragging");
+          }
+          if (ev.cancelable) ev.preventDefault();
+          const deltaMin = rsSnap15((dx / trackWidth) * RS_TRACK_SPAN);
+          if (mode === "l" || mode === "r") {
+            const clamped = rsClampResize(mode, origStart, origEnd, deltaMin, prevEnd, nextStart, RS_TRACK_START, RS_TRACK_END);
+            finalStart = clamped.startMin;
+            finalEnd = clamped.endMin;
+            valid = true;
+            applyVisual(finalStart, finalEnd, true);
+          } else {
+            const cand = rsSnap15(origStart + deltaMin);
+            const free = rsFindNearestFreeSlot(cand, origDur, others, RS_TRACK_START, RS_TRACK_END);
+            if (free === null) {
+              valid = false;
+              finalStart = origStart;
+              finalEnd = origEnd;
+              applyVisual(origStart, origEnd, false);
+            } else {
+              valid = true;
+              finalStart = free;
+              finalEnd = free + origDur;
+              applyVisual(finalStart, finalEnd, true);
+            }
+          }
+        }
+
+        function onUp() {
+          const wasDragging = dragging;
+          const wasValid = valid;
+          const ns = finalStart;
+          const ne = finalEnd;
+          cleanup();
+          if (!wasDragging) {
+            if (Array.isArray(blk.items) && blk.items.length > 0) {
+              activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
+              renderDailyRoutineSpectrum(dStr);
+            }
+            return;
+          }
+          if (wasValid && (ns !== origStart || ne !== origEnd)) {
+            const updatedBlocks = timeline
+              .filter((b) => !b.locked)
+              .map((b) => ({
+                id: b.id,
+                baseId: b.baseId || b.id,
+                startMin: b.id === blk.id ? ns : b.startMin,
+                endMin: b.id === blk.id ? ne : b.endMin,
+                label: b.label,
+                kind: b.kind,
+                drift: b.drift
+              }))
+              .sort((a, b) => a.startMin - b.startMin);
+            appState.routineLayouts = appState.routineLayouts || {};
+            appState.routineLayouts[dStr] = {
+              blocks: updatedBlocks,
+              reset: false,
+              updatedAt: Date.now()
+            };
+            saveState(["settings"]);
+          }
+          renderDailyRoutineSpectrum(dStr);
+        }
+
+        function onCancel() {
+          cleanup();
+          renderDailyRoutineSpectrum(dStr);
+        }
+
+        el.addEventListener("pointermove", onMove);
+        el.addEventListener("pointerup", onUp);
+        el.addEventListener("pointercancel", onCancel);
+      });
+    });
+
     const closeBtn = $("btn-rs-close");
     if (closeBtn) closeBtn.addEventListener("click", () => { activeRoutineBlockId = null; renderDailyRoutineSpectrum(dStr); });
     mount.querySelectorAll("[data-rs-chk]").forEach((chk) => {
@@ -4215,6 +4488,60 @@
       const norm = normalizeState(st);
       const found = (norm.plans["2027"].cascade.weeks["2026-12-W52"] || []).find((x) => x.id === "tmp-strip");
       return Boolean(found && found.text === "테스트");
+    });
+    check("21. 일정·이동 실제 블록 대체 및 루틴 분할", () => {
+      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
+      if (st.deletedIds && st.deletedIds.customEvents) delete st.deletedIds.customEvents["sun-work-2026-12-27"];
+      const tl = Calendar.buildEffectiveDayTimeline("2026-12-27", st);
+      const ev = tl.find((b) => b.kind === "event" && b.locked);
+      const pre = tl.find((b) => b.kind === "travel" && b.startMin === 675 && b.endMin === 795);
+      const post = tl.find((b) => b.kind === "travel" && b.startMin === 1350 && b.endMin === 1410);
+      const bedTail = tl.find((b) => b.baseId === "bed" && b.startMin === 1410 && b.endMin === 1440);
+      const studySum = tl.filter((b) => b.kind === "study").reduce((s, b) => s + (b.endMin - b.startMin), 0);
+      let noOverlap = true;
+      for (let i = 1; i < tl.length; i++) {
+        if (tl[i].startMin < tl[i - 1].endMin) noOverlap = false;
+      }
+      // 중간 절단 시 15분 미만 조각 제거 및 __p2 2분할 검증
+      const st2 = clone(); st2.offDays = {}; st2.routineLayouts = {};
+      st2.customEvents = [
+        { id: "mid-cut", date: "2026-12-26", title: "회의", startTime: "11:10", endTime: "12:00", preTravelMin: 0, postTravelMin: 0 },
+        { id: "mid-cut-2", date: "2026-12-26", title: "전화", startTime: "14:00", endTime: "14:30", preTravelMin: 0, postTravelMin: 0 }
+      ];
+      const tl2 = Calendar.buildEffectiveDayTimeline("2026-12-26", st2);
+      const s2Pieces = tl2.filter((b) => b.baseId === "s2");
+      const s3Pieces = tl2.filter((b) => b.baseId === "s3");
+      return Boolean(
+        ev && ev.startMin === 795 && ev.endMin === 1350 && pre && post && bedTail &&
+        studySum === Calendar.computeAvailableStudyMinutes("2026-12-27", st) && noOverlap &&
+        s2Pieces.length === 1 && s2Pieces[0].startMin === 720 && s2Pieces[0].endMin === 780 &&
+        s3Pieces.length === 2 && s3Pieces[1].id === "s3__p2" && s3Pieces[1].startMin === 870 && s3Pieces[1].endMin === 930
+      );
+    });
+    check("22. 15분 스냅 이동·리사이즈 충돌 방지 및 공백 허용", () => {
+      const U = window.HSPC.RoutinePlannerUtils;
+      const others = [{ startMin: 420, endMin: 480 }, { startMin: 600, endMin: 720 }];
+      const inGap = U.findNearestFreeSlot(512, 60, others); // 480~600 공백 내 스냅
+      const snapOut = U.findNearestFreeSlot(615, 60, others); // 충돌 시 가까운 빈 구간(480 또는 720)
+      const fullBlock = [{ startMin: 420, endMin: 1440 }];
+      const noRoom = U.findNearestFreeSlot(500, 60, fullBlock);
+      const rLeft = U.clampResize("l", 540, 600, -100, 480, 720);
+      const rMin = U.clampResize("r", 540, 600, -120, 480, 720);
+      const rRight = U.clampResize("r", 540, 600, 200, 480, 720);
+      return inGap === 512 && (snapOut === 540 || snapOut === 720) && noRoom === null && rLeft.startMin === 480 && rMin.endMin === 555 && rRight.endMin === 720;
+    });
+    check("23. routineLayouts 병합 및 reset:true 툼스톤 복원", () => {
+      const l = clone(); const r = clone();
+      const customBlocks = [{ id: "wake", baseId: "wake", startMin: 420, endMin: 480, label: "기상", kind: "routine", drift: "off" }, { id: "s1", baseId: "s1", startMin: 540, endMin: 660, label: "공부1", kind: "study", drift: "on" }];
+      l.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 100 } };
+      r.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 250 } };
+      const m1 = mergeStates(l, r);
+      const l2 = clone(); const r2 = clone();
+      l2.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 200 } };
+      r2.routineLayouts = { "2026-12-26": { blocks: null, reset: true, updatedAt: 300 } };
+      const m2 = mergeStates(l2, r2);
+      const tlDefault = Calendar.buildEffectiveDayTimeline("2026-12-26", Object.assign({}, m2.merged, { customEvents: [], offDays: {} }));
+      return m1.changedLocal === true && m1.merged.routineLayouts["2026-12-26"].updatedAt === 250 && m2.changedLocal === true && m2.merged.routineLayouts["2026-12-26"].reset === true && tlDefault.length === Calendar.ROUTINE_BLOCKS.length;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

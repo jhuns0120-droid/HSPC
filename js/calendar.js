@@ -99,8 +99,32 @@ window.HSPC.Calendar = (function () {
     ));
   }
 
-  function computeMergedBusyIntervals(dateStr, state) {
-    const raw = [];
+  const ROUTINE_BY_ID = new Map(ROUTINE_BLOCKS.map((b) => [b.id, b]));
+  const TRACK_START_MIN = 420;  // 07:00
+  const TRACK_END_MIN = 1440;   // 24:00
+  const MIN_ROUTINE_PIECE_MIN = 15;
+
+  function subtractIntervals(startMin, endMin, blockedIntervals) {
+    if (endMin <= startMin) return [];
+    const blocked = mergeIntervals(blockedIntervals || []);
+    let segs = [[startMin, endMin]];
+    blocked.forEach(([bs, be]) => {
+      const next = [];
+      segs.forEach(([ss, se]) => {
+        if (be <= ss || bs >= se) {
+          next.push([ss, se]);
+        } else {
+          if (bs > ss) next.push([ss, bs]);
+          if (be < se) next.push([be, se]);
+        }
+      });
+      segs = next;
+    });
+    return segs.filter(([s, e]) => (e - s) >= MIN_ROUTINE_PIECE_MIN);
+  }
+
+  function getDayTimedEvents(dateStr, state) {
+    const out = [];
     const dow = new Date(`${dateStr}T09:00:00`).getDay();
     const customs = (state && Array.isArray(state.customEvents)) ? state.customEvents : [];
     const sunId = `sun-work-${dateStr}`;
@@ -108,33 +132,182 @@ window.HSPC.Calendar = (function () {
     const sunOverridden = customs.some((e) => e && (e.id === sunId || (e.date === dateStr && e.overridesAuto === "sun-work")));
     // 일요일 고정 알바 (13:15~22:30, 전 120분 / 후 60분 이동 · 사용자 수정/삭제 오버라이드 존중)
     if (dow === 0 && !sunDeleted && !sunOverridden) {
-      raw.push([Math.max(0, 795 - 120), Math.min(1440, 1350 + 60)]);
+      out.push({
+        id: sunId,
+        title: "알바",
+        type: "work",
+        startMin: 795,
+        endMin: 1350,
+        preTravelMin: 120,
+        postTravelMin: 60
+      });
     }
     customs.forEach((ev) => {
       if (!ev || ev.date !== dateStr) return;
       const st = parseHHMM(ev.startTime);
       const en = parseHHMM(ev.endTime);
       if (st === null || en === null || en <= st) return;
-      const pre = Math.max(0, Number(ev.preTravelMin) || 0);
-      const post = Math.max(0, Number(ev.postTravelMin) || 0);
-      raw.push([Math.max(0, st - pre), Math.min(1440, en + post)]);
+      out.push({
+        id: String(ev.id || `ev-${dateStr}-${st}-${en}`),
+        title: String(ev.title || "일정"),
+        type: String(ev.type || "custom"),
+        startMin: st,
+        endMin: en,
+        preTravelMin: Math.max(0, Number(ev.preTravelMin) || 0),
+        postTravelMin: Math.max(0, Number(ev.postTravelMin) || 0)
+      });
+    });
+    return out;
+  }
+
+  function computeMergedBusyIntervals(dateStr, state) {
+    const raw = [];
+    getDayTimedEvents(dateStr, state).forEach((ev) => {
+      raw.push([Math.max(0, ev.startMin - ev.preTravelMin), Math.min(1440, ev.endMin + ev.postTravelMin)]);
     });
     return mergeIntervals(raw);
+  }
+
+  function buildEffectiveDayTimeline(dateStr, state) {
+    const layout = state && state.routineLayouts && state.routineLayouts[dateStr];
+    const hasCustom = Boolean(layout && !layout.reset && Array.isArray(layout.blocks));
+    const baseRoutines = (hasCustom ? layout.blocks : ROUTINE_BLOCKS)
+      .filter((b) => b && Number.isFinite(Number(b.startMin)) && Number.isFinite(Number(b.endMin)))
+      .map((b) => {
+        const baseId = String(b.baseId || b.id || "");
+        const orig = ROUTINE_BY_ID.get(baseId);
+        const s = Math.max(TRACK_START_MIN, Math.min(TRACK_END_MIN, Number(b.startMin)));
+        const e = Math.max(TRACK_START_MIN, Math.min(TRACK_END_MIN, Number(b.endMin)));
+        return {
+          id: String(b.id || baseId),
+          baseId,
+          startMin: s,
+          endMin: e,
+          label: String(b.label || (orig ? orig.label : "")),
+          kind: String(b.kind || (orig ? orig.kind : "routine")),
+          drift: String(b.drift || (orig ? orig.drift : "off")),
+          locked: false,
+          items: orig && Array.isArray(orig.items) ? orig.items : []
+        };
+      })
+      .filter((b) => b.endMin - b.startMin >= MIN_ROUTINE_PIECE_MIN);
+
+    const eventBlocks = [];
+    const travelRaw = [];
+    getDayTimedEvents(dateStr, state).forEach((ev) => {
+      const es = Math.max(TRACK_START_MIN, ev.startMin);
+      const ee = Math.min(TRACK_END_MIN, ev.endMin);
+      if (ee > es) {
+        eventBlocks.push({
+          id: `ev-${ev.id}`,
+          baseId: `ev-${ev.id}`,
+          startMin: es,
+          endMin: ee,
+          label: ev.title,
+          kind: "event",
+          drift: "pause",
+          locked: true,
+          eventId: ev.id,
+          items: []
+        });
+      }
+      if (ev.preTravelMin > 0) {
+        const ts = Math.max(TRACK_START_MIN, ev.startMin - ev.preTravelMin);
+        const te = Math.min(TRACK_END_MIN, ev.startMin);
+        if (te > ts) {
+          travelRaw.push({
+            id: `tr-pre-${ev.id}`,
+            baseId: `tr-pre-${ev.id}`,
+            startMin: ts,
+            endMin: te,
+            label: "이동",
+            kind: "travel",
+            drift: "pause",
+            locked: true,
+            eventId: ev.id,
+            items: []
+          });
+        }
+      }
+      if (ev.postTravelMin > 0) {
+        const ts = Math.max(TRACK_START_MIN, ev.endMin);
+        const te = Math.min(TRACK_END_MIN, ev.endMin + ev.postTravelMin);
+        if (te > ts) {
+          travelRaw.push({
+            id: `tr-post-${ev.id}`,
+            baseId: `tr-post-${ev.id}`,
+            startMin: ts,
+            endMin: te,
+            label: "이동",
+            kind: "travel",
+            drift: "pause",
+            locked: true,
+            eventId: ev.id,
+            items: []
+          });
+        }
+      }
+    });
+
+    // 본 일정이 여러 개 겹치는 경우 이동 블록보다 본 일정을 우선 표시
+    const coreBlocked = mergeIntervals(eventBlocks.map((b) => [b.startMin, b.endMin]));
+    const travelBlocks = [];
+    travelRaw.forEach((tb) => {
+      let segs = [[tb.startMin, tb.endMin]];
+      coreBlocked.forEach(([bs, be]) => {
+        const next = [];
+        segs.forEach(([ss, se]) => {
+          if (be <= ss || bs >= se) next.push([ss, se]);
+          else {
+            if (bs > ss) next.push([ss, bs]);
+            if (be < se) next.push([be, se]);
+          }
+        });
+        segs = next;
+      });
+      segs.forEach(([ss, se], idx) => {
+        if (se > ss) {
+          travelBlocks.push(Object.assign({}, tb, {
+            id: idx === 0 ? tb.id : `${tb.id}__p${idx + 1}`,
+            startMin: ss,
+            endMin: se
+          }));
+        }
+      });
+    });
+
+    const lockedBlocks = eventBlocks.concat(travelBlocks);
+    const blocked = mergeIntervals(lockedBlocks.map((b) => [b.startMin, b.endMin]));
+    const result = [];
+
+    baseRoutines.forEach((r) => {
+      const pieces = subtractIntervals(r.startMin, r.endMin, blocked);
+      pieces.forEach(([ps, pe], idx) => {
+        result.push({
+          id: idx === 0 ? r.id : `${r.id}__p${idx + 1}`,
+          baseId: r.baseId || r.id,
+          startMin: ps,
+          endMin: pe,
+          label: r.label,
+          kind: r.kind,
+          drift: r.drift,
+          locked: false,
+          items: r.items
+        });
+      });
+    });
+
+    return result
+      .concat(lockedBlocks)
+      .sort((a, b) => a.startMin - b.startMin || (a.locked === b.locked ? 0 : (a.locked ? 1 : -1)));
   }
 
   function computeAvailableStudyMinutes(dateStr, state) {
     const isOff = Boolean(state && state.offDays && state.offDays[dateStr] && state.offDays[dateStr].enabled);
     if (isOff || isExamDate(dateStr, state)) return 0;
-    const busy = computeMergedBusyIntervals(dateStr, state);
-    let overlap = 0;
-    STUDY_BLOCKS.forEach(([bs, be]) => {
-      busy.forEach(([os, oe]) => {
-        const s = Math.max(bs, os);
-        const e = Math.min(be, oe);
-        if (e > s) overlap += (e - s);
-      });
-    });
-    return Math.max(0, 540 - overlap);
+    return buildEffectiveDayTimeline(dateStr, state)
+      .filter((b) => b.kind === "study")
+      .reduce((sum, b) => sum + Math.max(0, b.endMin - b.startMin), 0);
   }
 
   function computeWeeklyStudyAllocation(weekDates, targetMinutes, state, roundStep) {
@@ -393,6 +566,8 @@ window.HSPC.Calendar = (function () {
     mergeIntervals,
     isExamDate,
     computeMergedBusyIntervals,
+    subtractIntervals,
+    buildEffectiveDayTimeline,
     computeAvailableStudyMinutes,
     computeWeeklyStudyAllocation
   };

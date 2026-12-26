@@ -808,6 +808,7 @@ window.HSPC.createInitialState = function createInitialState() {
     agentColumns: [],
     offDays: {},
     routineChecks: {},
+    routineLayouts: {},
     mediaMonthlySnapshots: {},
     inbodyUnavailable: {},
     carryOverTray: [],

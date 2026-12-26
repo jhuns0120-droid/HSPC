@@ -49,7 +49,7 @@ window.HSPC.IntradayEngine = (function () {
     return "OPEN";
   }
 
-  // 장외 시간(20:00~07:59) + v10.0 식사·간식·일정(전후 이동시간 병합)·Off-day·시험일 보호
+  // 장외 시간(20:00~07:59) + v10.0.2 커스텀 루틴 타임라인(공부 외 전 구간 보호) / 식사·간식·일정·Off-day·시험일 보호
   function isProtectedSlot(ts, state) {
     const d = new Date(ts);
     const mins = d.getHours() * 60 + d.getMinutes();
@@ -57,16 +57,22 @@ window.HSPC.IntradayEngine = (function () {
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const Cal = window.HSPC.Calendar;
     if (Cal) {
-      if (Array.isArray(Cal.PROTECTED_MEAL_SLOTS) && Cal.PROTECTED_MEAL_SLOTS.some(([s, e]) => mins >= s && mins < e)) {
-        return true;
-      }
       if (state) {
         if (state.offDays && state.offDays[dateStr] && state.offDays[dateStr].enabled) return true;
         if (typeof Cal.isExamDate === "function" && Cal.isExamDate(dateStr, state)) return true;
-        if (typeof Cal.computeMergedBusyIntervals === "function") {
-          const busy = Cal.computeMergedBusyIntervals(dateStr, state);
-          if (busy.some(([s, e]) => mins >= s && mins < e)) return true;
+        const layout = state.routineLayouts && state.routineLayouts[dateStr];
+        const hasCustomLayout = Boolean(layout && !layout.reset && Array.isArray(layout.blocks));
+        if (hasCustomLayout && typeof Cal.buildEffectiveDayTimeline === "function") {
+          const tl = Cal.buildEffectiveDayTimeline(dateStr, state);
+          return !tl.some((b) => b.kind === "study" && mins >= b.startMin && mins < b.endMin);
         }
+      }
+      if (Array.isArray(Cal.PROTECTED_MEAL_SLOTS) && Cal.PROTECTED_MEAL_SLOTS.some(([s, e]) => mins >= s && mins < e)) {
+        return true;
+      }
+      if (state && typeof Cal.computeMergedBusyIntervals === "function") {
+        const busy = Cal.computeMergedBusyIntervals(dateStr, state);
+        if (busy.some(([s, e]) => mins >= s && mins < e)) return true;
       }
     }
     return false;
