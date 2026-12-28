@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0.3";
+  const APP_VERSION = "v10.0.4";
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -1382,6 +1382,26 @@
     pickSec("plans", "plans");
     pickSec("study", "study");
     pickSec("workout", "workout");
+    // v10.0.4: workout.syncSameValueSetsUpdatedAt 기준 무손실 병합 (동률/초기 마이그레이션 시 명시적 boolean 우선, 미설정 시 true)
+    if (merged.workout && typeof merged.workout === "object") {
+      const lWo = localState.workout && typeof localState.workout === "object" ? localState.workout : {};
+      const rWo = remoteState.workout && typeof remoteState.workout === "object" ? remoteState.workout : {};
+      const lSyncTs = Number(lWo.syncSameValueSetsUpdatedAt || 0);
+      const rSyncTs = Number(rWo.syncSameValueSetsUpdatedAt || 0);
+      const lHasBool = typeof lWo.syncSameValueSets === "boolean";
+      const rHasBool = typeof rWo.syncSameValueSets === "boolean";
+      if (rSyncTs > lSyncTs) {
+        merged.workout.syncSameValueSets = rHasBool ? rWo.syncSameValueSets : (lHasBool ? lWo.syncSameValueSets : true);
+        merged.workout.syncSameValueSetsUpdatedAt = rSyncTs;
+      } else if (lSyncTs > rSyncTs) {
+        merged.workout.syncSameValueSets = lHasBool ? lWo.syncSameValueSets : (rHasBool ? rWo.syncSameValueSets : true);
+        merged.workout.syncSameValueSetsUpdatedAt = lSyncTs;
+        needPush = true;
+      } else {
+        merged.workout.syncSameValueSets = rHasBool ? rWo.syncSameValueSets : (lHasBool ? lWo.syncSameValueSets : true);
+        merged.workout.syncSameValueSetsUpdatedAt = Math.max(lSyncTs, rSyncTs);
+      }
+    }
     pickSec("partialRecords", "partialRecords");
     pickSec("settings", "weeklyGuidance");
     pickSec("settings", "savingsAccounts");
@@ -5012,6 +5032,171 @@
       st.routineLayouts["2026-12-26"] = { blocks: null, reset: true, updatedAt: 2000 };
       const rstTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
       return deletedOk && rstTl.some((b) => b.id === "s1") && rstTl.length === baseTl.length;
+    });
+    check("29. Case 1-A: R&D 2차 DB 병합·TA 필터·M1·루브릭 우선", () => {
+      const origDb = window.HSPC.METEOROLOGY_PAST_DB;
+      const baseArr = Array.isArray(origDb) ? origDb.slice() : [];
+      const test5 = baseArr.find((x) => x && String(x.cat || "").startsWith("5") && x.id);
+      if (!test5) return false;
+      const origLen = baseArr.length;
+      const testCopy = baseArr.map((x) => Object.assign({}, x));
+      window.HSPC.METEOROLOGY_PAST_DB = testCopy;
+      try {
+        const fakeTeacher = [{ id: "__smoke_ta_1", cat: "TA", major: "대기과학 통합", q: "통합 테스트", rubric: ["t1", "t2", "t3", "t4"] }];
+        const fakeRubric = {};
+        fakeRubric[test5.id] = {
+          unitId: "u-test",
+          points: 25,
+          priorityTier: "M1_TOP60",
+          rubric: ["r1", "r2", "r3", "r4"],
+          keyFormulas: ["f=2Ωsinφ"],
+          deductionTraps: ["부호 주의"],
+          modelAnswerOutline: "유도 순서 요약"
+        };
+        const len1 = StudyController.mergePastDbEnrichment(fakeTeacher, fakeRubric);
+        const len2 = StudyController.mergePastDbEnrichment(fakeTeacher, fakeRubric);
+        const addedTa = testCopy.find((x) => x.id === "__smoke_ta_1");
+        const taOk = Boolean(addedTa) &&
+          StudyController.matchesSubjectTrack(addedTa, "dyn") &&
+          StudyController.matchesSubjectTrack(addedTa, "fcst") &&
+          StudyController.matchesSubjectTrack(addedTa, "phys");
+        const patched5 = testCopy.find((x) => x.id === test5.id);
+        const rbOk = Boolean(patched5 && patched5.priorityTier === "M1_TOP60" && patched5.points === 25 && Array.isArray(patched5.rubric) && patched5.rubric[0] === "r1" && patched5.modelAnswerOutline === "유도 순서 요약");
+        return len1 === origLen + 1 && len2 === len1 && taOk && rbOk;
+      } finally {
+        window.HSPC.METEOROLOGY_PAST_DB = origDb;
+      }
+    });
+    check("30. Case 1-B: METEOROLOGY_PAST_DB 폴백 기반 무결성", () => {
+      const db = window.HSPC.METEOROLOGY_PAST_DB;
+      return Array.isArray(db) && db.length >= 1460 && typeof StudyController.ensurePastDbEnriched === "function";
+    });
+    check("31. Case 2-A: 같은 값 세트 함께 바꾸기 ON/OFF·완료 보호·TOP/BO", () => {
+      const mk = () => [
+        { weightKg: 60, reps: 10, done: true },
+        { weightKg: 60, reps: 10, done: false },
+        { weightKg: 60, reps: 10, done: false },
+        { weightKg: 50, reps: 10, done: false },
+        { weightKg: 60, reps: 10, done: false }
+      ];
+      // 1) ON: i=1 (orig=60 -> 65) => [60(done), 65, 65, 50, 65]
+      const s1 = mk();
+      s1[1].weightKg = 65;
+      WorkoutController.propagateSameValueSets(s1, 1, "weightKg", 60, 65, { syncSameValueSets: true });
+      const ok1 = s1.map((x) => x.weightKg).join(",") === "60,65,65,50,65" && s1[0].done === true;
+      // 2) ON: i=0 (done=true) 수정 시 다른 done 세트(i=2) 불변, 미완료(i=1, i=4)만 전파
+      const s2 = [
+        { weightKg: 60, reps: 10, done: true },
+        { weightKg: 60, reps: 10, done: false },
+        { weightKg: 60, reps: 10, done: true },
+        { weightKg: 60, reps: 10, done: false }
+      ];
+      s2[0].weightKg = 70;
+      WorkoutController.propagateSameValueSets(s2, 0, "weightKg", 60, 70, { syncSameValueSets: true });
+      const ok2 = s2.map((x) => x.weightKg).join(",") === "70,70,60,70" && s2[2].done === true;
+      // 3) OFF: i=1만 65 변경
+      const s3 = mk();
+      s3[1].weightKg = 65;
+      WorkoutController.propagateSameValueSets(s3, 1, "weightKg", 60, 65, { syncSameValueSets: false });
+      const ok3 = s3.map((x) => x.weightKg).join(",") === "60,65,60,50,60";
+      // 4) TOP/BO skipBo: BO 세트 불변
+      const s4 = [
+        { weightKg: 100, reps: 5, done: false, setType: "TOP" },
+        { weightKg: 100, reps: 8, done: false, setType: "BO" },
+        { weightKg: 100, reps: 8, done: false }
+      ];
+      s4[0].weightKg = 110;
+      WorkoutController.propagateSameValueSets(s4, 0, "weightKg", 100, 110, { syncSameValueSets: true, skipBo: true });
+      const ok4 = s4[1].weightKg === 100 && s4[2].weightKg === 110;
+      return ok1 && ok2 && ok3 && ok4;
+    });
+    check("32. Case 2-B: mergeStates syncSameValueSets 최신 타임스탬프·기본값 true", () => {
+      const l = clone(); const r = clone();
+      l.workout = Object.assign({}, l.workout || {}, { syncSameValueSets: false, syncSameValueSetsUpdatedAt: 2000 });
+      r.workout = Object.assign({}, r.workout || {}, { syncSameValueSets: true, syncSameValueSetsUpdatedAt: 1000 });
+      const m1 = mergeStates(l, r).merged;
+      const ok1 = m1.workout.syncSameValueSets === false && m1.workout.syncSameValueSetsUpdatedAt === 2000;
+      const l2 = clone(); const r2 = clone();
+      delete l2.workout.syncSameValueSets; delete l2.workout.syncSameValueSetsUpdatedAt;
+      delete r2.workout.syncSameValueSets; delete r2.workout.syncSameValueSetsUpdatedAt;
+      const m2 = mergeStates(l2, r2).merged;
+      const ok2 = m2.workout.syncSameValueSets === true;
+      return ok1 && ok2;
+    });
+    check("33. Case 3-A: 다변량 통계 5종 4단 리포트·목표 PER 비노출", () => {
+      const mkBase = () => {
+        const st = clone();
+        st.news = [];
+        st.dailyRecords = Array.from({ length: 28 }, (_, idx) => {
+          const d = new Date("2026-12-01T09:00:00");
+          d.setDate(d.getDate() + idx);
+          const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          const opt = idx % 2 === 0;
+          return {
+            date: ds,
+            dayOfWeek: ["일", "월", "화", "수", "목", "금", "토"][d.getDay()],
+            actuals: {
+              rnd: { studyMinutes: opt ? 260 + (idx % 5) * 15 : 140 + (idx % 4) * 10 },
+              infra: { totalSleepMinutes: opt ? 470 : 340 },
+              healthcare: {
+                workedOut: idx % 2 === 0,
+                proteinG: idx % 4 === 0 ? 135 : 95,
+                volumeKg: idx % 4 === 0 ? 9500 + idx * 50 : 6200 + idx * 30
+              },
+              finance: { expense: 12000 + (idx % 4) * 3500, income: idx % 7 === 0 ? 100000 : 0 }
+            },
+            market: { close: 10000 + idx * 20 }
+          };
+        });
+        st.weeklyEarningsHistory = [
+          { weekCode: "2026-50W", closedAt: "2026-12-12", incomeStatement: { revenue: 1000000, operatingProfit: 240000, netIncome: 190000 } },
+          { weekCode: "2026-51W", closedAt: "2026-12-19", incomeStatement: { revenue: 1100000, operatingProfit: 310000, netIncome: 250000 } },
+          { weekCode: "2026-52W", closedAt: "2026-12-26", incomeStatement: { revenue: 950000, operatingProfit: 90000, netIncome: 70000 } }
+        ];
+        return st;
+      };
+      const reqKeys = ["sleep-rnd-corr", "protein-vol-elast", "implicit-val-narrative", "dow-efficiency", "expense-cashflow-trend"];
+      const arts = [];
+      // 각 모듈 조건을 순차 격리하여 5종 전수 검증
+      const s1 = mkBase(); arts.push(NewsEngine.generateMultivariateStatsArticle(s1));
+      const s2 = mkBase(); s2.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; }); arts.push(NewsEngine.generateMultivariateStatsArticle(s2));
+      const s3 = mkBase(); s3.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; }); arts.push(NewsEngine.generateMultivariateStatsArticle(s3));
+      const s4 = mkBase(); s4.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; }); s4.weeklyEarningsHistory = []; arts.push(NewsEngine.generateMultivariateStatsArticle(s4));
+      const s5 = mkBase(); s5.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; r.actuals.rnd.studyMinutes = null; }); s5.weeklyEarningsHistory = []; arts.push(NewsEngine.generateMultivariateStatsArticle(s5));
+      const validArts = arts.filter(Boolean);
+      const allPresent = reqKeys.every((rk) => validArts.some((a) => String(a.eventKey || "").endsWith(`-${rk}`)));
+      const leakRe = /(목표\s*PER|적정\s*주가|목표\s*주가|targetPer|fairValue)\s*[:=은는]?\s*\d/i;
+      const shapeOk = validArts.length === 5 && validArts.every((a) =>
+        Array.isArray(a.statStrip) && a.statStrip.length >= 2 &&
+        Array.isArray(a.reportSections) && a.reportSections.length === 4 &&
+        a.reportSections.every((s) => s && s.title && s.text) &&
+        !leakRe.test(String(a.headline || "") + " " + String(a.summary || "") + " " + String(a.body || ""))
+      );
+      return allPresent && shapeOk;
+    });
+    check("34. Case 3-B: 구버전 기사·칼럼 reportSections 미보유 단락 폴백", () => {
+      const div = document.createElement("div");
+      const fbar = document.createElement("div");
+      div.id = "news-list-mount";
+      fbar.id = "news-filter-tabs";
+      const prevList = $("news-list-mount");
+      const prevBar = $("news-filter-tabs");
+      const st = clone();
+      st.news = [{ id: "leg-1", date: "2026-12-20", category: "stats", outlet: "구버전", impact: "neutral", headline: "구버전 기사", summary: "요약", body: "첫번째 단락\n\n두번째 단락", read: true }];
+      st.agentColumns = [{ id: "col-leg-1", date: "2026-12-21", author: "AI", impact: "bull", headline: "구버전 칼럼", body: "칼럼1\n\n칼럼2", read: true }];
+      if (prevList && prevBar) {
+        const savedList = prevList.innerHTML;
+        const savedBar = prevBar.innerHTML;
+        try {
+          NewsEngine.renderNewsView(st, "all", { expandedId: "leg-1", onFilterChange: () => {}, onToggleExpand: () => {} });
+          const html = prevList.innerHTML;
+          return html.includes("첫번째 단락") && html.includes("두번째 단락") && html.includes("구버전 칼럼");
+        } finally {
+          prevList.innerHTML = savedList;
+          prevBar.innerHTML = savedBar;
+        }
+      }
+      return false;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

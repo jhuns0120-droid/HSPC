@@ -194,6 +194,8 @@ window.HSPC.WorkoutController = (function () {
     }
     if (!Array.isArray(state.workout.history)) state.workout.history = [];
     if (!Array.isArray(state.workout.restDays)) state.workout.restDays = [];
+    if (typeof state.workout.syncSameValueSets !== "boolean") state.workout.syncSameValueSets = true;
+    if (!Number.isFinite(Number(state.workout.syncSameValueSetsUpdatedAt))) state.workout.syncSameValueSetsUpdatedAt = 0;
     if (typeof state.workout.ntfyTopic !== "string") state.workout.ntfyTopic = "";
     return state.workout;
   }
@@ -1356,6 +1358,13 @@ window.HSPC.WorkoutController = (function () {
           </div>
         </div>
 
+        <div class="wo-same-val-bar">
+          <button type="button" class="wo-switch-row ${wo.syncSameValueSets !== false ? "is-on" : ""}" id="wo-toggle-same-val" role="switch" aria-checked="${wo.syncSameValueSets !== false}">
+            <span>같은 값 세트 함께 바꾸기</span>
+            <span class="wo-switch-track"><span class="wo-switch-thumb"></span></span>
+          </button>
+        </div>
+
         <div class="wo-set-table">
           <div class="wo-set-head">
             <span>세트</span>
@@ -1952,28 +1961,67 @@ window.HSPC.WorkoutController = (function () {
         });
       });
 
+      const sameValToggle = $("wo-toggle-same-val");
+      if (sameValToggle) {
+        sameValToggle.addEventListener("click", () => {
+          blurActiveInput();
+          wo.syncSameValueSets = !(wo.syncSameValueSets !== false);
+          wo.syncSameValueSetsUpdatedAt = Date.now();
+          hooks.onMutate();
+          render(state);
+        });
+      }
+
+      const propagateSameValue = (sIdx, field, origVal, newVal, skipBo) => {
+        if (wo.syncSameValueSets === false || newVal === origVal) return;
+        for (let j = sIdx + 1; j < ex.sets.length; j++) {
+          const tSet = ex.sets[j];
+          if (!tSet || tSet.done) continue;
+          if (skipBo && tSet.setType === "BO") continue;
+          if (Number(tSet[field] || 0) === origVal) {
+            tSet[field] = newVal;
+          }
+        }
+      };
+
       root.querySelectorAll("[data-wo-kg]").forEach((inp) => {
+        inp.addEventListener("focus", () => {
+          const sIdx = Number(inp.dataset.woKg);
+          inp.dataset.origVal = String(Number(ex.sets[sIdx]?.weightKg) || 0);
+        });
         inp.addEventListener("change", () => {
           const sIdx = Number(inp.dataset.woKg);
+          const origVal = inp.dataset.origVal !== undefined ? Number(inp.dataset.origVal) : (Number(ex.sets[sIdx]?.weightKg) || 0);
           const cleaned = String(inp.value || "").replace(/[^0-9.]/g, "");
           const val = Math.max(0, Number(cleaned) || 0);
           ex.sets[sIdx].weightKg = val;
-          // TOP 세트 입력 시 BO 70% 자동 계산
-          if (ex.isTopBackoff && ex.sets[sIdx].setType === "TOP" && val > 0) {
+          // TOP 세트 입력 시 BO 70% 자동 계산 우선 적용
+          const isTopWeight = Boolean(ex.isTopBackoff && ex.sets[sIdx].setType === "TOP");
+          if (isTopWeight && val > 0) {
             const boKg = roundHalfPlate(val * (ex.backoffRatio || 0.7));
             ex.sets.forEach((s) => {
               if (s.setType === "BO" && !s.done) s.weightKg = boKg;
             });
           }
+          propagateSameValue(sIdx, "weightKg", origVal, val, isTopWeight);
+          delete inp.dataset.origVal;
           hooks.onMutate();
           render(state);
         });
       });
       root.querySelectorAll("[data-wo-reps]").forEach((inp) => {
+        inp.addEventListener("focus", () => {
+          const sIdx = Number(inp.dataset.woReps);
+          inp.dataset.origVal = String(Number(ex.sets[sIdx]?.reps) || 0);
+        });
         inp.addEventListener("change", () => {
           const sIdx = Number(inp.dataset.woReps);
+          const origVal = inp.dataset.origVal !== undefined ? Number(inp.dataset.origVal) : (Number(ex.sets[sIdx]?.reps) || 0);
           const cleaned = String(inp.value || "").replace(/[^0-9]/g, "");
-          ex.sets[sIdx].reps = Math.max(0, Math.round(Number(cleaned) || 0));
+          const val = Math.max(0, Math.round(Number(cleaned) || 0));
+          ex.sets[sIdx].reps = val;
+          propagateSameValue(sIdx, "reps", origVal, val, false);
+          delete inp.dataset.origVal;
           hooks.onMutate();
           render(state);
         });
@@ -2193,5 +2241,20 @@ window.HSPC.WorkoutController = (function () {
     render(state);
   }
 
-  return { init, render };
+  function propagateSameValueSets(sets, sIdx, field, origVal, newVal, opts) {
+    const syncOn = !(opts && opts.syncSameValueSets === false);
+    if (!syncOn || !Array.isArray(sets) || newVal === origVal) return sets;
+    const skipBo = Boolean(opts && opts.skipBo);
+    for (let j = sIdx + 1; j < sets.length; j++) {
+      const tSet = sets[j];
+      if (!tSet || tSet.done) continue;
+      if (skipBo && tSet.setType === "BO") continue;
+      if (Number(tSet[field] || 0) === origVal) {
+        tSet[field] = newVal;
+      }
+    }
+    return sets;
+  }
+
+  return { init, render, propagateSameValueSets };
 })();

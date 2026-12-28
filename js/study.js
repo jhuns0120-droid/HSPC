@@ -14,7 +14,11 @@ window.HSPC.StudyController = (function () {
   let constSearch = "";
   let pastFilterCat = "ALL";
   let pastFilterDiff = "ALL";
+  let pastFilterM1 = false;
   let pastSearch = "";
+  let pastDbEnrichPromise = null;
+  let pastDbEnriched = false;
+  let pastDbEnrichError = false;
   let dynChapterFilter = "ALL";
   let fcstChapterFilter = "ALL";
   let physChapterFilter = "ALL";
@@ -624,16 +628,78 @@ window.HSPC.StudyController = (function () {
     renderPlayer(state);
   }
 
+  function mergePastDbEnrichment(teacherItems, rubricsMap) {
+    window.HSPC.METEOROLOGY_PAST_DB = Array.isArray(window.HSPC.METEOROLOGY_PAST_DB) ? window.HSPC.METEOROLOGY_PAST_DB : [];
+    const db = window.HSPC.METEOROLOGY_PAST_DB;
+    const byId = new Set(db.map((x) => x && x.id).filter(Boolean));
+    if (Array.isArray(teacherItems)) {
+      teacherItems.forEach((it) => {
+        if (!it || !it.id || byId.has(it.id)) return;
+        db.push(Object.assign({}, it));
+        byId.add(it.id);
+      });
+    }
+    if (rubricsMap && typeof rubricsMap === "object") {
+      db.forEach((it) => {
+        if (!it || !it.id) return;
+        const rb = rubricsMap[it.id];
+        if (!rb) return;
+        if (Array.isArray(rb.rubric) && rb.rubric.length) it.rubric = rb.rubric.slice();
+        if (rb.points !== undefined && rb.points !== null) it.points = rb.points;
+        if (rb.priorityTier) it.priorityTier = rb.priorityTier;
+        if (Array.isArray(rb.keyFormulas)) it.keyFormulas = rb.keyFormulas.slice();
+        if (Array.isArray(rb.deductionTraps)) it.deductionTraps = rb.deductionTraps.slice();
+        if (typeof rb.modelAnswerOutline === "string" && rb.modelAnswerOutline) it.modelAnswerOutline = rb.modelAnswerOutline;
+        if (rb.unitId) it.unitId = rb.unitId;
+      });
+    }
+    return db.length;
+  }
+
+  function ensurePastDbEnriched() {
+    if (pastDbEnriched) return Promise.resolve(true);
+    if (pastDbEnrichPromise) return pastDbEnrichPromise;
+    pastDbEnrichPromise = Promise.allSettled([
+      fetch("./data/teacherPastDb.json?v=10.0.4").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))),
+      fetch("./data/level5Rubrics.json?v=10.0.4").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+    ]).then(([tRes, lRes]) => {
+      const tItems = tRes.status === "fulfilled" && Array.isArray(tRes.value) ? tRes.value : null;
+      const lMap = lRes.status === "fulfilled" && lRes.value && typeof lRes.value === "object" ? lRes.value : null;
+      if (tItems || lMap) {
+        mergePastDbEnrichment(tItems, lMap);
+        pastDbEnriched = Boolean(tItems && lMap);
+        pastDbEnrichError = false;
+      } else {
+        pastDbEnrichError = true;
+      }
+      if (!pastDbEnriched) pastDbEnrichPromise = null;
+      return pastDbEnriched;
+    }).catch(() => {
+      pastDbEnrichError = true;
+      pastDbEnrichPromise = null;
+      return false;
+    });
+    return pastDbEnrichPromise;
+  }
+
   function matchesSubjectTrack(item, trackId) {
     if (!trackId || trackId === "const_r1") return true;
     const maj = String(item.major || "");
-    if (trackId === "dyn") return (item.cat === "5D" || item.cat === "7D" || item.cat === "TD" || (item.cat === "9D" && maj.startsWith("기상역학")));
-    if (trackId === "fcst") return (item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || item.cat === "TW" || maj.startsWith("일기분석"));
-    if (trackId === "phys") return (item.cat === "5P" || item.cat === "7P" || item.cat === "TP" || maj.startsWith("물리기상학"));
+    const isAllTrack = item.cat === "TA" || item.track === "all";
+    if (trackId === "dyn") return (isAllTrack || item.cat === "5D" || item.cat === "7D" || item.cat === "TD" || (item.cat === "9D" && maj.startsWith("기상역학")));
+    if (trackId === "fcst") return (isAllTrack || item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || item.cat === "TW" || maj.startsWith("일기분석"));
+    if (trackId === "phys") return (isAllTrack || item.cat === "5P" || item.cat === "7P" || item.cat === "TP" || maj.startsWith("물리기상학"));
     return true;
   }
 
   function renderPastDbPanel(state, grid, trackId) {
+    if (!pastDbEnriched && !pastDbEnrichError && !pastDbEnrichPromise) {
+      ensurePastDbEnriched().then((ok) => {
+        if (ok && showSubjectPastDb && activeTrack !== "const_r1" && activeTrack !== "psat") {
+          renderUnitGrid(hooks.getState());
+        }
+      });
+    }
     const db = (window.HSPC.METEOROLOGY_PAST_DB || []).filter((x) => x && x.cat !== "5C");
     const st = ensureStudyState(state);
     const solvedSet = new Set(st.solvedPastIds || []);
@@ -652,6 +718,7 @@ window.HSPC.StudyController = (function () {
         return false;
       }
       if (pastFilterDiff !== "ALL" && item.diff !== pastFilterDiff) return false;
+      if (pastFilterM1 && item.priorityTier !== "M1_TOP60") return false;
       if (pastSearch) {
         const hay = `${item.id} ${item.topic} ${item.major} ${item.mid} ${item.kw}`.toLowerCase();
         if (!hay.includes(pastSearch.toLowerCase())) return false;
@@ -675,19 +742,26 @@ window.HSPC.StudyController = (function () {
           <option value="중" ${pastFilterDiff === "중" ? "selected" : ""}>난이도 중</option>
           <option value="상" ${pastFilterDiff === "상" ? "selected" : ""}>난이도 상</option>
         </select>
+        <button type="button" class="btn btn-sm study-m1-btn ${pastFilterM1 ? "is-active btn-primary" : ""}" id="btn-past-m1-toggle">M1 60</button>
         <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="주제·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." />
         <button class="btn btn-primary btn-sm" id="btn-past-start-10" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
         <button class="btn btn-sm" id="btn-past-start-20" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
       </div>
       <div class="page-subtitle tabular" style="margin-bottom:10px;">
         검색 결과 <strong>${filtered.length}</strong>문항 (미풀이 <strong>${unsolved.length}</strong>문항 · 완료 <strong>${filtered.length - unsolved.length}</strong>문항)
+        ${!pastDbEnriched && pastDbEnrichPromise ? ` · <span class="badge badge-neutral">DB 로딩 중</span>` : ""}
       </div>
       <div class="study-pastdb-list">
         ${filtered.slice(0, 24).map((it) => {
           const isDone = solvedSet.has(it.id);
+          const isM1 = it.priorityTier === "M1_TOP60";
+          const ptsHtml = it.points ? `<span class="badge badge-neutral tabular">${it.points}점</span>` : "";
+          const m1Html = isM1 ? `<span class="badge badge-warn">M1</span>` : "";
           return `
             <div class="study-pastdb-row ${isDone ? "is-done" : ""}">
               <span class="badge ${isDone ? "badge-up" : "badge-neutral"} study-q-code">${it.id}</span>
+              ${m1Html}
+              ${ptsHtml}
               <span class="badge badge-info">${it.diff || "-"}</span>
               <div style="flex:1;min-width:0;">
                 <div style="font-weight:700;font-size:13.5px;">${it.topic}</div>
@@ -702,37 +776,54 @@ window.HSPC.StudyController = (function () {
 
     $("past-cat-sel").addEventListener("change", (e) => { pastFilterCat = e.target.value; renderUnitGrid(hooks.getState()); });
     $("past-diff-sel").addEventListener("change", (e) => { pastFilterDiff = e.target.value; renderUnitGrid(hooks.getState()); });
+    if ($("btn-past-m1-toggle")) {
+      $("btn-past-m1-toggle").addEventListener("click", () => {
+        pastFilterM1 = !pastFilterM1;
+        renderUnitGrid(hooks.getState());
+      });
+    }
     $("past-search-in").addEventListener("input", (e) => { pastSearch = e.target.value; renderUnitGrid(hooks.getState()); });
 
     const launchPast = (count) => {
       const pool = (unsolved.length >= count ? unsolved : filtered).slice(0, count);
       if (!pool.length) return;
-      startPastDbSession(pool, `${CAT_LABELS[pastFilterCat] || "기상학 기출"} ${pool.length}문항`, hooks.getState(), null);
+      ensurePastDbEnriched().finally(() => {
+        startPastDbSession(pool, `${CAT_LABELS[pastFilterCat] || "기상학 기출"} ${pool.length}문항`, hooks.getState(), null);
+      });
     };
     $("btn-past-start-10").addEventListener("click", () => launchPast(10));
     $("btn-past-start-20").addEventListener("click", () => launchPast(20));
     grid.querySelectorAll("[data-single-past]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const it = db.find((x) => x.id === btn.dataset.singlePast);
-        if (it) startPastDbSession([it], `[${it.id}] 기출 집중 학습`, hooks.getState(), null);
+        ensurePastDbEnriched().finally(() => {
+          const refreshedDb = window.HSPC.METEOROLOGY_PAST_DB || [];
+          const it = refreshedDb.find((x) => x.id === btn.dataset.singlePast);
+          if (it) startPastDbSession([it], `[${it.id}] 기출 집중 학습`, hooks.getState(), null);
+        });
       });
     });
   }
 
   function startPastDbSession(items, title, state, linkedUnit) {
+    const defaultRubric = [
+      "출제 주제의 핵심 정의 및 지배 방정식/관계식을 정확히 떠올렸는가?",
+      "핵심 키워드와 물리적 인과관계를 논리적으로 전개했는가?",
+      "관련 변수의 정의·단위·부호 조건을 빠짐없이 확인했는가?",
+      "비교 개념 또는 적용 한계점까지 답안에 포함했는가?"
+    ];
     const qs = items.map((it) => ({
       id: it.id,
       isPastDb: true,
       type: "essay",
-      q: `[${it.id} · ${it.mid || it.major}] (${it.type || "기출"} / 난이도 ${it.diff || "-"})\n\n주제: ${it.topic}\n\n핵심 수식·물리적 메커니즘·답안 전개 골자를 아래 에디터에 직접 작성해 보세요.`,
+      q: `[${it.id} · ${it.mid || it.major}] (${it.type || "기출"} / 난이도 ${it.diff || "-"}${it.points ? ` / ${it.points}점` : ""})\n\n주제: ${it.topic}\n\n핵심 수식·물리적 메커니즘·답안 전개 골자를 아래 에디터에 직접 작성해 보세요.`,
       answer: (it.kw || "핵심 개념 정리").replace(/\(키워드\)\s*/g, "• "),
       exp: `출제 단원: ${it.major} > ${it.mid}`,
-      rubric: [
-        "출제 주제의 핵심 정의 및 지배 방정식/관계식을 정확히 떠올렸는가?",
-        "핵심 키워드와 물리적 인과관계를 논리적으로 전개했는가?",
-        "관련 변수의 정의·단위·부호 조건을 빠짐없이 확인했는가?",
-        "비교 개념 또는 적용 한계점까지 답안에 포함했는가?"
-      ]
+      rubric: Array.isArray(it.rubric) && it.rubric.length ? it.rubric : defaultRubric,
+      keyFormulas: Array.isArray(it.keyFormulas) ? it.keyFormulas : [],
+      deductionTraps: Array.isArray(it.deductionTraps) ? it.deductionTraps : [],
+      modelAnswerOutline: it.modelAnswerOutline || "",
+      points: it.points || null,
+      priorityTier: it.priorityTier || ""
     }));
     session = {
       phase: "quiz",
@@ -1145,11 +1236,20 @@ window.HSPC.StudyController = (function () {
     (window.HSPC.METEOROLOGY_PAST_DB || []).forEach((it) => {
       if (ids.has(it.id)) {
         allQs.push({
-          id: it.id, isPastDb: true, type: "essay",
+          id: it.id,
+          isPastDb: true,
+          type: "essay",
           q: `[${it.id} · ${it.mid || it.major}] ${it.topic}`,
           answer: (it.kw || "").replace(/\(키워드\)\s*/g, "• "),
           exp: `출제 단원: ${it.major} > ${it.mid}`,
-          rubric: ["핵심 정의·방정식을 정확히 기술했는가?", "물리적 메커니즘과 변수를 빠짐없이 서술했는가?"]
+          rubric: Array.isArray(it.rubric) && it.rubric.length
+            ? it.rubric
+            : ["핵심 정의·방정식을 정확히 기술했는가?", "물리적 메커니즘과 변수를 빠짐없이 서술했는가?"],
+          keyFormulas: Array.isArray(it.keyFormulas) ? it.keyFormulas : [],
+          deductionTraps: Array.isArray(it.deductionTraps) ? it.deductionTraps : [],
+          modelAnswerOutline: it.modelAnswerOutline || "",
+          points: it.points || null,
+          priorityTier: it.priorityTier || ""
         });
       }
     });
@@ -1484,6 +1584,27 @@ window.HSPC.StudyController = (function () {
         "물리적 원리 및 메커니즘을 인과적으로 전개했는가?",
         "비교 개념 또는 적용 한계점을 언급했는가?"
       ];
+      const extFormulas = Array.isArray(cur.keyFormulas) ? cur.keyFormulas : [];
+      const extTraps = Array.isArray(cur.deductionTraps) ? cur.deductionTraps : [];
+      const extOutline = cur.modelAnswerOutline || "";
+      const extHtml = (extFormulas.length || extOutline || extTraps.length) ? `
+        <div class="study-rubric-ext">
+          ${extFormulas.length ? `
+            <div class="study-ext-sec">
+              <div class="study-ext-title">핵심 수식</div>
+              <div class="study-formula-chips">${extFormulas.map((f) => `<code class="study-formula-chip">${String(f).replace(/</g, "&lt;")}</code>`).join("")}</div>
+            </div>` : ""}
+          ${extOutline ? `
+            <div class="study-ext-sec">
+              <div class="study-ext-title">답안 전개 골자</div>
+              <div class="study-ext-outline">${String(extOutline).replace(/</g, "&lt;")}</div>
+            </div>` : ""}
+          ${extTraps.length ? `
+            <div class="study-ext-sec">
+              <div class="study-ext-title is-trap">감점 함정</div>
+              <ul class="study-trap-list">${extTraps.map((t) => `<li>${String(t).replace(/</g, "&lt;")}</li>`).join("")}</ul>
+            </div>` : ""}
+        </div>` : "";
       inputHtml = `
         <div style="margin-bottom:6px;font-size:12px;color:var(--text-muted);font-weight:700;">내 답안 골자 · 핵심 수식 작성 (A 방식)</div>
         <textarea class="study-essay-editor" id="study-essay-input" placeholder="1) 개념 정의&#10;2) 지배 방정식 및 변수 정의&#10;3) 핵심 물리 메커니즘&#10;4) 비교·한계점...">${session.essayDraft || ""}</textarea>
@@ -1491,9 +1612,10 @@ window.HSPC.StudyController = (function () {
           ? `<button class="btn btn-primary" id="btn-study-reveal" style="width:100%;height:42px;">작성 완료 → 모범 서브노트 대조 & 루브릭 채점</button>`
           : `
             <div class="study-recall-box">
-              <div style="font-size:12px;color:var(--primary);font-weight:700;margin-bottom:4px;">모범 답안 핵심 골자</div>
+              <div style="font-size:12px;color:var(--primary);font-weight:700;margin-bottom:4px;">모범 답안 핵심 골자${cur.points ? ` · ${cur.points}점` : ""}</div>
               <div style="font-size:14.5px;line-height:1.65;white-space:pre-line;">${cur.answer}</div>
             </div>
+            ${extHtml}
             <div class="study-rubric-box">
               <div style="font-size:12.5px;font-weight:700;color:var(--text-primary);margin-bottom:6px;">4항목 자가채점 루브릭 (충족한 항목을 체크하세요)</div>
               ${rubricItems.map((rb, ri) => `
@@ -1804,5 +1926,5 @@ window.HSPC.StudyController = (function () {
     }
   }
 
-  return { init, render };
+  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack };
 })();

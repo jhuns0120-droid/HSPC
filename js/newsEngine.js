@@ -244,6 +244,48 @@ window.HSPC.NewsEngine = (function () {
     });
   }
 
+  function calcDescStats(values) {
+    const arr = (Array.isArray(values) ? values : [])
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v))
+      .sort((a, b) => a - b);
+    const n = arr.length;
+    if (n === 0) return null;
+    const sum = arr.reduce((a, b) => a + b, 0);
+    const mean = sum / n;
+    const mid = Math.floor(n / 2);
+    const median = n % 2 === 1 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2;
+    const variance = arr.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / n;
+    const stdDev = Math.sqrt(variance);
+    return { n, mean, median, stdDev, min: arr[0], max: arr[n - 1] };
+  }
+
+  function pickExtremeCases(rows, valFn) {
+    const valid = (Array.isArray(rows) ? rows : [])
+      .map((row) => ({ date: String((row && (row.date || row.weekCode || row.closedAt || ""))).slice(0, 10), val: Number(valFn(row)), row }))
+      .filter((x) => Number.isFinite(x.val));
+    if (!valid.length) return { topCase: null, lowCase: null };
+    let topCase = valid[0];
+    let lowCase = valid[0];
+    for (let i = 1; i < valid.length; i++) {
+      if (valid[i].val > topCase.val) topCase = valid[i];
+      if (valid[i].val < lowCase.val) lowCase = valid[i];
+    }
+    return { topCase, lowCase };
+  }
+
+  function formatReportBodyFallback(sections) {
+    return (Array.isArray(sections) ? sections : [])
+      .map((s) => `${s.title}\n${s.text}`)
+      .join("\n\n");
+  }
+
+  function fmtStatsNum(st, digits = 0, unit = "") {
+    if (!st) return "표본 없음";
+    const f = (v) => (digits > 0 ? v.toFixed(digits) : Math.round(v).toLocaleString());
+    return `평균 ${f(st.mean)}${unit} · 중앙값 ${f(st.median)}${unit} · 표준편차 ${f(st.stdDev)}${unit}`;
+  }
+
   function pearsonR(xs, ys) {
     const n = Math.min(xs.length, ys.length);
     if (n < 7) return null;
@@ -289,7 +331,7 @@ window.HSPC.NewsEngine = (function () {
     if (recs.length < 7) return null;
     let emitted = null;
 
-    // 모듈 1: sleep-rnd-corr (수면 ↔ R&D 순공 상관계수 & 7~9h 격차)
+    // 모듈 1: sleep-rnd-corr (수면 ↔ R&D 순공 상관·구간 비교, 최근 28일)
     if (!emitted && cooldownOk("sleep-rnd-corr")) {
       const win = recs.slice(-28).filter((r) => Number(r.actuals?.infra?.totalSleepMinutes || 0) > 0 && r.actuals?.rnd?.studyMinutes != null);
       if (win.length >= 7) {
@@ -298,11 +340,33 @@ window.HSPC.NewsEngine = (function () {
         const r = pearsonR(xs, ys);
         const opt = win.filter((d) => Number(d.actuals.infra.totalSleepMinutes) >= 420 && Number(d.actuals.infra.totalSleepMinutes) <= 540);
         const off = win.filter((d) => Number(d.actuals.infra.totalSleepMinutes) < 420 || Number(d.actuals.infra.totalSleepMinutes) > 540);
-        const optAvg = opt.length ? opt.reduce((s, d) => s + Number(d.actuals.rnd.studyMinutes), 0) / opt.length : 0;
-        const offAvg = off.length ? off.reduce((s, d) => s + Number(d.actuals.rnd.studyMinutes), 0) / off.length : 0;
+        const optSt = calcDescStats(opt.map((d) => d.actuals.rnd.studyMinutes));
+        const offSt = calcDescStats(off.map((d) => d.actuals.rnd.studyMinutes));
+        const optAvg = optSt ? optSt.mean : 0;
+        const offAvg = offSt ? offSt.mean : 0;
         const gap = Math.round(optAvg - offAvg);
         if ((r !== null && Math.abs(r) >= 0.35) || (opt.length && off.length && Math.abs(gap) >= 45)) {
           const isBull = gap >= 0;
+          const period = `${win[0].date}~${win[win.length - 1].date}`;
+          const { topCase, lowCase } = pickExtremeCases(win, (d) => d.actuals.rnd.studyMinutes);
+          const sections = [
+            {
+              title: "① 핵심 발견",
+              text: `최근 ${win.length}일 기준 수면시간과 R&D 순공시간의 상관계수는 ${r !== null ? r.toFixed(2) : "N/A"}로 관측되었으며, 7~9시간 적정 수면 구간이 이탈 구간 대비 일평균 ${gap >= 0 ? "+" : ""}${gap}분의 순공 격차를 기록했습니다.`
+            },
+            {
+              title: "② 분석 표본 및 기준",
+              text: `분석 기간은 ${period}, 유효 표본은 수면·순공이 동시 기록된 ${win.length}일(n=${win.length})입니다. 적정 수면군(420~540분, n1=${opt.length}일)과 이탈군(<420분 또는 >540분, n2=${off.length}일)으로 분할해 비교했습니다.`
+            },
+            {
+              title: "③ 세부 수치 근거 및 메커니즘",
+              text: `적정 수면군은 ${fmtStatsNum(optSt, 0, "분")}인 반면, 이탈군은 ${fmtStatsNum(offSt, 0, "분")}으로 집계되었습니다. 고점 사례는 ${topCase ? `${topCase.date}(순공 ${Math.round(topCase.val)}분 · 수면 ${(Number(topCase.row.actuals.infra.totalSleepMinutes) / 60).toFixed(1)}h)` : "-"}, 저점 사례는 ${lowCase ? `${lowCase.date}(순공 ${Math.round(lowCase.val)}분 · 수면 ${(Number(lowCase.row.actuals.infra.totalSleepMinutes) / 60).toFixed(1)}h)` : "-"}입니다. 수면 부족·과수면이 동시에 인지 피로 및 기상 지연으로 이어져 오전 공부 블럭 산출 변동성을 키운 것으로 해석됩니다.`
+            },
+            {
+              title: "④ 실행 시사점",
+              text: `당면 레버는 취침 시각 고정으로 총 수면시간을 7.0~8.5시간 밴드에 안착시키는 것입니다. 이탈일 발생 다음날은 무리한 고강도 단원보다 복습 위주로 배치해 순공 하방 편차를 축소하는 전략이 유효합니다.`
+            }
+          ];
           emitted = {
             eventKey: `stats-${todayStr}-sleep-rnd-corr`,
             date: todayStr,
@@ -311,7 +375,15 @@ window.HSPC.NewsEngine = (function () {
             impact: isBull ? "bull" : "bear",
             catalystWeight: isBull ? 2.0 : -2.0,
             headline: `[통계 분석] 최근 ${win.length}일 수면-순공 상관계수 ${r !== null ? r.toFixed(2) : "N/A"} · 적정수면 격차 ${gap >= 0 ? "+" : ""}${gap}분`,
-            summary: `7~9시간 적정 수면일(${opt.length}일 평균 ${Math.round(optAvg)}분)과 이탈일(${off.length}일 평균 ${Math.round(offAvg)}분)의 R&D 순공 산출량 격차를 포착했습니다.`,
+            summary: `7~9시간 적정 수면일(${opt.length}일 평균 ${Math.round(optAvg)}분)과 이탈일(${off.length}일 평균 ${Math.round(offAvg)}분)의 R&D 순공 격차를 포착했습니다.`,
+            statStrip: [
+              { label: "표본", value: `n=${win.length}` },
+              { label: "상관 r", value: r !== null ? r.toFixed(2) : "N/A" },
+              { label: "격차 Δ", value: `${gap >= 0 ? "+" : ""}${gap}분` },
+              { label: "기간", value: `${win.length}일` }
+            ],
+            reportSections: sections,
+            body: formatReportBodyFallback(sections),
             strengths: isBull ? ["최적 수면 밴드 안착 시 집중력 탄력 상승 확인"] : [],
             weaknesses: !isBull ? ["수면 불균형 구간에서 학습 효율 저하 징후"] : []
           };
@@ -325,9 +397,33 @@ window.HSPC.NewsEngine = (function () {
       if (win.length >= 7) {
         const hi = win.filter((r) => Number(r.actuals.healthcare.proteinG) >= 120);
         const lo = win.filter((r) => Number(r.actuals.healthcare.proteinG) < 120);
-        const hiAvg = hi.length ? hi.reduce((s, r) => s + Number(r.actuals.healthcare.volumeKg || 0), 0) / hi.length : 0;
-        const loAvg = lo.length ? lo.reduce((s, r) => s + Number(r.actuals.healthcare.volumeKg || 0), 0) / lo.length : 0;
+        const hiSt = calcDescStats(hi.map((r) => r.actuals.healthcare.volumeKg || 0));
+        const loSt = calcDescStats(lo.map((r) => r.actuals.healthcare.volumeKg || 0));
+        const hiAvg = hiSt ? hiSt.mean : 0;
+        const loAvg = loSt ? loSt.mean : 0;
+        const gapKg = Math.round(hiAvg - loAvg);
+        const pvR = pearsonR(win.map((r) => Number(r.actuals.healthcare.proteinG)), win.map((r) => Number(r.actuals.healthcare.volumeKg || 0)));
         const bull = hiAvg >= loAvg && hi.length >= lo.length;
+        const period = `${win[0].date}~${win[win.length - 1].date}`;
+        const { topCase, lowCase } = pickExtremeCases(win, (d) => d.actuals.healthcare.volumeKg || 0);
+        const sections = [
+          {
+            title: "① 핵심 발견",
+            text: `단백질 120g 이상 준수일의 평균 훈련 볼륨은 ${Math.round(hiAvg).toLocaleString()}kg으로 미달일 대비 ${gapKg >= 0 ? "+" : ""}${gapKg.toLocaleString()}kg 차이를 보였으며, 단백질-볼륨 상관계수는 ${pvR !== null ? pvR.toFixed(2) : "N/A"}로 산출되었습니다.`
+          },
+          {
+            title: "② 분석 표본 및 기준",
+            text: `최근 14일 창(${period}) 중 운동과 단백질이 동시 기록된 유효 표본 ${win.length}일(n=${win.length})을 대상으로 고단백군(≥120g, n1=${hi.length}일)과 저단백군(<120g, n2=${lo.length}일)으로 분할했습니다.`
+          },
+          {
+            title: "③ 세부 수치 근거 및 메커니즘",
+            text: `고단백군은 ${fmtStatsNum(hiSt, 0, "kg")}, 저단백군은 ${fmtStatsNum(loSt, 0, "kg")}으로 집계되었습니다. 최고 볼륨일은 ${topCase ? `${topCase.date}(${Math.round(topCase.val).toLocaleString()}kg · 단백질 ${Math.round(topCase.row.actuals.healthcare.proteinG)}g)` : "-"}, 최저 볼륨일은 ${lowCase ? `${lowCase.date}(${Math.round(lowCase.val).toLocaleString()}kg · 단백질 ${Math.round(lowCase.row.actuals.healthcare.proteinG)}g)` : "-"}입니다. 충분한 아미노산 가용성이 근손상 회복 속도와 반복 수행 능력을 방어하는 하방 경직성 요인으로 작용합니다.`
+          },
+          {
+            title: "④ 실행 시사점",
+            text: `운동일과 전일 모두 단백질 120g 하한선(기상 프로틴 스무디·식사 합산)을 먼저 확보하세요. 120g 미달이 누적되면 고중량 TOP 세트 시도 전 백오프 볼륨을 10~15% 보수적으로 조절해 부상 리스크를 낮추는 것이 합리적입니다.`
+          }
+        ];
         emitted = {
           eventKey: `stats-${todayStr}-protein-vol-elast`,
           date: todayStr,
@@ -337,6 +433,14 @@ window.HSPC.NewsEngine = (function () {
           catalystWeight: bull ? 1.8 : 0,
           headline: `[통계 분석] 단백질 120g+ 준수일 평균 운동 볼륨 ${Math.round(hiAvg).toLocaleString()}kg`,
           summary: `최근 14일 기준 고단백 구간(${hi.length}일)과 미달 구간(${lo.length}일 평균 ${Math.round(loAvg).toLocaleString()}kg)의 수행 볼륨 차이를 분석했습니다.`,
+          statStrip: [
+            { label: "표본", value: `n=${win.length}` },
+            { label: "상관 r", value: pvR !== null ? pvR.toFixed(2) : "N/A" },
+            { label: "격차 Δ", value: `${gapKg >= 0 ? "+" : ""}${gapKg.toLocaleString()}kg` },
+            { label: "고단백", value: `${hi.length}/${win.length}일` }
+          ],
+          reportSections: sections,
+          body: formatReportBodyFallback(sections),
           strengths: bull ? ["충분한 단백질 공급으로 훈련 볼륨 하방 경직성 확보"] : [],
           weaknesses: lo.length > 0 ? [`단백질 120g 미달 ${lo.length}일 발생 — 근회복 점검`] : []
         };
@@ -345,11 +449,41 @@ window.HSPC.NewsEngine = (function () {
 
     // 모듈 3: implicit-val-narrative (정성 시장 평가 내러티브 — 목표 PER/적정 주가 숫자 비노출!)
     if (!emitted && cooldownOk("implicit-val-narrative") && window.HSPC.Engine && typeof window.HSPC.Engine.evaluateImplicitConsensus === "function") {
-      const histLen = (state.weeklyEarningsHistory || []).length;
+      const histAll = (state.weeklyEarningsHistory || []).slice().sort((a, b) => String(a.closedAt || "").localeCompare(String(b.closedAt || "")));
+      const histLen = histAll.length;
       if (histLen >= 3) {
         const ic = window.HSPC.Engine.evaluateImplicitConsensus(state);
         const bull = !ic.hardBrake && ic.qualityScore > 0.15;
         const bear = ic.hardBrake || ic.qualityScore < -0.2;
+        const opmRows = histAll.map((w) => {
+          const rev = Number(w?.incomeStatement?.revenue || 0);
+          const op = Number(w?.incomeStatement?.operatingProfit || 0);
+          return { date: String(w.weekCode || w.closedAt || "").slice(0, 10), opm: rev > 0 ? (op / rev) * 100 : 0, net: Number(w?.incomeStatement?.netIncome || 0) };
+        });
+        const opmSt = calcDescStats(opmRows.map((x) => x.opm));
+        const posWeeks = opmRows.filter((x) => x.net > 0).length;
+        const hiW = opmRows.filter((x) => x.opm >= 15);
+        const loW = opmRows.filter((x) => x.opm < 15);
+        const { topCase, lowCase } = pickExtremeCases(opmRows, (x) => x.opm);
+        const qLabel = ic.hardBrake ? "하드브레이크 주의" : (bull ? "개선 우세" : (bear ? "둔화 경보" : "중립 균형"));
+        const sections = [
+          {
+            title: "① 핵심 발견",
+            text: `누적 ${histLen}주 확정 실적 기준 영업이익률과 이익 일관성은 '${qLabel}' 국면으로 판정되었습니다. 품질 점수(${Number(ic.qualityScore || 0).toFixed(2)})와 흑자 유지 비율(${posWeeks}/${histLen}주)을 종합할 때 ${bull ? "점진적 재평가 여건이 우호적" : bear ? "수익성 방어와 변동성 관리가 최우선" : "차기 가이던스 달성 여부가 방향성을 결정할 구간"}입니다.`
+          },
+          {
+            title: "② 분석 표본 및 기준",
+            text: `확정 완료된 주간 실적 ${histLen}주(n=${histLen})를 대상으로 영업이익률 15% 이상 고마진 주간(n1=${hiW.length}주)과 15% 미만 저마진·하드브레이크 구간(n2=${loW.length}주)을 비교했습니다. 적정 가치 배수 수치는 배제하고 실적 품질 통계만 사용했습니다.`
+          },
+          {
+            title: "③ 세부 수치 근거 및 메커니즘",
+            text: `영업이익률 분포는 ${fmtStatsNum(opmSt, 1, "%")}이며, 최고 마진 주간은 ${topCase ? `${topCase.date}(${topCase.val.toFixed(1)}%)` : "-"}, 최저 마진 주간은 ${lowCase ? `${lowCase.date}(${lowCase.val.toFixed(1)}%)` : "-"}입니다. 연속 흑자 체력이 유지될수록 단기 노이즈보다 핵심 매출원의 이익 안정성이 시장 신뢰를 강화하는 방향으로 작동합니다.`
+          },
+          {
+            title: "④ 실행 시사점",
+            text: `차주 실적에서는 매출 외형 확대보다 영업이익률 하방 지지(${ic.hardBrake ? "적자 전환 및 마진 급락 구간 탈출" : "15% 이상 안정권 유지"})에 초점을 맞추세요. 주간 순공·운동 루틴과 변동지출 상한선 동시 준수가 이익 일관성을 높이는 직접 레버입니다.`
+          }
+        ];
         emitted = {
           eventKey: `stats-${todayStr}-implicit-val-narrative`,
           date: todayStr,
@@ -363,10 +497,18 @@ window.HSPC.NewsEngine = (function () {
               ? "[통계 분석] 최근 마진 둔화 경보… 수익성 방어가 최우선 과제"
               : "[통계 분석] 실적 일관성 중립 구간… 차기 가이던스 실행력 주목",
           summary: bull
-            ? "최근 4주 영업이익률과 흑자 일관성이 시장 기대를 상회하며 점진적 멀티플 정상화 여건이 형성되고 있습니다."
+            ? "최근 누적 영업이익률과 흑자 일관성이 시장 기대를 상회하며 점진적 재평가 여건이 형성되고 있습니다."
             : bear
-              ? "최근 수익성 둔화로 인해 단기 상승 탄력이 제한되는 방어 구간입니다. 핵심 사업부 실행력 회복이 필요합니다."
+              ? "최근 수익성 둔화로 단기 상승 탄력이 제한되는 방어 구간입니다. 핵심 사업부 실행력 회복이 필요합니다."
               : "이익의 질과 변동성이 균형을 이루고 있어 추가 어닝 서프라이즈 여부가 방향성을 결정할 전망입니다.",
+          statStrip: [
+            { label: "표본", value: `n=${histLen}주` },
+            { label: "흑자 주간", value: `${posWeeks}/${histLen}주` },
+            { label: "평균 OPM", value: opmSt ? `${opmSt.mean.toFixed(1)}%` : "-" },
+            { label: "품질 지수", value: Number(ic.qualityScore || 0).toFixed(2) }
+          ],
+          reportSections: sections,
+          body: formatReportBodyFallback(sections),
           strengths: bull ? ["연속 흑자 체력 및 수익성 안정세 유지"] : [],
           weaknesses: bear ? ["영업이익률 회복 및 변동지출 관리 강화 필요"] : []
         };
@@ -387,11 +529,33 @@ window.HSPC.NewsEngine = (function () {
         });
         const ranked = Object.entries(byDow)
           .filter(([, arr]) => arr.length >= 2)
-          .map(([k, arr]) => ({ k, avg: arr.reduce((a, b) => a + b, 0) / arr.length }))
+          .map(([k, arr]) => ({ k, st: calcDescStats(arr), avg: arr.reduce((a, b) => a + b, 0) / arr.length }))
           .sort((a, b) => b.avg - a.avg);
         if (ranked.length >= 2) {
           const top = ranked[0];
           const bot = ranked[ranked.length - 1];
+          const allSt = calcDescStats(win.map((r) => r.actuals.rnd.studyMinutes || 0));
+          const gapMin = Math.round(top.avg - bot.avg);
+          const period = `${win[0].date}~${win[win.length - 1].date}`;
+          const { topCase, lowCase } = pickExtremeCases(win, (d) => d.actuals.rnd.studyMinutes || 0);
+          const sections = [
+            {
+              title: "① 핵심 발견",
+              text: `최근 ${win.length}일 요일별 분석 결과 순공 최고 효율 요일은 ${top.k}요일(평균 ${Math.round(top.avg)}분), 최저 요일은 ${bot.k}요일(평균 ${Math.round(bot.avg)}분)로 요일 간 ${gapMin}분의 격차가 확인되었습니다.`
+            },
+            {
+              title: "② 분석 표본 및 기준",
+              text: `분석 기간은 ${period}(n=${win.length}일)이며, 최소 2회 이상 관측된 요일만 순위화해 최우수군(${top.k}요일, n1=${top.st.n}일)과 최저군(${bot.k}요일, n2=${bot.st.n}일)을 전체 평균(${allSt ? Math.round(allSt.mean) : 0}분)과 대조했습니다.`
+            },
+            {
+              title: "③ 세부 수치 근거 및 메커니즘",
+              text: `${top.k}요일 분포는 ${fmtStatsNum(top.st, 0, "분")}, ${bot.k}요일 분포는 ${fmtStatsNum(bot.st, 0, "분")}입니다. 전체 기간 고점 학습일은 ${topCase ? `${topCase.date}(${Math.round(topCase.val)}분)` : "-"}, 저점 학습일은 ${lowCase ? `${lowCase.date}(${Math.round(lowCase.val)}분)` : "-"}로 관측되었습니다. 일정 밀집도와 전일 피로 누적 여부가 특정 요일 산출 편차의 핵심 메커니즘으로 작용합니다.`
+            },
+            {
+              title: "④ 실행 시사점",
+              text: `${top.k}요일의 고집중 타임블럭 배치를 표준 템플릿으로 고정하고, ${bot.k}요일에는 120분 대형 과업 대신 25~60분 단위 단기 복습·기출 풀이를 배치해 주간 평균 저점을 끌어올리는 조정이 유효합니다.`
+            }
+          ];
           emitted = {
             eventKey: `stats-${todayStr}-dow-efficiency`,
             date: todayStr,
@@ -399,8 +563,16 @@ window.HSPC.NewsEngine = (function () {
             outlet: "HSPC 퀀트랩",
             impact: "neutral",
             catalystWeight: 0,
-            headline: `[통계 분석] 최근 28일 순공 최고 효율 요일은 ${top.k}요일 (평균 ${Math.round(top.avg)}분)`,
-            summary: `최고 요일(${top.k}: ${Math.round(top.avg)}분)과 최저 요일(${bot.k}: ${Math.round(bot.avg)}분)의 격차가 ${Math.round(top.avg - bot.avg)}분으로 집계되었습니다.`,
+            headline: `[통계 분석] 최근 ${win.length}일 순공 최고 효율 요일은 ${top.k}요일 (평균 ${Math.round(top.avg)}분)`,
+            summary: `최고 요일(${top.k}: ${Math.round(top.avg)}분)과 최저 요일(${bot.k}: ${Math.round(bot.avg)}분)의 격차가 ${gapMin}분으로 집계되었습니다.`,
+            statStrip: [
+              { label: "표본", value: `n=${win.length}` },
+              { label: "최고 요일", value: `${top.k} ${Math.round(top.avg)}분` },
+              { label: "최저 요일", value: `${bot.k} ${Math.round(bot.avg)}분` },
+              { label: "격차 Δ", value: `${gapMin}분` }
+            ],
+            reportSections: sections,
+            body: formatReportBodyFallback(sections),
             strengths: [`${top.k}요일 고집중 루틴 패턴 재현 권장`],
             weaknesses: [`${bot.k}요일 일정 밀집·피로도 점검 필요`]
           };
@@ -412,10 +584,34 @@ window.HSPC.NewsEngine = (function () {
     if (!emitted && cooldownOk("expense-cashflow-trend")) {
       const win = recs.slice(-28);
       if (win.length >= 14) {
-        const expSum = win.reduce((s, r) => s + Math.max(0, Number(r.actuals?.finance?.expense || 0)), 0);
+        const expVals = win.map((r) => Math.max(0, Number(r.actuals?.finance?.expense || 0)));
+        const expSt = calcDescStats(expVals);
+        const expSum = expVals.reduce((a, b) => a + b, 0);
         const incSum = win.reduce((s, r) => s + Math.max(0, Number(r.actuals?.finance?.income || 0)), 0);
         const weeklyExp = Math.round((expSum / win.length) * 7);
+        const netCf = Math.round(incSum - expSum);
+        const limitGap = weeklyExp - 100000;
         const bull = incSum >= expSum && weeklyExp <= 100000;
+        const period = `${win[0].date}~${win[win.length - 1].date}`;
+        const { topCase, lowCase } = pickExtremeCases(win, (r) => Math.max(0, Number(r.actuals?.finance?.expense || 0)));
+        const sections = [
+          {
+            title: "① 핵심 발견",
+            text: `최근 ${win.length}일 기준 주간 환산 변동지출은 ${weeklyExp.toLocaleString()}원으로 주간 한도(100,000원) 대비 ${limitGap >= 0 ? "+" : ""}${limitGap.toLocaleString()}원이며, 누적 순현금흐름은 ${netCf >= 0 ? "+" : ""}${netCf.toLocaleString()}원(${incSum >= expSum ? "Net-Zero 방어" : "주의"})입니다.`
+          },
+          {
+            title: "② 분석 표본 및 기준",
+            text: `분석 기간은 ${period}(n=${win.length}일)입니다. 자동적립(월 72만원) 항목을 제외한 일별 순수 변동지출과 수입 합계를 기준으로 주간 환산치(일평균×7)와 한도(100,000원/주) 괴리를 산출했습니다.`
+          },
+          {
+            title: "③ 세부 수치 근거 및 메커니즘",
+            text: `일별 변동지출 분포는 ${fmtStatsNum(expSt, 0, "원")}이며, 누적 수입 ${Math.round(incSum).toLocaleString()}원 대 지출 ${Math.round(expSum).toLocaleString()}원으로 집계되었습니다. 최고 지출일은 ${topCase ? `${topCase.date}(${Math.round(topCase.val).toLocaleString()}원)` : "-"}, 최저 지출일은 ${lowCase ? `${lowCase.date}(${Math.round(lowCase.val).toLocaleString()}원)` : "-"}입니다. 소수 피크 소비일이 평균과 표준편차를 끌어올려 주간 한도 초과를 유발하는 구조가 확인됩니다.`
+          },
+          {
+            title: "④ 실행 시사점",
+            text: `주간 100,000원 한도 방어를 위해 일 변동지출 상한 기준을 약 14,000원 내외로 설정하고, ${weeklyExp > 100000 ? "고지출 다음날은 무지출 데이로 평균을 즉시 상쇄" : "현재 지출 규율을 유지하며 유휴 현금 12% 가드레일을 병행 점검"}하세요.`
+          }
+        ];
         emitted = {
           eventKey: `stats-${todayStr}-expense-cashflow-trend`,
           date: todayStr,
@@ -424,7 +620,15 @@ window.HSPC.NewsEngine = (function () {
           impact: bull ? "bull" : (weeklyExp > 130000 ? "bear" : "neutral"),
           catalystWeight: bull ? 1.6 : (weeklyExp > 130000 ? -1.8 : 0),
           headline: `[통계 분석] 4주 평균 주간 변동지출 ${weeklyExp.toLocaleString()}원 · Net-Zero ${incSum >= expSum ? "방어" : "주의"}`,
-          summary: `자동적립(72만) 제외 변동지출 이동평균 기준 최근 28일 순현금흐름은 ${(incSum - expSum).toLocaleString()}원입니다.`,
+          summary: `자동적립(72만) 제외 변동지출 이동평균 기준 최근 ${win.length}일 순현금흐름은 ${netCf >= 0 ? "+" : ""}${netCf.toLocaleString()}원입니다.`,
+          statStrip: [
+            { label: "표본", value: `n=${win.length}` },
+            { label: "주간 지출", value: `${weeklyExp.toLocaleString()}원` },
+            { label: "한도 Δ", value: `${limitGap >= 0 ? "+" : ""}${limitGap.toLocaleString()}원` },
+            { label: "순현금", value: `${netCf >= 0 ? "+" : ""}${netCf.toLocaleString()}원` }
+          ],
+          reportSections: sections,
+          body: formatReportBodyFallback(sections),
           strengths: bull ? ["주간 지출 한도(10만원) 내 안정적 현금 규율"] : [],
           weaknesses: weeklyExp > 100000 ? ["변동지출 상한선 초과 구간 — 소비 다이어트 점검"] : []
         };
@@ -545,7 +749,9 @@ window.HSPC.NewsEngine = (function () {
     const cols = Array.isArray(state.agentColumns) ? state.agentColumns.map((c) => Object.assign({
       category: "column",
       outlet: c.author || "에이전트",
-      summary: c.body || "",
+      summary: c.summary || c.body || "",
+      statStrip: Array.isArray(c.statStrip) ? c.statStrip : [],
+      reportSections: Array.isArray(c.reportSections) ? c.reportSections : [],
       strengths: Array.isArray(c.highlights) ? c.highlights : (Array.isArray(c.strengths) ? c.strengths : []),
       weaknesses: Array.isArray(c.risks) ? c.risks : (Array.isArray(c.weaknesses) ? c.weaknesses : [])
     }, c, {
@@ -579,6 +785,25 @@ window.HSPC.NewsEngine = (function () {
       const isOpen = callbacks.expandedId === n.id;
       const stList = Array.isArray(n.strengths) ? n.strengths : [];
       const wkList = Array.isArray(n.weaknesses) ? n.weaknesses : [];
+      const stripArr = Array.isArray(n.statStrip) ? n.statStrip : [];
+      const secArr = Array.isArray(n.reportSections) ? n.reportSections : [];
+      const bodyParagraphs = (!secArr.length && n.body)
+        ? String(n.body).split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+        : [];
+      const expandedStripHtml = isOpen && stripArr.length ? `
+        <div class="news-stat-strip">
+          ${stripArr.map((sc) => `<div class="news-stat-chip"><span>${escapeHtml(sc.label)}</span><strong class="tabular">${escapeHtml(sc.value)}</strong></div>`).join("")}
+        </div>` : "";
+      const expandedReportHtml = isOpen && (secArr.length || bodyParagraphs.length) ? `
+        <div class="news-report-body">
+          ${secArr.length
+            ? secArr.map((sec) => `
+              <div class="news-report-sec">
+                <div class="news-report-sec-title">${escapeHtml(sec.title)}</div>
+                <p class="news-report-sec-text">${escapeHtml(sec.text)}</p>
+              </div>`).join("")
+            : bodyParagraphs.map((p) => `<p class="news-report-sec-text">${escapeHtml(p)}</p>`).join("")}
+        </div>` : "";
       return `
         <article class="news-card ${n.read ? "" : "is-unread"} ${isOpen ? "is-open" : ""}" data-news-id="${n.id}">
           <div class="news-card-head">
@@ -590,7 +815,9 @@ window.HSPC.NewsEngine = (function () {
             <span class="page-subtitle tabular">${n.date || ""}</span>
           </div>
           <h3 class="news-headline">${escapeHtml(n.headline)}</h3>
-          <p class="news-summary">${escapeHtml(n.summary)}</p>
+          <p class="news-summary">${escapeHtml(n.summary || "")}</p>
+          ${expandedStripHtml}
+          ${expandedReportHtml}
           ${isOpen && (stList.length || wkList.length) ? `
             <div class="news-diag-grid">
               <div class="news-diag-box is-good">
@@ -618,6 +845,8 @@ window.HSPC.NewsEngine = (function () {
     publishFromBondAction,
     checkAndPublishAutoEvents,
     generateMultivariateStatsArticle,
+    calcDescStats,
+    pickExtremeCases,
     getUnreadCount,
     renderNewsView
   };

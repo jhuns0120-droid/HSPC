@@ -504,6 +504,8 @@ window.HSPC.createDefaultWorkoutState = function () {
     history: [],
     restDays: [],
     activeSession: null,
+    syncSameValueSets: true,
+    syncSameValueSetsUpdatedAt: 0,
     ntfyTopic: "",
     injuryCount: 0
   };

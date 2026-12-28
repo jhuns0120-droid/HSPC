@@ -4,7 +4,7 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261228-094035";
+const CACHE_NAME = "hspc-shell-20261228-124731";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
 const NET_TIMEOUT_MS = 6000;
@@ -61,7 +61,9 @@ const OPTIONAL_DATA_URLS = [
   "./js/subnotesPhysCh2.js",
   "./js/subnotesPhysCh3.js",
   "./js/subnotesPhysCh4.js",
-  "./js/subnotesPhysExams.js"
+  "./js/subnotesPhysExams.js",
+  "./data/teacherPastDb.json",
+  "./data/level5Rubrics.json"
 ];
 
 self.addEventListener("install", (event) => {
