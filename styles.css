@@ -7802,3 +7802,291 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
     padding: 6px 8px;
   }
 }
+
+/* ============================================================
+ * v10.0.6 실적발표 풀와이드 · 인바디 21개 그리드 · 멀티라인 textarea · UX
+ * ============================================================ */
+.rep-card-header {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rep-header-actions {
+  gap: 6px;
+}
+.rep-header-actions select {
+  width: auto;
+  min-width: 140px;
+  height: 34px;
+  font-size: 13px;
+}
+.rep-top-bar {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.3fr) minmax(130px, 1fr) minmax(140px, 1.2fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.rep-top-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rep-top-field label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rep-top-field select,
+.rep-top-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  font-size: 13px;
+}
+.rep-inbody-card {
+  border-radius: 12px;
+  padding: 12px;
+}
+.rep-ib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rep-ib-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.rep-ib-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rep-ib-date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rep-ib-date-wrap label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.rep-ib-date-wrap input {
+  height: 32px;
+  font-size: 13px;
+  width: auto;
+}
+.rep-ib-group {
+  margin-top: 8px;
+}
+.rep-ib-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--brand-crimson);
+  margin-bottom: 4px;
+}
+.rep-ib-grid {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.rep-ib-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rep-ib-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.rep-ib-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rep-ib-grid .field {
+  margin-bottom: 0;
+  min-width: 0;
+}
+.rep-ib-grid .field label {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rep-ib-grid .field input {
+  height: 34px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+}
+.rep-ib-unavail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.rep-media-details {
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.rep-media-summary {
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-primary);
+}
+.rep-media-summary::-webkit-details-marker { display: none; }
+.rep-media-summary::after {
+  content: "▾";
+  font-size: 12px;
+  color: var(--text-muted);
+  transition: transform 0.16s ease-out;
+}
+.rep-media-details[open] .rep-media-summary::after {
+  transform: rotate(180deg);
+}
+.rep-cmt-textarea {
+  width: 100%;
+  min-height: 58px;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-wrap: pretty;
+  word-break: keep-all;
+}
+.rep-linked-market-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.rep-action-bar {
+  margin-top: 6px;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+/* 인바디 21개 세부 수치 · Δ 요약 테이블 (성과 탭 & 실적발표 이력 공용) */
+.ib-detail-mount {
+  margin-top: 12px;
+  min-width: 0;
+}
+.ib-detail-wrap {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  min-width: 0;
+}
+.ib-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.ib-detail-group + .ib-detail-group {
+  margin-top: 8px;
+}
+.ib-detail-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-crimson);
+  margin-bottom: 4px;
+}
+.ib-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ib-detail-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ib-detail-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ib-detail-val {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.ib-delta {
+  font-size: 10px;
+  font-weight: 700;
+}
+.ib-delta.is-good { color: var(--good); }
+.ib-delta.is-warn { color: var(--krx-up); }
+.ib-delta.is-flat { color: var(--text-muted); }
+.ir-ib-detail {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+}
+.ir-ib-detail summary {
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+.pt-w-group.is-drag-over {
+  outline: 2px dashed var(--brand-crimson);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .rep-top-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rep-top-label-field {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 640px) {
+  .rep-ib-grid.cols-4,
+  .rep-ib-grid.cols-5,
+  .rep-ib-grid.cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ib-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .rep-cmt-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .rep-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .rep-header-actions select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}

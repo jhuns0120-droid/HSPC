@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="styles.css?v=10.0.5" />
+  <link rel="stylesheet" href="styles.css?v=10.0.6" />
 </head>
 <body>
   <div class="app-shell">
@@ -26,7 +26,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
             </span>
             <div class="brand-title">HSPC</div>
-            <span class="brand-version" id="app-version-badge">v10.0.5</span>
+            <span class="brand-version" id="app-version-badge">v10.0.6</span>
           </div>
         </div>
         <nav class="nav-list" id="main-nav">
@@ -488,6 +488,7 @@
                 <div class="chart-frame"><canvas id="perf-ib-fatpct"></canvas></div>
                 <div class="chart-frame"><canvas id="perf-ib-fatkg"></canvas></div>
               </div>
+              <div id="perf-ib-detail-table" class="ib-detail-mount"></div>
             </div>
           </div>
 
@@ -640,23 +641,27 @@
 
       <!-- VIEW 6: 실적 · 리포트 -->
       <section class="view-section" id="view-reports">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-header"><h2 class="card-title">실적발표 발행</h2></div>
-            <!-- 대상 주차 선택 & 7일 마감 체크 스트립 (51W 준비 현황) -->
-            <div class="rep-readiness-bar" id="rep-readiness-bar">
-              <div class="rep-readiness-head">
-                <div class="rep-readiness-select-wrap">
-                  <label for="rep-target-week">대상 주차</label>
-                  <select id="rep-target-week"></select>
-                </div>
-                <span class="badge badge-neutral" id="rep-target-status-badge">발행 대기</span>
-              </div>
-              <div class="rep-week-strip" id="rep-week-days-strip"></div>
+        <div class="card">
+          <div class="card-header rep-card-header">
+            <h2 class="card-title">실적발표 발행</h2>
+            <div class="btn-row rep-header-actions">
+              <select id="rep-broker-mode" aria-label="리포트 복사 유형">
+                <option value="consensus">D-1 증권가 예상치</option>
+                <option value="close">일일 장 마감 리포트</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="btn-copy-close-report">리포트 복사</button>
             </div>
-            <div class="field-row">
-              <div class="field">
-                <label>공시 구분</label>
+          </div>
+
+          <!-- 1줄 컴팩트 헤더: 대상 주차 · 공시 구분 · 공시 라벨 · 상태 배지 -->
+          <div class="rep-readiness-bar" id="rep-readiness-bar">
+            <div class="rep-top-bar">
+              <div class="rep-top-field">
+                <label for="rep-target-week">주차</label>
+                <select id="rep-target-week"></select>
+              </div>
+              <div class="rep-top-field">
+                <label for="rep-period-type">구분</label>
                 <select id="rep-period-type">
                   <option value="주간">주간 실적발표</option>
                   <option value="인바디">인바디 실적발표</option>
@@ -665,132 +670,172 @@
                   <option value="연간">연간 실적발표</option>
                 </select>
               </div>
-              <div class="field"><label>공시 라벨</label><input type="text" id="rep-label" placeholder="자동 설정" /></div>
-            </div>
-
-            <!-- 인바디 실적발표 선택 시 신규 측정치 입력란 -->
-            <div class="subcard" id="rep-inbody-inputs" style="display:none;margin-bottom:10px;">
-              <h3>인바디 측정치 입력</h3>
-              <div class="rep-guidance-grid cols-4">
-                <div class="field"><label>측정일</label><input type="date" id="rep-ib-date" /></div>
-                <div class="field"><label>골격근량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-muscle" placeholder="예: 32.0" /></div>
-                <div class="field"><label>체지방률 (%)</label><input type="text" inputmode="decimal" id="rep-ib-fatpct" placeholder="예: 19.2" /></div>
-                <div class="field"><label>체지방량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-fatkg" placeholder="예: 13.3" /></div>
+              <div class="rep-top-field rep-top-label-field">
+                <label for="rep-label">라벨</label>
+                <input type="text" id="rep-label" placeholder="자동 설정" />
               </div>
-              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
-                <input type="checkbox" id="rep-ib-unavailable" style="width:auto;" />
-                이번 주 인바디 측정 불가 (예외 이월 · Δ=0 중립 처리)
-              </label>
+              <span class="badge badge-neutral" id="rep-target-status-badge">발행 대기</span>
             </div>
-
-            <!-- v10.0 미디어 월간 스냅샷 4칸 간편 입력 -->
-            <div class="subcard" id="media-snapshot-card" style="margin-bottom:10px;">
-              <h3>미디어 월간 스냅샷 (4칸)</h3>
-              <div class="rep-guidance-grid cols-4">
-                <div class="field"><label>월(YYYY-MM)</label><input type="month" id="media-snap-ym" /></div>
-                <div class="field"><label>롱폼 업로드(편)</label><input type="number" min="0" id="media-snap-uploads" placeholder="0" /></div>
-                <div class="field"><label>누적 조회수</label><input type="number" min="0" id="media-snap-views" placeholder="0" /></div>
-                <div class="field"><label>구독자 / 수익($)</label><div style="display:flex;gap:4px;"><input type="number" min="0" id="media-snap-subs" placeholder="구독" style="min-width:0;" /><input type="number" min="0" step="0.1" id="media-snap-usd" placeholder="$" style="min-width:0;" /></div></div>
-              </div>
-              <div style="display:flex;justify-content:flex-end;margin-top:6px;">
-                <button type="button" class="btn btn-sm btn-primary" id="btn-save-media-snap">미디어 스냅샷 저장</button>
-              </div>
-            </div>
-
-            <!-- D-1 컨센서스 & 재무제표 확정치(또는 인바디) 연동 요약 -->
-            <div class="rep-linked-grid" id="rep-linked-panel"></div>
-
-            <!-- 주간 가이던스 대비 수행 현황 요약표 (주간 실적발표 시 노출) -->
-            <div class="rep-gd-panel" id="rep-guidance-vs-actual" style="display:none;"></div>
-
-            <!-- 사업부별 코멘트 (CEO 코멘트 상단) -->
-            <div class="subcard" style="margin-bottom:10px;">
-              <h3 id="rep-cmt-section-title">사업부별 코멘트</h3>
-              <div class="rep-cmt-grid">
-                <div class="field" id="rep-cmt-wrap-rnd"><label>1. R&D</label><input type="text" id="rep-cmt-rnd" placeholder="순공시간 및 진도 리뷰" /></div>
-                <div class="field" id="rep-cmt-wrap-hc"><label>2. 헬스케어</label><input type="text" id="rep-cmt-hc" placeholder="운동 볼륨 · 식단 · 체중 리뷰" /></div>
-                <div class="field" id="rep-cmt-wrap-fin"><label>3. 자산관리</label><input type="text" id="rep-cmt-fin" placeholder="지출 · 변동현금흐름 리뷰" /></div>
-                <div class="field" id="rep-cmt-wrap-media"><label>4. 미디어</label><input type="text" id="rep-cmt-media" placeholder="작업/업로드 리뷰" /></div>
-                <div class="field" id="rep-cmt-wrap-infra" style="grid-column:1 / -1;"><label>5. 경영지원</label><input type="text" id="rep-cmt-infra" placeholder="수면 시간 · 규칙성 리뷰" /></div>
-              </div>
-            </div>
-
-            <!-- CEO 코멘트 (사업부별 코멘트 하단) -->
-            <div class="field">
-              <label id="rep-ceo-label">CEO 코멘트</label>
-              <textarea id="rep-ceo-comment" placeholder="전반적 실적 총평 및 핵심 메시지..."></textarea>
-            </div>
-
-            <!-- 차기 가이던스 -->
-            <div class="subcard" id="rep-guidance-section" style="margin-bottom:12px;">
-              <h3 id="rep-gd-section-title">차기 가이던스</h3>
-              <div class="rep-guidance-groups">
-                <div class="rep-guidance-div" id="rep-gd-rnd">
-                  <div class="rep-guidance-div-head">
-                    <span class="rep-guidance-div-title">1. R&D</span>
-                    <span class="rep-plan-hint tabular" id="rep-plan-next-hint"></span>
-                  </div>
-                  <div class="rep-guidance-grid">
-                    <div class="field"><label>주간 목표 (단위)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-rnd-pages" /></div>
-                    <div class="field"><label>주간 순공 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-study-min" /></div>
-                    <div class="field"><label>일일 기준 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-daily-min" /></div>
-                  </div>
-                </div>
-
-                <div class="rep-guidance-div" id="rep-gd-hc">
-                  <div class="rep-guidance-div-head">
-                    <span class="rep-guidance-div-title">2. 헬스케어 <span id="rep-diet-weight-info" style="font-weight:400;color:var(--text-muted);"></span></span>
-                    <button type="button" class="btn btn-sm" id="btn-calc-diet-guidance" style="height:24px;padding:0 8px;font-size:11px;">식단 자동계산</button>
-                  </div>
-                  <div class="rep-guidance-grid cols-4" style="margin-bottom:8px;">
-                    <div class="field"><label>주간 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-volume" /></div>
-                    <div class="field"><label>칼로리 (kcal)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-kcal" /></div>
-                    <div class="field"><label>단백질 (g)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-protein" /></div>
-                    <div class="field"><label>탄/지 (g)</label><input type="text" id="rep-wg-hc-carb-fat" disabled /></div>
-                  </div>
-                </div>
-
-                <div class="rep-guidance-div" id="rep-gd-finmedia">
-                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">3. 자산관리 · 4. 미디어</span></div>
-                  <div class="rep-guidance-grid cols-2">
-                    <div class="field"><label>주간 지출 한도 (원)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-fin-limit" /></div>
-                    <div class="field"><label>미디어 목표</label><input type="text" id="rep-wg-media-note" /></div>
-                  </div>
-                </div>
-
-                <div class="rep-guidance-div" id="rep-gd-infra">
-                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">5. 경영지원</span></div>
-                  <div class="rep-guidance-grid">
-                    <div class="field"><label>최소 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-min-sleep" /></div>
-                    <div class="field"><label>최대 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-max-sleep" /></div>
-                    <div class="field"><label>규칙성 목표 (점)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-infra-reg" /></div>
-                  </div>
-                </div>
-
-                <div class="rep-guidance-div" id="rep-gd-macro" style="display:none;">
-                  <div class="rep-guidance-div-head"><span class="rep-guidance-div-title" id="rep-macro-gd-title">중장기 전략 가이던스</span></div>
-                  <div class="field" style="margin-bottom:0;">
-                    <textarea id="rep-macro-guidance-note" placeholder="차기 월간/분기/연간 핵심 목표 및 전략 가이던스..."></textarea>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <button class="btn btn-primary btn-sm" id="btn-publish-earnings">확정</button>
+            <div class="rep-week-strip" id="rep-week-days-strip"></div>
           </div>
 
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">증권가 리포트</h2>
-              <div class="btn-row">
-                <select id="rep-broker-mode" style="width:auto;height:32px;">
-                  <option value="consensus">D-1 증권가 예상치</option>
-                  <option value="close">일일 장 마감 리포트</option>
-                </select>
-                <button class="btn btn-sm" id="btn-copy-close-report">복사</button>
+          <!-- 인바디 실적발표 선택 시 21개 세부 수치 4그룹 풀와이드 입력란 -->
+          <div class="subcard rep-inbody-card" id="rep-inbody-inputs" style="display:none;margin-bottom:12px;">
+            <div class="rep-ib-head">
+              <h3>인바디 21개 세부 측정치</h3>
+              <div class="rep-ib-head-right">
+                <div class="rep-ib-date-wrap"><label for="rep-ib-date">측정일</label><input type="date" id="rep-ib-date" /></div>
+                <span class="badge badge-neutral tabular" id="rep-ib-weight-check">체중 검산 -</span>
               </div>
             </div>
-            <div class="report-box" id="close-report-text" style="max-height:540px;"></div>
+
+            <div class="rep-ib-group">
+              <div class="rep-ib-group-title">체성분 (8)</div>
+              <div class="rep-ib-grid cols-4">
+                <div class="field"><label for="rep-ib-waterL">체수분 (L)</label><input type="text" inputmode="decimal" id="rep-ib-waterL" data-ib-key="waterL" data-ib-idx="0" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-proteinKg">단백질 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-proteinKg" data-ib-key="proteinKg" data-ib-idx="1" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-mineralKg">무기질 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-mineralKg" data-ib-key="mineralKg" data-ib-idx="2" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-softLeanKg">근육량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-softLeanKg" data-ib-key="softLeanKg" data-ib-idx="3" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-ffmKg">제지방량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-ffmKg" data-ib-key="ffmKg" data-ib-idx="4" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-muscle">골격근량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-muscle" data-ib-key="muscleKg" data-ib-idx="5" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-fatkg">체지방량 (kg)</label><input type="text" inputmode="decimal" id="rep-ib-fatkg" data-ib-key="fatKg" data-ib-idx="6" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-fatpct">체지방률 (%)</label><input type="text" inputmode="decimal" id="rep-ib-fatpct" data-ib-key="fatPct" data-ib-idx="7" placeholder="-" /></div>
+              </div>
+            </div>
+
+            <div class="rep-ib-group">
+              <div class="rep-ib-group-title">부위별 근육 (5)</div>
+              <div class="rep-ib-grid cols-5">
+                <div class="field"><label for="rep-ib-segMuscleLA">상체좌</label><input type="text" inputmode="decimal" id="rep-ib-segMuscleLA" data-ib-key="segMuscleLA" data-ib-idx="8" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segMuscleRA">상체우</label><input type="text" inputmode="decimal" id="rep-ib-segMuscleRA" data-ib-key="segMuscleRA" data-ib-idx="9" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segMuscleTR">몸통</label><input type="text" inputmode="decimal" id="rep-ib-segMuscleTR" data-ib-key="segMuscleTR" data-ib-idx="10" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segMuscleLL">하체좌</label><input type="text" inputmode="decimal" id="rep-ib-segMuscleLL" data-ib-key="segMuscleLL" data-ib-idx="11" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segMuscleRL">하체우</label><input type="text" inputmode="decimal" id="rep-ib-segMuscleRL" data-ib-key="segMuscleRL" data-ib-idx="12" placeholder="-" /></div>
+              </div>
+            </div>
+
+            <div class="rep-ib-group">
+              <div class="rep-ib-group-title">부위별 체지방 (5)</div>
+              <div class="rep-ib-grid cols-5">
+                <div class="field"><label for="rep-ib-segFatLA">상체좌</label><input type="text" inputmode="decimal" id="rep-ib-segFatLA" data-ib-key="segFatLA" data-ib-idx="13" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segFatRA">상체우</label><input type="text" inputmode="decimal" id="rep-ib-segFatRA" data-ib-key="segFatRA" data-ib-idx="14" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segFatTR">몸통</label><input type="text" inputmode="decimal" id="rep-ib-segFatTR" data-ib-key="segFatTR" data-ib-idx="15" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segFatLL">하체좌</label><input type="text" inputmode="decimal" id="rep-ib-segFatLL" data-ib-key="segFatLL" data-ib-idx="16" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-segFatRL">하체우</label><input type="text" inputmode="decimal" id="rep-ib-segFatRL" data-ib-key="segFatRL" data-ib-idx="17" placeholder="-" /></div>
+              </div>
+            </div>
+
+            <div class="rep-ib-group">
+              <div class="rep-ib-group-title">비만 · 연구 (3)</div>
+              <div class="rep-ib-grid cols-3">
+                <div class="field"><label for="rep-ib-whr">복부지방률</label><input type="text" inputmode="decimal" id="rep-ib-whr" data-ib-key="whr" data-ib-idx="18" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-visceralLevel">내장지방 레벨</label><input type="text" inputmode="decimal" id="rep-ib-visceralLevel" data-ib-key="visceralLevel" data-ib-idx="19" placeholder="-" /></div>
+                <div class="field"><label for="rep-ib-smi">SMI</label><input type="text" inputmode="decimal" id="rep-ib-smi" data-ib-key="smi" data-ib-idx="20" placeholder="-" /></div>
+              </div>
+            </div>
+
+            <label class="rep-ib-unavail">
+              <input type="checkbox" id="rep-ib-unavailable" style="width:auto;" />
+              이번 주 인바디 측정 불가 (예외 이월 · Δ=0 중립 처리)
+            </label>
+          </div>
+
+          <!-- v10.0.6 미디어 월간 스냅샷 (조건부 노출/접힘: 인바디 숨김 · 주간 접힘 · 월/분/연 펼침) -->
+          <details class="subcard rep-media-details" id="media-snapshot-card" style="margin-bottom:12px;">
+            <summary class="rep-media-summary">미디어 월간 스냅샷 (4칸)</summary>
+            <div class="rep-guidance-grid cols-4" style="margin-top:8px;">
+              <div class="field"><label>월(YYYY-MM)</label><input type="month" id="media-snap-ym" /></div>
+              <div class="field"><label>롱폼 업로드(편)</label><input type="number" min="0" id="media-snap-uploads" placeholder="0" /></div>
+              <div class="field"><label>누적 조회수</label><input type="number" min="0" id="media-snap-views" placeholder="0" /></div>
+              <div class="field"><label>구독자 / 수익($)</label><div style="display:flex;gap:4px;"><input type="number" min="0" id="media-snap-subs" placeholder="구독" style="min-width:0;" /><input type="number" min="0" step="0.1" id="media-snap-usd" placeholder="$" style="min-width:0;" /></div></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-save-media-snap">미디어 스냅샷 저장</button>
+            </div>
+          </details>
+
+          <!-- D-1 컨센서스 & 재무제표 확정치(또는 인바디) + 현재가·투자의견 통합 요약 -->
+          <div class="rep-linked-grid" id="rep-linked-panel"></div>
+
+          <!-- 주간 가이던스 대비 수행 현황 요약표 (주간 실적발표 시 노출) -->
+          <div class="rep-gd-panel" id="rep-guidance-vs-actual" style="display:none;"></div>
+
+          <!-- 사업부별 코멘트 (멀티라인 자동 확장 textarea) -->
+          <div class="subcard" style="margin-bottom:12px;">
+            <h3 id="rep-cmt-section-title">사업부별 코멘트</h3>
+            <div class="rep-cmt-grid">
+              <div class="field" id="rep-cmt-wrap-rnd"><label for="rep-cmt-rnd">1. R&D</label><textarea rows="2" class="rep-cmt-textarea" id="rep-cmt-rnd" placeholder="순공시간 및 진도 리뷰"></textarea></div>
+              <div class="field" id="rep-cmt-wrap-hc"><label for="rep-cmt-hc">2. 헬스케어</label><textarea rows="2" class="rep-cmt-textarea" id="rep-cmt-hc" placeholder="운동 볼륨 · 식단 · 체중 리뷰"></textarea></div>
+              <div class="field" id="rep-cmt-wrap-fin"><label for="rep-cmt-fin">3. 자산관리</label><textarea rows="2" class="rep-cmt-textarea" id="rep-cmt-fin" placeholder="지출 · 변동현금흐름 리뷰"></textarea></div>
+              <div class="field" id="rep-cmt-wrap-media"><label for="rep-cmt-media">4. 미디어</label><textarea rows="2" class="rep-cmt-textarea" id="rep-cmt-media" placeholder="작업/업로드 리뷰"></textarea></div>
+              <div class="field" id="rep-cmt-wrap-infra" style="grid-column:1 / -1;"><label for="rep-cmt-infra">5. 경영지원</label><textarea rows="2" class="rep-cmt-textarea" id="rep-cmt-infra" placeholder="수면 시간 · 규칙성 리뷰"></textarea></div>
+            </div>
+          </div>
+
+          <!-- CEO 코멘트 -->
+          <div class="field">
+            <label id="rep-ceo-label" for="rep-ceo-comment">CEO 코멘트</label>
+            <textarea rows="2" class="rep-cmt-textarea" id="rep-ceo-comment" placeholder="전반적 실적 총평 및 핵심 메시지..."></textarea>
+          </div>
+
+          <!-- 차기 가이던스 -->
+          <div class="subcard" id="rep-guidance-section" style="margin-bottom:12px;">
+            <h3 id="rep-gd-section-title">차기 가이던스</h3>
+            <div class="rep-guidance-groups">
+              <div class="rep-guidance-div" id="rep-gd-rnd">
+                <div class="rep-guidance-div-head">
+                  <span class="rep-guidance-div-title">1. R&D</span>
+                  <span class="rep-plan-hint tabular" id="rep-plan-next-hint"></span>
+                </div>
+                <div class="rep-guidance-grid">
+                  <div class="field"><label>주간 목표 (단위)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-rnd-pages" /></div>
+                  <div class="field"><label>주간 순공 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-study-min" /></div>
+                  <div class="field"><label>일일 기준 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-rnd-daily-min" /></div>
+                </div>
+              </div>
+
+              <div class="rep-guidance-div" id="rep-gd-hc">
+                <div class="rep-guidance-div-head">
+                  <span class="rep-guidance-div-title">2. 헬스케어 <span id="rep-diet-weight-info" style="font-weight:400;color:var(--text-muted);"></span></span>
+                  <button type="button" class="btn btn-sm" id="btn-calc-diet-guidance" style="height:24px;padding:0 8px;font-size:11px;">식단 자동계산</button>
+                </div>
+                <div class="rep-guidance-grid cols-4" style="margin-bottom:8px;">
+                  <div class="field"><label>주간 볼륨 (kg)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-volume" /></div>
+                  <div class="field"><label>칼로리 (kcal)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-kcal" /></div>
+                  <div class="field"><label>단백질 (g)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-hc-protein" /></div>
+                  <div class="field"><label>탄/지 (g)</label><input type="text" id="rep-wg-hc-carb-fat" disabled /></div>
+                </div>
+              </div>
+
+              <div class="rep-guidance-div" id="rep-gd-finmedia">
+                <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">3. 자산관리 · 4. 미디어</span></div>
+                <div class="rep-guidance-grid cols-2">
+                  <div class="field"><label>주간 지출 한도 (원)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-fin-limit" /></div>
+                  <div class="field"><label>미디어 목표</label><input type="text" id="rep-wg-media-note" /></div>
+                </div>
+              </div>
+
+              <div class="rep-guidance-div" id="rep-gd-infra">
+                <div class="rep-guidance-div-head"><span class="rep-guidance-div-title">5. 경영지원</span></div>
+                <div class="rep-guidance-grid">
+                  <div class="field"><label>최소 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-min-sleep" /></div>
+                  <div class="field"><label>최대 수면 (시간)</label><input type="text" inputmode="decimal" id="rep-wg-infra-max-sleep" /></div>
+                  <div class="field"><label>규칙성 목표 (점)</label><input type="text" inputmode="numeric" class="comma-input" id="rep-wg-infra-reg" /></div>
+                </div>
+              </div>
+
+              <div class="rep-guidance-div" id="rep-gd-macro" style="display:none;">
+                <div class="rep-guidance-div-head"><span class="rep-guidance-div-title" id="rep-macro-gd-title">중장기 전략 가이던스</span></div>
+                <div class="field" style="margin-bottom:0;">
+                  <textarea rows="2" class="rep-cmt-textarea" id="rep-macro-guidance-note" placeholder="차기 월간/분기/연간 핵심 목표 및 전략 가이던스..."></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row rep-action-bar">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-publish-earnings">확정</button>
+            <button type="button" class="btn btn-sm" id="btn-clear-report-draft">임시초안 비우기</button>
           </div>
         </div>
 
@@ -1315,51 +1360,51 @@
 
   </div>
 
-  <script src="js/weightSeed.js?v=10.0.5"></script>
-  <script src="js/plan2027Master.js?v=10.0.5"></script>
-  <script src="js/planSeed.js?v=10.0.5"></script>
-  <script src="js/constPastDb1.js?v=10.0.5"></script>
-  <script src="js/constPastDb2.js?v=10.0.5"></script>
-  <script src="js/meteorologyPastDb.js?v=10.0.5"></script>
-  <script src="js/studySubnoteRenderer.js?v=10.0.5"></script>
-  <script src="js/subnotesConstPart1.js?v=10.0.5"></script>
-  <script src="js/subnotesConstPart2.js?v=10.0.5"></script>
-  <script src="js/subnotesConstPart3.js?v=10.0.5"></script>
-  <script src="js/subnotesDynCh1.js?v=10.0.5"></script>
-  <script src="js/subnotesDynCh2.js?v=10.0.5"></script>
-  <script src="js/subnotesDynCh3.js?v=10.0.5"></script>
-  <script src="js/subnotesDynCh4.js?v=10.0.5"></script>
-  <script src="js/subnotesDynCh5.js?v=10.0.5"></script>
-  <script src="js/subnotesDynExams.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstCh1.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstCh2.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstCh3.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstCh4.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstCh5.js?v=10.0.5"></script>
-  <script src="js/subnotesFcstExams.js?v=10.0.5"></script>
-  <script src="js/subnotesPhysCh1.js?v=10.0.5"></script>
-  <script src="js/subnotesPhysCh2.js?v=10.0.5"></script>
-  <script src="js/subnotesPhysCh3.js?v=10.0.5"></script>
-  <script src="js/subnotesPhysCh4.js?v=10.0.5"></script>
-  <script src="js/subnotesPhysExams.js?v=10.0.5"></script>
-  <script src="js/studyData.js?v=10.0.5"></script>
-  <script src="js/studyRemedial.js?v=10.0.5"></script>
-  <script src="js/study.js?v=10.0.5"></script>
-  <script src="js/cloudSync.js?v=10.0.5"></script>
-  <script src="js/models.js?v=10.0.5"></script>
-  <script src="js/newsEngine.js?v=10.0.5"></script>
-  <script src="js/valuationEngine.js?v=10.0.5"></script>
-  <script src="js/intraday.js?v=10.0.5"></script>
-  <script src="js/templates.js?v=10.0.5"></script>
-  <script src="js/chart.js?v=10.0.5"></script>
-  <script src="js/perfCharts.js?v=10.0.5"></script>
-  <script src="js/calendar.js?v=10.0.5"></script>
-  <script src="js/mandalaRules.js?v=10.0.5"></script>
-  <script src="js/gantt.js?v=10.0.5"></script>
-  <script src="js/plan.js?v=10.0.5"></script>
-  <script src="js/workoutData.js?v=10.0.5"></script>
-  <script src="js/workout.js?v=10.0.5"></script>
+  <script src="js/weightSeed.js?v=10.0.6"></script>
+  <script src="js/plan2027Master.js?v=10.0.6"></script>
+  <script src="js/planSeed.js?v=10.0.6"></script>
+  <script src="js/constPastDb1.js?v=10.0.6"></script>
+  <script src="js/constPastDb2.js?v=10.0.6"></script>
+  <script src="js/meteorologyPastDb.js?v=10.0.6"></script>
+  <script src="js/studySubnoteRenderer.js?v=10.0.6"></script>
+  <script src="js/subnotesConstPart1.js?v=10.0.6"></script>
+  <script src="js/subnotesConstPart2.js?v=10.0.6"></script>
+  <script src="js/subnotesConstPart3.js?v=10.0.6"></script>
+  <script src="js/subnotesDynCh1.js?v=10.0.6"></script>
+  <script src="js/subnotesDynCh2.js?v=10.0.6"></script>
+  <script src="js/subnotesDynCh3.js?v=10.0.6"></script>
+  <script src="js/subnotesDynCh4.js?v=10.0.6"></script>
+  <script src="js/subnotesDynCh5.js?v=10.0.6"></script>
+  <script src="js/subnotesDynExams.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstCh1.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstCh2.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstCh3.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstCh4.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstCh5.js?v=10.0.6"></script>
+  <script src="js/subnotesFcstExams.js?v=10.0.6"></script>
+  <script src="js/subnotesPhysCh1.js?v=10.0.6"></script>
+  <script src="js/subnotesPhysCh2.js?v=10.0.6"></script>
+  <script src="js/subnotesPhysCh3.js?v=10.0.6"></script>
+  <script src="js/subnotesPhysCh4.js?v=10.0.6"></script>
+  <script src="js/subnotesPhysExams.js?v=10.0.6"></script>
+  <script src="js/studyData.js?v=10.0.6"></script>
+  <script src="js/studyRemedial.js?v=10.0.6"></script>
+  <script src="js/study.js?v=10.0.6"></script>
+  <script src="js/cloudSync.js?v=10.0.6"></script>
+  <script src="js/models.js?v=10.0.6"></script>
+  <script src="js/newsEngine.js?v=10.0.6"></script>
+  <script src="js/valuationEngine.js?v=10.0.6"></script>
+  <script src="js/intraday.js?v=10.0.6"></script>
+  <script src="js/templates.js?v=10.0.6"></script>
+  <script src="js/chart.js?v=10.0.6"></script>
+  <script src="js/perfCharts.js?v=10.0.6"></script>
+  <script src="js/calendar.js?v=10.0.6"></script>
+  <script src="js/mandalaRules.js?v=10.0.6"></script>
+  <script src="js/gantt.js?v=10.0.6"></script>
+  <script src="js/plan.js?v=10.0.6"></script>
+  <script src="js/workoutData.js?v=10.0.6"></script>
+  <script src="js/workout.js?v=10.0.6"></script>
 
-  <script src="js/app.js?v=10.0.5"></script>
+  <script src="js/app.js?v=10.0.6"></script>
 </body>
 </html>

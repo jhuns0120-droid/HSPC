@@ -1437,7 +1437,125 @@ window.HSPC.PerfCharts = (function () {
     };
   }
 
+  const INBODY_FIELD_GROUPS = [
+    {
+      title: "체성분",
+      fields: [
+        { key: "waterL", id: "rep-ib-waterL", label: "체수분", unit: "L", dec: 1, goodDir: "up" },
+        { key: "proteinKg", id: "rep-ib-proteinKg", label: "단백질", unit: "kg", dec: 1, goodDir: "up" },
+        { key: "mineralKg", id: "rep-ib-mineralKg", label: "무기질", unit: "kg", dec: 2, goodDir: "up" },
+        { key: "softLeanKg", id: "rep-ib-softLeanKg", label: "근육량", unit: "kg", dec: 1, goodDir: "up" },
+        { key: "ffmKg", id: "rep-ib-ffmKg", label: "제지방량", unit: "kg", dec: 1, goodDir: "up" },
+        { key: "muscleKg", id: "rep-ib-muscle", label: "골격근량", unit: "kg", dec: 1, goodDir: "up" },
+        { key: "fatKg", id: "rep-ib-fatkg", label: "체지방량", unit: "kg", dec: 1, goodDir: "down" },
+        { key: "fatPct", id: "rep-ib-fatpct", label: "체지방률", unit: "%", dec: 1, goodDir: "down" }
+      ]
+    },
+    {
+      title: "부위별 근육",
+      fields: [
+        { key: "segMuscleLA", id: "rep-ib-segMuscleLA", label: "상체좌", unit: "kg", dec: 2, goodDir: "up" },
+        { key: "segMuscleRA", id: "rep-ib-segMuscleRA", label: "상체우", unit: "kg", dec: 2, goodDir: "up" },
+        { key: "segMuscleTR", id: "rep-ib-segMuscleTR", label: "몸통", unit: "kg", dec: 2, goodDir: "up" },
+        { key: "segMuscleLL", id: "rep-ib-segMuscleLL", label: "하체좌", unit: "kg", dec: 2, goodDir: "up" },
+        { key: "segMuscleRL", id: "rep-ib-segMuscleRL", label: "하체우", unit: "kg", dec: 2, goodDir: "up" }
+      ]
+    },
+    {
+      title: "부위별 체지방",
+      fields: [
+        { key: "segFatLA", id: "rep-ib-segFatLA", label: "상체좌", unit: "kg", dec: 2, goodDir: "down" },
+        { key: "segFatRA", id: "rep-ib-segFatRA", label: "상체우", unit: "kg", dec: 2, goodDir: "down" },
+        { key: "segFatTR", id: "rep-ib-segFatTR", label: "몸통", unit: "kg", dec: 2, goodDir: "down" },
+        { key: "segFatLL", id: "rep-ib-segFatLL", label: "하체좌", unit: "kg", dec: 2, goodDir: "down" },
+        { key: "segFatRL", id: "rep-ib-segFatRL", label: "하체우", unit: "kg", dec: 2, goodDir: "down" }
+      ]
+    },
+    {
+      title: "비만 · 연구",
+      fields: [
+        { key: "whr", id: "rep-ib-whr", label: "복부지방률", unit: "", dec: 2, goodDir: "down" },
+        { key: "visceralLevel", id: "rep-ib-visceralLevel", label: "내장지방 레벨", unit: "", dec: 0, goodDir: "down" },
+        { key: "smi", id: "rep-ib-smi", label: "SMI", unit: "", dec: 1, goodDir: "up" }
+      ]
+    }
+  ];
+  const INBODY_FIELDS = INBODY_FIELD_GROUPS.reduce((acc, g) => acc.concat(g.fields), []);
+
+  function computeInbodyWeightCheck(obj) {
+    if (!obj || typeof obj !== "object") return null;
+    const ffm = Number(obj.ffmKg);
+    const fat = Number(obj.fatKg);
+    if (Number.isFinite(ffm) && ffm > 0 && Number.isFinite(fat) && fat > 0) {
+      return { value: Number((ffm + fat).toFixed(1)), basis: "제지방+체지방" };
+    }
+    const w = Number(obj.waterL);
+    const p = Number(obj.proteinKg);
+    const m = Number(obj.mineralKg);
+    if (Number.isFinite(w) && w > 0 && Number.isFinite(p) && p > 0 && Number.isFinite(m) && m > 0 && Number.isFinite(fat) && fat > 0) {
+      return { value: Number((w + p + m + fat).toFixed(1)), basis: "4성분 합" };
+    }
+    return null;
+  }
+
+  function renderInbodyDetailHtml(cur, prev, opts) {
+    if (!cur) return "";
+    const showHeader = !(opts && opts.compact);
+    const wc = computeInbodyWeightCheck(cur);
+    const fmtVal = (v, f) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)))
+      ? `${Number(v).toFixed(f.dec)}${f.unit}`
+      : "-";
+    const fmtDelta = (cVal, pVal, f) => {
+      if (cVal === undefined || cVal === null || pVal === undefined || pVal === null) return "";
+      const cn = Number(cVal);
+      const pn = Number(pVal);
+      if (!Number.isFinite(cn) || !Number.isFinite(pn)) return "";
+      const d = cn - pn;
+      if (Math.abs(d) < 0.001) return `<span class="ib-delta is-flat tabular">0</span>`;
+      const isGood = f.goodDir === "up" ? d > 0 : d < 0;
+      const sign = d > 0 ? "+" : "";
+      const unitTxt = f.unit === "%" ? "%p" : f.unit;
+      return `<span class="ib-delta ${isGood ? "is-good" : "is-warn"} tabular">${sign}${d.toFixed(f.dec)}${unitTxt}</span>`;
+    };
+    const groupsHtml = INBODY_FIELD_GROUPS.map((g) => {
+      const cells = g.fields.map((f) => `
+        <div class="ib-detail-cell">
+          <span class="ib-detail-label">${f.label}</span>
+          <strong class="ib-detail-val tabular">${fmtVal(cur[f.key], f)}</strong>
+          ${fmtDelta(cur[f.key], prev ? prev[f.key] : null, f)}
+        </div>`).join("");
+      return `
+        <div class="ib-detail-group">
+          <div class="ib-detail-group-title">${g.title}</div>
+          <div class="ib-detail-grid">${cells}</div>
+        </div>`;
+    }).join("");
+    const headHtml = showHeader ? `
+      <div class="ib-detail-head">
+        <strong>최신 세부 수치 (${cur.date || "-"}${prev && prev.date ? ` · 대비 ${prev.date}` : ""})</strong>
+        ${wc ? `<span class="badge badge-neutral tabular">검산 ${wc.value.toFixed(1)}kg (${wc.basis})</span>` : ""}
+      </div>` : "";
+    return `<div class="ib-detail-wrap">${headHtml}${groupsHtml}</div>`;
+  }
+
+  function renderInbodyDetailTable(containerEl, inbodyList) {
+    if (!containerEl) return;
+    const sorted = (Array.isArray(inbodyList) ? inbodyList : []).slice().filter((x) => x && x.date).sort((a, b) => a.date.localeCompare(b.date));
+    if (!sorted.length) {
+      containerEl.innerHTML = "";
+      return;
+    }
+    const cur = sorted[sorted.length - 1];
+    const prev = sorted.length >= 2 ? sorted[sorted.length - 2] : null;
+    containerEl.innerHTML = renderInbodyDetailHtml(cur, prev, { compact: false });
+  }
+
   return {
+    INBODY_FIELD_GROUPS,
+    INBODY_FIELDS,
+    computeInbodyWeightCheck,
+    renderInbodyDetailHtml,
+    renderInbodyDetailTable,
     parseWeightImportText,
     buildCombinedWeightSeries,
     drawIndicatorChart,

@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0.5";
+  const APP_VERSION = "v10.0.6";
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -123,6 +123,248 @@
   let timerUiInterval = null;
   let timerViewDate = window.HSPC.getTodayLocalStr();
   let editingTimerLogId = null;
+
+  // v10.0.6 실적발표 UX / 임시저장 / 인바디 21개 세부 수치 헬퍼
+  const REPORT_DRAFT_KEY = "HSPC_REPORT_DRAFT_V1";
+  let repDraftTimer = null;
+  let lastRepPeriodType = "";
+  let isRestoringRepDraft = false;
+
+  function autoResizeRepTextarea(el) {
+    if (!el || el.tagName !== "TEXTAREA") return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(58, el.scrollHeight)}px`;
+  }
+
+  function autoResizeAllRepTextareas() {
+    ["rep-cmt-rnd", "rep-cmt-hc", "rep-cmt-fin", "rep-cmt-media", "rep-cmt-infra", "rep-ceo-comment", "rep-macro-guidance-note"].forEach((id) => {
+      const el = $(id);
+      if (el) autoResizeRepTextarea(el);
+    });
+  }
+
+  function getInbodyFieldDefs() {
+    return (PerfCharts && Array.isArray(PerfCharts.INBODY_FIELDS)) ? PerfCharts.INBODY_FIELDS : [];
+  }
+
+  function parseInbodyPasteText(rawText) {
+    const str = String(rawText || "").trim();
+    if (!str) return null;
+    const hasDelim = /[\t\r\n]|\s{2,}/.test(str);
+    const tokens = (hasDelim ? str.split(/[\t\r\n]+|\s{2,}/) : str.split(/\s+/))
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length < 2) return null;
+
+    let dateStr = null;
+    if (/^\d{4}[-./]\d{1,2}[-./]\d{1,2}$/.test(tokens[0])) {
+      const parts = tokens[0].split(/[-./]/);
+      dateStr = `${parts[0]}-${String(parts[1]).padStart(2, "0")}-${String(parts[2]).padStart(2, "0")}`;
+      tokens.shift();
+    }
+    const defs = getInbodyFieldDefs();
+    const values = {};
+    let parsedCount = 0;
+    for (let i = 0; i < Math.min(defs.length, tokens.length); i++) {
+      const cleaned = tokens[i].replace(/,/g, "").replace(/(kg|kcal|cm|l|L|%|점)$/i, "").trim();
+      if (!cleaned || cleaned === "-" || /^n\/a$/i.test(cleaned)) continue;
+      const num = parseFloat(cleaned);
+      if (Number.isFinite(num)) {
+        values[defs[i].key] = num;
+        parsedCount++;
+      }
+    }
+    if (!dateStr && parsedCount === 0) return null;
+    return { date: dateStr, values, count: parsedCount };
+  }
+  window.HSPC.parseInbodyPasteText = parseInbodyPasteText;
+
+  function readInbodyInputsFromDom() {
+    const out = {};
+    getInbodyFieldDefs().forEach((f) => {
+      const el = $(f.id);
+      if (!el) return;
+      const raw = String(el.value || "").replace(/,/g, "").trim();
+      if (raw === "") return;
+      const num = parseFloat(raw);
+      if (Number.isFinite(num)) out[f.key] = num;
+    });
+    return out;
+  }
+
+  function fillInbodyInputs(obj) {
+    getInbodyFieldDefs().forEach((f) => {
+      const el = $(f.id);
+      if (!el) return;
+      const v = obj && obj[f.key];
+      el.value = (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v))) ? String(v) : "";
+    });
+    updateInbodyWeightCheckBadge();
+  }
+
+  function updateInbodyWeightCheckBadge() {
+    const badge = $("rep-ib-weight-check");
+    if (!badge) return;
+    const vals = readInbodyInputsFromDom();
+    const wc = PerfCharts && typeof PerfCharts.computeInbodyWeightCheck === "function"
+      ? PerfCharts.computeInbodyWeightCheck(vals)
+      : null;
+    if (wc) {
+      badge.textContent = `체중 검산 ${wc.value.toFixed(1)}kg (${wc.basis})`;
+      badge.className = "badge badge-info tabular";
+    } else {
+      badge.textContent = "체중 검산 -";
+      badge.className = "badge badge-neutral tabular";
+    }
+  }
+
+  function syncInbodyPlaceholders() {
+    const list = (Array.isArray(appState.inbodySeries) ? appState.inbodySeries : [])
+      .slice()
+      .filter((x) => x && x.date)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const last = list.length ? list[list.length - 1] : null;
+    getInbodyFieldDefs().forEach((f) => {
+      const el = $(f.id);
+      if (!el) return;
+      const lv = last && last[f.key];
+      el.placeholder = (lv !== undefined && lv !== null && Number.isFinite(Number(lv)))
+        ? String(Number(lv).toFixed(f.dec))
+        : "-";
+    });
+  }
+
+  function saveReportDraftNow() {
+    if (isRestoringRepDraft || !$("rep-period-type")) return null;
+    const draft = {
+      targetWeekCode: $("rep-target-week") ? $("rep-target-week").value : "",
+      periodType: $("rep-period-type").value,
+      label: $("rep-label") ? $("rep-label").value : "",
+      ibDate: $("rep-ib-date") ? $("rep-ib-date").value : "",
+      ibUnavailable: Boolean($("rep-ib-unavailable") && $("rep-ib-unavailable").checked),
+      inbody: readInbodyInputsFromDom(),
+      comments: {
+        rnd: $("rep-cmt-rnd") ? $("rep-cmt-rnd").value : "",
+        hc: $("rep-cmt-hc") ? $("rep-cmt-hc").value : "",
+        fin: $("rep-cmt-fin") ? $("rep-cmt-fin").value : "",
+        media: $("rep-cmt-media") ? $("rep-cmt-media").value : "",
+        infra: $("rep-cmt-infra") ? $("rep-cmt-infra").value : ""
+      },
+      ceoComment: $("rep-ceo-comment") ? $("rep-ceo-comment").value : "",
+      macroGuidance: $("rep-macro-guidance-note") ? $("rep-macro-guidance-note").value : "",
+      savedAt: Date.now()
+    };
+    const hasAnyContent = Boolean(
+      draft.label || draft.ceoComment || draft.macroGuidance ||
+      Object.values(draft.comments).some(Boolean) ||
+      Object.keys(draft.inbody).length > 0 ||
+      draft.ibUnavailable
+    );
+    try {
+      if (hasAnyContent) localStorage.setItem(REPORT_DRAFT_KEY, JSON.stringify(draft));
+      else localStorage.removeItem(REPORT_DRAFT_KEY);
+    } catch (_) {}
+    return draft;
+  }
+
+  function scheduleReportDraftSave() {
+    if (isRestoringRepDraft) return;
+    clearTimeout(repDraftTimer);
+    repDraftTimer = setTimeout(saveReportDraftNow, 300);
+  }
+
+  function restoreReportDraft() {
+    let raw = null;
+    try { raw = localStorage.getItem(REPORT_DRAFT_KEY); } catch (_) { return false; }
+    if (!raw) return false;
+    let draft = null;
+    try { draft = JSON.parse(raw); } catch (_) { return false; }
+    if (!draft || typeof draft !== "object") return false;
+    isRestoringRepDraft = true;
+    try {
+      if (draft.targetWeekCode) repTargetWeekCode = draft.targetWeekCode;
+      if (draft.periodType && $("rep-period-type")) $("rep-period-type").value = draft.periodType;
+      if (draft.label && $("rep-label")) {
+        $("rep-label").value = draft.label;
+        repLastAutoLabel = "";
+      }
+      if (draft.ibDate && $("rep-ib-date")) $("rep-ib-date").value = draft.ibDate;
+      if ($("rep-ib-unavailable")) $("rep-ib-unavailable").checked = Boolean(draft.ibUnavailable);
+      if (draft.inbody && typeof draft.inbody === "object") fillInbodyInputs(draft.inbody);
+      if (draft.comments && typeof draft.comments === "object") {
+        if ($("rep-cmt-rnd")) $("rep-cmt-rnd").value = draft.comments.rnd || "";
+        if ($("rep-cmt-hc")) $("rep-cmt-hc").value = draft.comments.hc || "";
+        if ($("rep-cmt-fin")) $("rep-cmt-fin").value = draft.comments.fin || "";
+        if ($("rep-cmt-media")) $("rep-cmt-media").value = draft.comments.media || "";
+        if ($("rep-cmt-infra")) $("rep-cmt-infra").value = draft.comments.infra || "";
+      }
+      if ($("rep-ceo-comment")) $("rep-ceo-comment").value = draft.ceoComment || "";
+      if ($("rep-macro-guidance-note")) $("rep-macro-guidance-note").value = draft.macroGuidance || "";
+      autoResizeAllRepTextareas();
+      return true;
+    } finally {
+      isRestoringRepDraft = false;
+    }
+  }
+
+  function clearReportDraft(resetFields = false) {
+    clearTimeout(repDraftTimer);
+    try { localStorage.removeItem(REPORT_DRAFT_KEY); } catch (_) {}
+    if (resetFields) {
+      isRestoringRepDraft = true;
+      try {
+        if ($("rep-label")) { $("rep-label").value = ""; repLastAutoLabel = ""; }
+        if ($("rep-ib-unavailable")) $("rep-ib-unavailable").checked = false;
+        fillInbodyInputs({});
+        ["rep-cmt-rnd", "rep-cmt-hc", "rep-cmt-fin", "rep-cmt-media", "rep-cmt-infra", "rep-ceo-comment", "rep-macro-guidance-note"].forEach((id) => {
+          if ($(id)) $(id).value = "";
+        });
+        autoResizeAllRepTextareas();
+      } finally {
+        isRestoringRepDraft = false;
+      }
+    }
+  }
+
+  function buildBrokerReportText(modeOverride) {
+    const mode = modeOverride || ($("rep-broker-mode") ? $("rep-broker-mode").value : "consensus");
+    const latest = getLatestRecord();
+    const rec = appState.dailyRecords.find((r) => r && r.date === selectedCloseDate) || latest;
+    const divEval = Engine.scoreDivisions(rec.actuals, appState.weeklyGuidance);
+    if (mode === "close") {
+      return Templates.buildMarketCloseReport(rec, divEval, appState.company);
+    }
+    const targetMeta = getTargetReportWeekMeta();
+    const periodType = $("rep-period-type") ? $("rep-period-type").value : "주간";
+    const repScopeKey = periodType === "월간"
+      ? `MONTH:${targetMeta.monthKey}`
+      : periodType === "분기"
+        ? `QUARTER:${targetMeta.year}-${targetMeta.quarterKey}`
+        : periodType === "연간"
+          ? `YEAR:${targetMeta.year}`
+          : `WEEK:${targetMeta.weekCode}`;
+    const repFin = computeScopedFinancials(repScopeKey);
+    const inbodyInfo = getLatestInbodySummary();
+    const histSorted = (appState.weeklyEarningsHistory || []).slice().sort((a, b) => a.closedAt.localeCompare(b.closedAt));
+    return Templates.buildBrokerageConsensusReport(
+      window.HSPC.getTodayLocalStr(),
+      `${targetMeta.weekCode} ${periodType} 실적발표`,
+      rec.market.close,
+      repFin,
+      appState.weeklyGuidance,
+      inbodyInfo,
+      histSorted,
+      appState.company
+    );
+  }
+
+  window.HSPC.buildBrokerReportText = buildBrokerReportText;
+  window.HSPC.reportDraftUtils = {
+    DRAFT_KEY: REPORT_DRAFT_KEY,
+    saveNow: saveReportDraftNow,
+    restore: restoreReportDraft,
+    clear: clearReportDraft
+  };
 
   const TIMER_SUBJECT_COLORS = {
     "헌법": "#2563EB",
@@ -3168,6 +3410,9 @@
       PerfCharts.drawInbodyLineChart($("perf-ib-muscle"), appState.inbodySeries, "muscleKg", "골격근량", "kg", "#2563eb");
       PerfCharts.drawInbodyLineChart($("perf-ib-fatpct"), appState.inbodySeries, "fatPct", "체지방률", "%", "#e5404b");
       PerfCharts.drawInbodyLineChart($("perf-ib-fatkg"), appState.inbodySeries, "fatKg", "체지방량", "kg", "#059669");
+      if (PerfCharts.renderInbodyDetailTable) {
+        PerfCharts.renderInbodyDetailTable($("perf-ib-detail-table"), appState.inbodySeries);
+      }
       const volSeries = recs.map((r) => ({ date: r.date, value: Number(r.actuals.healthcare.volumeKg || 0) }));
       PerfCharts.drawBarLineChart($("perf-hc-volume"), volSeries, { tf: perfTf, unit: "kg", decimals: 0, height: 380, barColor: "#6ee7b7", lineColor: "#059669" });
 
@@ -3884,7 +4129,10 @@
               <ul class="ir-bullets"><li>${escapeHtmlSafe(active.ceoComment || "체성분 핵심 지표 정례 공시 완료.")}</li></ul>
             </div>
           </div>
-        </div>`;
+        </div>
+        ${PerfCharts && typeof PerfCharts.renderInbodyDetailHtml === "function"
+          ? `<details class="ir-ib-detail"><summary>21개 세부 수치 · Δ 펼치기</summary>${PerfCharts.renderInbodyDetailHtml(cur, prev, { compact: true })}</details>`
+          : ""}`;
     } else if (active && active.incomeStatement) {
       const is = active.incomeStatement;
       const pIs = prevEntry && prevEntry.incomeStatement ? prevEntry.incomeStatement : null;
@@ -3977,6 +4225,7 @@
 
     const actionsHtml = active ? `
       <div class="ir-footer-actions">
+        ${irCategory === "인바디" && active.inbody ? `<button type="button" class="btn btn-sm" id="btn-ir-edit-inbody">편집</button>` : ""}
         ${active.rawText ? `<button type="button" class="btn btn-sm" id="btn-ir-toggle-raw">${irShowRaw ? "원문 접기" : "공시 원문 펼치기"}</button>` : ""}
         ${active.rawText ? `<button type="button" class="btn btn-sm" id="btn-ir-copy-raw">원문 복사</button>` : ""}
         ${active.pubIdx >= 0 ? `<button type="button" class="btn btn-sm tl-btn-danger" id="btn-ir-delete">삭제</button>` : ""}
@@ -4006,6 +4255,24 @@
         irSelectedKey = e.target.value;
         irShowRaw = false;
         renderPublishedReportsIrView();
+      });
+    }
+    if ($("btn-ir-edit-inbody") && active && active.inbody) {
+      $("btn-ir-edit-inbody").addEventListener("click", () => {
+        if ($("rep-period-type")) $("rep-period-type").value = "인바디";
+        repLastAutoLabel = "";
+        if ($("rep-label")) $("rep-label").value = active.label || "";
+        if ($("rep-ib-date")) $("rep-ib-date").value = active.inbody.date || active.date || "";
+        if ($("rep-ib-unavailable")) $("rep-ib-unavailable").checked = false;
+        fillInbodyInputs(active.inbody);
+        const cmt = active.divisionComments || {};
+        if ($("rep-cmt-hc")) $("rep-cmt-hc").value = cmt.hc || "";
+        if ($("rep-cmt-infra")) $("rep-cmt-infra").value = cmt.infra || "";
+        if ($("rep-ceo-comment")) $("rep-ceo-comment").value = active.ceoComment || "";
+        autoResizeAllRepTextareas();
+        scheduleReportDraftSave();
+        renderAll();
+        document.querySelector("#view-reports .card")?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     }
     if ($("btn-ir-toggle-raw")) {
@@ -5296,6 +5563,73 @@
       PlanController.syncTaskDoneFlag(t3, { fromDailyLogs: true });
       return t1.done === false && t1.doneUnits === 0 && t2.done === false && t2.doneUnits === 0 && t3.done === false && t3.doneUnits === 30;
     });
+    check("40. v10.0.6 Case 1: 중복 증권가 리포트 카드 제거 & DOM 없는 복사 무결성", () => {
+      const noRightBox = !document.getElementById("close-report-text");
+      const hasHeaderMode = Boolean(document.querySelector("#view-reports #rep-broker-mode"));
+      const hasCopyBtn = Boolean(document.querySelector("#view-reports #btn-copy-close-report"));
+      const tCons = window.HSPC.buildBrokerReportText("consensus");
+      const tClose = window.HSPC.buildBrokerReportText("close");
+      return noRightBox && hasHeaderMode && hasCopyBtn && typeof tCons === "string" && tCons.length > 20 && typeof tClose === "string" && tClose.length > 20;
+    });
+    check("41. v10.0.6 Case 2: 인바디 21개 파서·체중 검산·하위 호환 병합", () => {
+      const rawLine = "2026-12-29\t38.5\t10.4\t3.6\t48.9\t52.5\t32.4\t13.2\t20.1\t2.8\t2.9\t24.1\t8.6\t8.7\t0.7\t0.7\t6.8\t2.1\t2.1\t0.81\t6\t7.8";
+      const parsed = window.HSPC.parseInbodyPasteText(rawLine);
+      const wc = PerfCharts.computeInbodyWeightCheck(parsed.values);
+      const wc4 = PerfCharts.computeInbodyWeightCheck({ waterL: 38.5, proteinKg: 10.4, mineralKg: 3.6, fatKg: 13.2 });
+      const l = clone(); const r = clone();
+      l.inbodySeries = [{ date: "2026-12-14", muscleKg: 31.8, fatKg: 14.1, fatPct: 20.4 }];
+      r.inbodySeries = [{ date: "2026-12-14", muscleKg: 31.8, fatKg: 14.1, fatPct: 20.4 }, Object.assign({ date: "2026-12-29" }, parsed.values)];
+      const m = mergeStates(l, r).merged;
+      const m29 = (m.inbodySeries || []).find((x) => x.date === "2026-12-29");
+      const m14 = (m.inbodySeries || []).find((x) => x.date === "2026-12-14");
+      return parsed && parsed.date === "2026-12-29" && parsed.count === 21 && parsed.values.smi === 7.8 &&
+        wc && wc.value === 65.7 && wc4 && wc4.value === 65.7 &&
+        m14 && m14.muscleKg === 31.8 && m29 && m29.segMuscleTR === 24.1 && m29.visceralLevel === 6;
+    });
+    check("42. v10.0.6 Case 3: 임시초안 저장/복원/초기화 & 미디어 스냅샷 조건부 노출", () => {
+      const U = window.HSPC.reportDraftUtils;
+      const prevRaw = localStorage.getItem(U.DRAFT_KEY);
+      try {
+        localStorage.setItem(U.DRAFT_KEY, JSON.stringify({ periodType: "인바디", label: "스모크테스트", comments: { hc: "테스트메모" }, ceoComment: "총평" }));
+        const okRead = JSON.parse(localStorage.getItem(U.DRAFT_KEY) || "{}");
+        U.clear(false);
+        const cleared = localStorage.getItem(U.DRAFT_KEY) === null;
+        const mc = $("media-snapshot-card");
+        const isDetails = Boolean(mc && mc.tagName === "DETAILS");
+        return okRead.label === "스모크테스트" && okRead.comments.hc === "테스트메모" && cleared && isDetails;
+      } finally {
+        if (prevRaw !== null) localStorage.setItem(U.DRAFT_KEY, prevRaw);
+        else localStorage.removeItem(U.DRAFT_KEY);
+      }
+    });
+    check("43. v10.0.6 Case 4: 계획 탭 동일 그룹 ▲/▼ 스왑 & 드래그 오프바이원 0건", () => {
+      if (!PlanController || typeof PlanController.swapNodeInSiblingGroup !== "function" || typeof PlanController.reorderNodeInSource !== "function") return false;
+      const pSet = new Set(["m1", "m2"]);
+      const wArr = [
+        { id: "a1", parentId: "m1" },
+        { id: "b1", parentId: "m2" },
+        { id: "a2", parentId: "m1" },
+        { id: "a3", parentId: "m1" }
+      ];
+      // a1 아래로 이동 → 다른 parentId(b1)를 건너뛰어 a2와 스왑되어야 함!
+      const swOk = PlanController.swapNodeInSiblingGroup(wArr, "W", "a1", "move-down", pSet);
+      const orderAfterSwap = wArr.map((x) => x.id).join(",");
+      // fromIdx < toIdx 원본 배열 드래그 오프바이원 및 parentId 승계 검증
+      const testWk = [
+        { id: "x1", parentId: "m1", text: "1" },
+        { id: "x2", parentId: "m1", text: "2" },
+        { id: "x3", parentId: "m2", text: "3" },
+        { id: "x4", parentId: "m2", text: "4" }
+      ];
+      const okDropBefore = PlanController.reorderNodeInSource(clone(), "W", "x1", "x3", { overrideArr: testWk, dropAfter: false });
+      const ordBefore = testWk.map((x) => x.id).join(",");
+      const x1After = testWk.find((x) => x.id === "x1");
+      const okDropAfter = PlanController.reorderNodeInSource(clone(), "W", "x2", "x4", { overrideArr: testWk, dropAfter: true });
+      const ordAfter = testWk.map((x) => x.id).join(",");
+      return swOk && orderAfterSwap === "a2,b1,a1,a3" &&
+        okDropBefore && ordBefore === "x2,x1,x3,x4" && x1After && x1After.parentId === "m2" &&
+        okDropAfter && ordAfter === "x1,x3,x4,x2";
+    });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
   }
@@ -5438,7 +5772,25 @@
     const isInbody = periodType === "인바디";
     const isMacro = periodType === "월간" || periodType === "분기" || periodType === "연간";
     $("rep-inbody-inputs").style.display = isInbody ? "block" : "none";
-    if (isInbody && !$("rep-ib-date").value) $("rep-ib-date").value = window.HSPC.getTodayLocalStr();
+    if (isInbody) {
+      if (!$("rep-ib-date").value) $("rep-ib-date").value = window.HSPC.getTodayLocalStr();
+      syncInbodyPlaceholders();
+      updateInbodyWeightCheckBadge();
+    }
+
+    // v10.0.6: 미디어 월간 스냅샷 조건부 노출/접힘 (인바디 숨김 · 주간 접힘 · 월/분/연 펼침)
+    const mediaCard = $("media-snapshot-card");
+    if (mediaCard) {
+      if (isInbody) {
+        mediaCard.style.display = "none";
+      } else {
+        mediaCard.style.display = "block";
+        if (lastRepPeriodType !== periodType) {
+          mediaCard.open = isMacro;
+        }
+      }
+    }
+    lastRepPeriodType = periodType;
 
     const suggestedLabel = getSuggestedReportLabel(periodType, targetMeta);
     const labelIn = $("rep-label");
@@ -5479,6 +5831,13 @@
     const consensus = Templates.computeConsensusData(rec.market.close, repFin, appState.weeklyGuidance, periodType, inbodyInfo, histSorted, appState.company);
     const linkedPanel = $("rep-linked-panel");
 
+    const marketSummaryBar = `
+      <div class="rep-linked-market-bar tabular">
+        <span><strong>현재가</strong> ${rec.market.close.toLocaleString()}원</span>
+        <span><strong>투자의견</strong> <span class="text-up">BUY (유지)</span></span>
+        <span><strong>목표주가</strong> ${consensus.targetPrice.toLocaleString()}원</span>
+      </div>`;
+
     if (isInbody && inbodyInfo.latest) {
       const ibDate = $("rep-ib-date").value || window.HSPC.getTodayLocalStr();
       const ibFc = getInbodyForecast(ibDate);
@@ -5487,6 +5846,7 @@
       const inP = parseFloat($("rep-ib-fatpct").value);
       const inF = parseFloat($("rep-ib-fatkg").value);
       linkedPanel.innerHTML = `
+        ${marketSummaryBar}
         <div class="rep-linked-box">
           <div class="rep-linked-title">D-1 예상치 (${escapeHtmlSafe(ibFc.basisLabel || "직전 실측 + 추세")})</div>
           <div class="rep-linked-row"><span>골격근량</span><strong class="tabular">${est.muscleKg.toFixed(2)}kg</strong></div>
@@ -5510,6 +5870,7 @@
       const netDiff = consensus.estNet ? (((ris.netIncome - consensus.estNet) / Math.abs(consensus.estNet)) * 100).toFixed(1) : "0.0";
       const scopeTag = repFin.scopeLabel || targetMeta.weekCode;
       linkedPanel.innerHTML = `
+        ${marketSummaryBar}
         <div class="rep-linked-box">
           <div class="rep-linked-title">D-1 컨센서스 (${periodType} · ${consensus.basisLabel || "독립 추정"})</div>
           <div class="rep-linked-row"><span>예상 매출액</span><strong class="tabular">${fmtEokStr(consensus.estRev)}</strong></div>
@@ -5532,22 +5893,7 @@
       }
     }
 
-    const brokerMode = $("rep-broker-mode").value;
-    if (brokerMode === "consensus") {
-      $("close-report-text").textContent = Templates.buildBrokerageConsensusReport(
-        window.HSPC.getTodayLocalStr(),
-        `${targetMeta.weekCode} ${periodType} 실적발표`,
-        rec.market.close,
-        repFin,
-        appState.weeklyGuidance,
-        inbodyInfo,
-        histSorted,
-        appState.company
-      );
-    } else {
-      $("close-report-text").textContent = Templates.buildMarketCloseReport(rec, divEval, appState.company);
-    }
-
+    autoResizeAllRepTextareas();
     renderPublishedReportsIrView();
   }
 
@@ -6401,22 +6747,70 @@
         repTargetWeekCode = e.target.value;
         repLastAutoLabel = "";
         if ($("rep-label")) $("rep-label").value = "";
+        scheduleReportDraftSave();
         renderAll();
       });
     }
     $("rep-period-type").addEventListener("change", () => {
       repLastAutoLabel = "";
       if ($("rep-label")) $("rep-label").value = "";
+      scheduleReportDraftSave();
       renderAll();
     });
-    ["rep-ib-date", "rep-ib-muscle", "rep-ib-fatpct", "rep-ib-fatkg"].forEach((id) => {
-      $(id).addEventListener("input", renderAll);
+    if ($("rep-label")) $("rep-label").addEventListener("input", scheduleReportDraftSave);
+    if ($("rep-ib-unavailable")) $("rep-ib-unavailable").addEventListener("change", scheduleReportDraftSave);
+
+    // 인바디 21개 세부 입력 바인딩 + 첫 칸(#rep-ib-waterL) Ctrl+V 자동 분배 붙여넣기
+    const firstIbEl = $("rep-ib-waterL");
+    if (firstIbEl) {
+      firstIbEl.addEventListener("paste", (e) => {
+        const txt = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+        const parsed = parseInbodyPasteText(txt);
+        if (!parsed) return;
+        e.preventDefault();
+        if (parsed.date && $("rep-ib-date")) $("rep-ib-date").value = parsed.date;
+        fillInbodyInputs(parsed.values);
+        scheduleReportDraftSave();
+        renderAll();
+        showToast(`인바디 ${parsed.count}개 항목 자동 입력${parsed.date ? ` (${parsed.date})` : ""}`);
+      });
+    }
+    getInbodyFieldDefs().forEach((f) => {
+      const el = $(f.id);
+      if (!el) return;
+      el.addEventListener("input", () => {
+        updateInbodyWeightCheckBadge();
+        scheduleReportDraftSave();
+      });
+      el.addEventListener("change", renderAll);
     });
-    $("rep-ib-date").addEventListener("change", renderAll);
-    $("rep-broker-mode").addEventListener("change", renderAll);
+    $("rep-ib-date").addEventListener("change", () => {
+      scheduleReportDraftSave();
+      renderAll();
+    });
+
+    // 멀티라인 사업부 코멘트 5종 + CEO + 중장기 가이던스 자동 높이 확장 & 임시저장
+    ["rep-cmt-rnd", "rep-cmt-hc", "rep-cmt-fin", "rep-cmt-media", "rep-cmt-infra", "rep-ceo-comment", "rep-macro-guidance-note"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener("input", () => {
+        autoResizeRepTextarea(el);
+        scheduleReportDraftSave();
+      });
+    });
+
+    $("rep-broker-mode").addEventListener("change", () => {});
     $("btn-copy-close-report").addEventListener("click", () => {
-      copyTextSafe($("close-report-text").textContent, "리포트가 복사되었습니다.");
+      const textOut = buildBrokerReportText();
+      copyTextSafe(textOut, "리포트가 복사되었습니다.");
     });
+    if ($("btn-clear-report-draft")) {
+      $("btn-clear-report-draft").addEventListener("click", () => {
+        clearReportDraft(true);
+        renderAll();
+        showToast("임시초안을 비웠습니다.");
+      });
+    }
     $("btn-publish-earnings").addEventListener("click", () => {
       const periodType = $("rep-period-type").value;
       const targetMeta = getTargetReportWeekMeta();
@@ -6437,17 +6831,19 @@
         }
       }
 
-      if (isInbody) {
+      const ibUnavailable = Boolean($("rep-ib-unavailable") && $("rep-ib-unavailable").checked);
+      if (isInbody && !ibUnavailable) {
         const ibDate = $("rep-ib-date").value || window.HSPC.getTodayLocalStr();
-        const muscleKg = parseFloat($("rep-ib-muscle").value);
-        const fatPct = parseFloat($("rep-ib-fatpct").value);
-        const fatKg = parseFloat($("rep-ib-fatkg").value);
-        if (Number.isNaN(muscleKg) || Number.isNaN(fatPct) || Number.isNaN(fatKg)) {
-          return alert("인바디 측정치(골격근량, 체지방률, 체지방량)를 모두 입력하세요.");
+        const ibVals = readInbodyInputsFromDom();
+        const muscleKg = ibVals.muscleKg;
+        const fatPct = ibVals.fatPct;
+        const fatKg = ibVals.fatKg;
+        if (!Number.isFinite(muscleKg) || !Number.isFinite(fatPct) || !Number.isFinite(fatKg)) {
+          return alert("인바디 핵심 측정치(골격근량, 체지방률, 체지방량)를 모두 입력하세요.");
         }
-        const idx = appState.inbodySeries.findIndex((i) => i.date === ibDate);
-        const row = { date: ibDate, muscleKg, fatKg, fatPct };
-        if (idx >= 0) appState.inbodySeries[idx] = row;
+        const row = Object.assign({ date: ibDate }, ibVals);
+        const idx = appState.inbodySeries.findIndex((i) => i && i.date === ibDate);
+        if (idx >= 0) appState.inbodySeries[idx] = Object.assign({}, appState.inbodySeries[idx], row);
         else { appState.inbodySeries.push(row); appState.inbodySeries.sort((a, b) => a.date.localeCompare(b.date)); }
       }
 
@@ -6648,7 +7044,7 @@
         NewsEngine.publishFromEarnings(appState, { periodType, label, date: pubDate, scopeFin, consensus, inbodyInfo, weeklyGuidance: currentWeekGuidance });
       }
 
-      appState.publishedReports.push({
+      const pubObj = {
         id: "rep-" + Date.now(),
         date: pubDate,
         periodType,
@@ -6661,25 +7057,29 @@
           kpis: JSON.parse(JSON.stringify(scopeFin.kpis || {})),
           guidanceSnapshot: currentWeekGuidance,
           consensus: isInbody ? null : { estRev: consensus.estRev, estOp: consensus.estOp, estNet: consensus.estNet, targetPrice: consensus.targetPrice },
-          inbody: isInbody && inbodyInfo.latest ? JSON.parse(JSON.stringify(inbodyInfo.latest)) : null,
+          inbody: isInbody && !ibUnavailable && inbodyInfo.latest ? JSON.parse(JSON.stringify(inbodyInfo.latest)) : null,
+          inbodyUnavailable: isInbody && ibUnavailable,
           divisionComments,
           ceoComment,
           macroGuidance
         },
         text
-      });
+      };
+      if (isInbody) {
+        const existPubIdx = appState.publishedReports.findIndex((pr) => pr && pr.periodType === "인바디" && pr.periodKey === pubPeriodKey);
+        if (existPubIdx >= 0) {
+          pubObj.id = appState.publishedReports[existPubIdx].id || pubObj.id;
+          appState.publishedReports[existPubIdx] = pubObj;
+        } else {
+          appState.publishedReports.push(pubObj);
+        }
+      } else {
+        appState.publishedReports.push(pubObj);
+      }
       irCategory = periodType;
       irSelectedKey = pubPeriodKey;
       irShowRaw = false;
-      $("rep-cmt-rnd").value = "";
-      $("rep-cmt-hc").value = "";
-      $("rep-cmt-fin").value = "";
-      $("rep-cmt-media").value = "";
-      $("rep-cmt-infra").value = "";
-      $("rep-ceo-comment").value = "";
-      if (periodType === "월간" || periodType === "분기" || periodType === "연간") {
-        $("rep-macro-guidance-note").value = "";
-      }
+      clearReportDraft(true);
 
       saveState(["dailyRecords", "settings", "news"]);
       populateInputsFromState();
@@ -7002,6 +7402,7 @@
 
 
   bindEvents();
+  restoreReportDraft();
   initPwaAndOfflineSync();
   // v10.0.5 Phase 2.2: Sync-First 부팅 게이트 — 원격 동기화 활성 시 Pull 완료(또는 3.5s 타임아웃) 전 로컬 08:00 봉 생성·Push 차단
   {

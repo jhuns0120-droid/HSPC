@@ -889,23 +889,109 @@ window.HSPC.PlanController = (function () {
       });
       card.addEventListener("drop", (e) => {
         e.preventDefault();
+        e.stopPropagation();
         card.classList.remove("is-drag-over");
         if (!dragInfo || dragInfo.level !== card.dataset.level || dragInfo.id === card.dataset.nodeId) return;
-        const lvl = dragInfo.level;
-        const arr = lvl === "Q" ? qList : lvl === "M" ? mList : wList;
-        const fromIdx = arr.findIndex((n) => n.id === dragInfo.id);
-        const toIdx = arr.findIndex((n) => n.id === card.dataset.nodeId);
-        if (fromIdx < 0 || toIdx < 0) return;
-        const [moved] = arr.splice(fromIdx, 1);
-        if (lvl === "W" && arr[toIdx]) {
-          moved.parentId = arr[toIdx].parentId ?? moved.parentId;
+        const rect = card.getBoundingClientRect();
+        const dropAfter = e.clientY > rect.top + rect.height / 2;
+        if (reorderNodeInSource(state, dragInfo.level, dragInfo.id, card.dataset.nodeId, { dropAfter })) {
+          dragInfo = null;
+          hooks.onMutate();
+          render(state);
+        } else {
+          dragInfo = null;
         }
-        arr.splice(toIdx, 0, moved);
-        dragInfo = null;
-        hooks.onMutate();
-        render(state);
       });
     });
+
+    // .pt-w-group 컨테이너 간 드래그 이동 지원 (다른 월간 그룹으로 주간 카드 이동)
+    grid.querySelectorAll(".pt-w-group").forEach((grp) => {
+      grp.addEventListener("dragover", (e) => {
+        if (!dragInfo || dragInfo.level !== "W") return;
+        e.preventDefault();
+        grp.classList.add("is-drag-over");
+      });
+      grp.addEventListener("dragleave", (e) => {
+        if (!grp.contains(e.relatedTarget)) grp.classList.remove("is-drag-over");
+      });
+      grp.addEventListener("drop", (e) => {
+        if (e.target.closest(".pt-node[draggable='true']")) return;
+        e.preventDefault();
+        grp.classList.remove("is-drag-over");
+        if (!dragInfo || dragInfo.level !== "W") return;
+        const targetParentId = grp.dataset.groupParent || null;
+        const wKey = `${activeM}-${activeW}`;
+        const srcArr = plan.cascade.weeks[wKey] || [];
+        const node = srcArr.find((n) => n && n.id === dragInfo.id);
+        if (node) {
+          node.parentId = targetParentId;
+          dragInfo = null;
+          hooks.onMutate();
+          render(state);
+        }
+      });
+    });
+  }
+
+  function reorderNodeInSource(state, level, fromId, targetId, opts) {
+    const plan = getPlan(state);
+    const wKey = `${activeM}-${activeW}`;
+    const srcArr = (opts && Array.isArray(opts.overrideArr))
+      ? opts.overrideArr
+      : level === "Q"
+        ? (plan.cascade.quarters[activeQ] || [])
+        : level === "M"
+          ? (plan.cascade.months[activeM] || [])
+          : (plan.cascade.weeks[wKey] || []);
+    const fromIdx = srcArr.findIndex((n) => n && n.id === fromId);
+    const toIdx = srcArr.findIndex((n) => n && n.id === targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return false;
+
+    // splice 전 targetParentId·refId 캡처 (fromIdx < toIdx 오프바이원 원천 제거)
+    const targetNode = srcArr[toIdx];
+    const targetParentId = targetNode ? targetNode.parentId : null;
+    const refId = targetNode ? targetNode.id : null;
+    const dropAfter = Boolean(opts && opts.dropAfter);
+
+    const [moved] = srcArr.splice(fromIdx, 1);
+    if (level === "W") {
+      moved.parentId = targetParentId ?? moved.parentId;
+    }
+    const nextToIdx = srcArr.findIndex((n) => n && n.id === refId);
+    if (nextToIdx >= 0) {
+      srcArr.splice(nextToIdx + (dropAfter ? 1 : 0), 0, moved);
+    } else {
+      srcArr.push(moved);
+    }
+    return true;
+  }
+
+  function swapNodeInSiblingGroup(targetArr, level, id, dir, parentIdSet) {
+    const idx = targetArr.findIndex((n) => n && n.id === id);
+    if (idx < 0) return false;
+    if (level === "Q") {
+      const swapIdx = dir === "move-up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= targetArr.length) return false;
+      const tmp = targetArr[idx];
+      targetArr[idx] = targetArr[swapIdx];
+      targetArr[swapIdx] = tmp;
+      return true;
+    }
+    const getGrpKey = (n) => (n && n.parentId && (!parentIdSet || parentIdSet.has(n.parentId))) ? n.parentId : "__orphan__";
+    const myKey = getGrpKey(targetArr[idx]);
+    const sibIdxs = [];
+    for (let i = 0; i < targetArr.length; i++) {
+      if (getGrpKey(targetArr[i]) === myKey) sibIdxs.push(i);
+    }
+    const pos = sibIdxs.indexOf(idx);
+    const swapPos = dir === "move-up" ? pos - 1 : pos + 1;
+    if (pos < 0 || swapPos < 0 || swapPos >= sibIdxs.length) return false;
+    const a = sibIdxs[pos];
+    const b = sibIdxs[swapPos];
+    const tmp = targetArr[a];
+    targetArr[a] = targetArr[b];
+    targetArr[b] = tmp;
+    return true;
   }
 
   function handleNodeAction(state, level, id, act, checked, rawVal) {
@@ -945,15 +1031,10 @@ window.HSPC.PlanController = (function () {
       const v = Math.max(0, parseInt(rawVal || "0", 10) || 0);
       node.estPages = v;
     } else if (act === "move-up" || act === "move-down") {
-      const idx = targetArr.findIndex((n) => n.id === id);
-      const swapIdx = act === "move-up" ? idx - 1 : idx + 1;
-      if (idx >= 0 && swapIdx >= 0 && swapIdx < targetArr.length) {
-        const tmp = targetArr[idx];
-        targetArr[idx] = targetArr[swapIdx];
-        targetArr[swapIdx] = tmp;
-      } else {
-        return;
-      }
+      const parentSet = level === "W"
+        ? new Set(mList.map((m) => m && m.id).filter(Boolean))
+        : (level === "M" ? new Set(qList.map((q) => q && q.id).filter(Boolean)) : null);
+      if (!swapNodeInSiblingGroup(targetArr, level, id, act, parentSet)) return;
     } else if (act === "jump") {
       const targetView = node.div === "rnd" ? "view-study"
         : node.div === "hc" ? "view-workout"
@@ -2546,5 +2627,5 @@ window.HSPC.PlanController = (function () {
     if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
-  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits };
+  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup };
 })();
