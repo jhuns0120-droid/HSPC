@@ -419,13 +419,24 @@ window.HSPC.PlanController = (function () {
     return Math.max(0, est - getTaskDoneUnits(task));
   }
 
-  function syncTaskDoneFlag(task) {
+  function syncTaskDoneFlag(task, opts) {
     if (!task) return;
     const est = getNodeEstPages(task);
-    const doneU = getTaskDoneUnits(task);
+    const fromLogs = Boolean(opts && opts.fromDailyLogs === true);
+    let doneU = 0;
+    if (fromLogs) {
+      const sum = task.dailyLogs && typeof task.dailyLogs === "object"
+        ? Object.values(task.dailyLogs).reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0)
+        : 0;
+      doneU = est > 0 ? Math.min(est, sum) : sum;
+    } else {
+      doneU = getTaskDoneUnits(task);
+    }
     task.doneUnits = doneU;
     if (est > 0) {
       task.done = doneU >= est;
+    } else if (fromLogs) {
+      task.done = doneU > 0;
     }
   }
 
@@ -1395,7 +1406,7 @@ window.HSPC.PlanController = (function () {
             target.dailyLogs = target.dailyLogs || {};
             if (val > 0) target.dailyLogs[dayS] = val;
             else delete target.dailyLogs[dayS];
-            syncTaskDoneFlag(target);
+            syncTaskDoneFlag(target, { fromDailyLogs: true });
 
             if (carry) {
               const nextD = getNextDayShort(dayS);
@@ -1602,10 +1613,17 @@ window.HSPC.PlanController = (function () {
               const otherSum = Object.entries(target.dailyLogs).reduce((s, [d, v]) => d === dayS ? s : s + Math.max(0, Number(v) || 0), 0);
               const fillVal = Math.max(0, est - otherSum);
               if (fillVal > 0) target.dailyLogs[dayS] = fillVal;
+              syncTaskDoneFlag(target, { fromDailyLogs: true });
             } else {
-              delete target.dailyLogs[dayS];
+              if (!hasDailyLogs(target) && target.done) {
+                target.dailyLogs = {};
+                target.doneUnits = 0;
+                target.done = false;
+              } else {
+                delete target.dailyLogs[dayS];
+                syncTaskDoneFlag(target, { fromDailyLogs: true });
+              }
             }
-            syncTaskDoneFlag(target);
           }
           if (hooks && typeof hooks.onTaskToggle === "function") {
             hooks.onTaskToggle(target, !!target.done);
@@ -2528,5 +2546,5 @@ window.HSPC.PlanController = (function () {
     if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
-  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress };
+  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits };
 })();

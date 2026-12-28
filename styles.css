@@ -321,7 +321,7 @@ body {
 }
 
 .nav-item:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .nav-item.active {
@@ -1433,7 +1433,7 @@ textarea {
 }
 
 .btn:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .btn-primary {
@@ -4490,7 +4490,7 @@ textarea {
 }
 
 .wo-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .wo-btn-primary {
@@ -7624,4 +7624,181 @@ textarea {
   .plan-strategy-hud { flex-direction: column; align-items: flex-start; }
   .wbs-label-cell { width: 150px; padding: 6px; font-size: 11px; }
   .wbs-label-cell.is-indent { padding-left: 16px; }
+}
+
+/* ============================================================
+ * v10.0.5 UI 5대 영구 규칙 + 모바일(360~430px) 가로 넘침·밀림 방지
+ * 1. 동심원 Border radius: outer = inner + padding
+ * 2. 외톨이 단어 방지: text-wrap: balance / pretty + keep-all
+ * 3. 고정폭 숫자: font-variant-numeric: tabular-nums
+ * 4. 눌림 촉감: :active transform: scale(0.96)
+ * 5. 시각적 정렬: 아이콘 버튼 +2px 광학 보정
+ * ============================================================ */
+
+/* 1) 동심원 곡률 (중첩 박스 공식: outer = inner + padding) */
+.card { border-radius: 16px; }
+.card > .subcard,
+.news-card .news-diag-box,
+.news-card .news-report-sec,
+.study-rubric-ext,
+.study-pastdb-row { border-radius: 10px; }
+.news-stat-chip,
+.wo-set-row { border-radius: 8px; }
+
+/* 2) 외톨이 단어 방지 & 한글 어절 줄바꿈 */
+h1, h2, h3, .card-title, .news-headline, .wo-ex-title, .plan-section-title, .modal-title, .study-unit-title {
+  text-wrap: balance;
+  word-break: keep-all;
+}
+p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .study-ext-body, .study-trap-list li, .wo-set-head {
+  text-wrap: pretty;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* 3) 고정폭 숫자 (변동 수치 전수 적용) */
+.kpi-value, .kpi-delta, #hdr-price, #hdr-change, #hdr-mcap, #hdr-per, #hdr-eps,
+.wo-kpi-pct, .wo-kpi-meta, .wo-ex-vol-strip, .wo-set-input, .wo-preset-btn,
+.timer-clock, .study-kpi-val, .news-stat-chip strong, .price-big,
+.badge, .data-table td, .plan-stat-val, .daily-day-meta, .rs-scale-tick {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 4) 눌림 촉감 (scale 0.96 통일) */
+.btn, .nav-item, .wo-btn, .wo-chip-btn, .wo-icon-btn, .wo-preset-btn,
+.wo-switch-row, .tf-btn, .div-tab-btn, .subj-btn, .pill-select,
+.study-m1-btn, .tl-nav-btn, .tl-today-btn {
+  transition: transform 0.08s ease-out, background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.btn:active, .nav-item:active, .wo-btn:active, .wo-chip-btn:active,
+.wo-icon-btn:active, .wo-preset-btn:active, .wo-switch-row:active,
+.tf-btn:active, .div-tab-btn:active, .subj-btn:active, .pill-select:active,
+.study-m1-btn:active, .tl-nav-btn:active, .tl-today-btn:active {
+  transform: scale(0.96);
+}
+
+/* 5) 시각적 정렬 (재생·화살표 아이콘 버튼 +2px 광학 보정) */
+#chart-pan-right,
+#perf-pan-right,
+.btn-play svg,
+.wo-play-icon,
+.tl-nav-btn:last-child {
+  padding-left: 2px;
+}
+.brand-mark svg {
+  transform: translateX(1px);
+}
+.wo-icon-btn svg {
+  display: block;
+}
+
+/* 전사 컨테이너 overflow-x 및 flex/grid 자식 min-width 방어 */
+.main-content, .view-section, .card, .subcard, .kpi-grid, .news-card,
+.news-stat-strip, .news-diag-grid, .wo-util-bar, .wo-rest-presets,
+.wo-ex-nav-btns, .wo-same-val-bar, .study-pastdb-bar, .study-rubric-ext,
+.daily-grid, .daily-task-row, .daily-task-chip, .plan-strategy-hud, .btn-row {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* 모바일(360~430px) 반응형 패딩 · 가로 넘침 제로화 */
+@media (max-width: 480px) {
+  .main-content {
+    padding: 10px 10px 24px !important;
+  }
+  .page-header {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .card > .subcard {
+    padding: 10px;
+    border-radius: 8px;
+  }
+  .kpi-grid {
+    gap: 8px;
+  }
+  .kpi-card {
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+  .kpi-value {
+    font-size: clamp(17px, 5vw, 22px);
+  }
+  .wo-util-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .wo-rest-presets,
+  .wo-ex-nav-btns {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .wo-chip-btn,
+  .wo-preset-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .wo-app-shell .wo-set-head,
+  .wo-app-shell .wo-set-row {
+    gap: 4px;
+    padding: 6px 4px;
+  }
+  .wo-same-val-bar {
+    padding: 6px 0;
+  }
+  .news-stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px;
+  }
+  .news-card {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .news-diag-grid {
+    grid-template-columns: 1fr !important;
+    gap: 8px;
+  }
+  .news-report-sec {
+    padding: 10px;
+    border-radius: 8px;
+  }
+  .study-pastdb-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .study-pastdb-bar select,
+  .study-pastdb-bar input,
+  .study-m1-btn {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .daily-task-row,
+  .daily-task-chip {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .btn-row {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 380px) {
+  .main-content {
+    padding: 8px 8px 20px !important;
+  }
+  .card {
+    padding: 10px;
+  }
+  .wo-preset-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .news-stat-chip {
+    padding: 6px 8px;
+  }
 }

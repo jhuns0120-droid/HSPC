@@ -286,6 +286,11 @@ window.HSPC.IntradayEngine = (function () {
       baseTicks = 8;
       capTicks = 16;
       volBoost = 6000;
+    } else if (type === "AMENDMENT") {
+      // 마감 후 정정공시 순차분(Δ) 비례 반영 (10만원/30분 환산 단위)
+      baseTicks = Math.min(20, Math.max(1, Math.round(absW * 0.45)));
+      capTicks = 40;
+      volBoost = 2800 + Math.round(absW * 350);
     } else if (type === "EARNINGS") {
       // 공식 실적발표 컨센서스 서프라이즈(%) 비례 강한 리레이팅 틱 반영
       baseTicks = Math.min(25, Math.max(4, Math.round(absW * 0.45)));
@@ -375,9 +380,19 @@ window.HSPC.IntradayEngine = (function () {
       const validBars = sanitizeBarsForDate(entry.bars, entry.date, entry.prevClose);
       if (validBars.length > 0) {
         seen.add(entry.date);
+        if (entry.closed === true) {
+          cleaned.push(entry);
+          return;
+        }
         const rec = {
           date: entry.date,
           prevClose: entry.prevClose || validBars[0].open,
+          open: Number(entry.open) > 0 ? Number(entry.open) : validBars[0].open,
+          high: Number(entry.high) > 0 ? Number(entry.high) : Math.max(...validBars.map((b) => b.high)),
+          low: Number(entry.low) > 0 ? Number(entry.low) : Math.min(...validBars.map((b) => b.low)),
+          currentPrice: Number(entry.currentPrice) > 0 ? Number(entry.currentPrice) : validBars[validBars.length - 1].close,
+          lastBarTs: Number(entry.lastBarTs) > 0 ? Number(entry.lastBarTs) : validBars[validBars.length - 1].ts,
+          closed: Boolean(entry.closed || (todayStr && recDateIsPast(entry.date, todayStr))),
           bars: validBars,
           events: Array.isArray(entry.events) ? entry.events.slice() : [],
           archivedCatalystWon: Number(entry.archivedCatalystWon || 0),
@@ -386,14 +401,20 @@ window.HSPC.IntradayEngine = (function () {
           consensusTriggeredDate: entry.consensusTriggeredDate || ""
         };
         trimEventsWithArchive(rec, 60);
-        if (todayStr && rec.date < todayStr) {
+        // 확정(closed)되지 않은 과거 미완성 세션만 전진 꼬리(Append-Only) 보완
+        if (!entry.closed && todayStr && rec.date < todayStr) {
           completeSessionBarsToClose(state, rec);
+          rec.closed = true;
         }
         cleaned.push(rec);
       }
     });
     cleaned.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     state.intradayHistory = cleaned.slice(-MAX_HISTORY_DAYS);
+  }
+
+  function recDateIsPast(dateStr, todayStr) {
+    return Boolean(dateStr && todayStr && String(dateStr) < String(todayStr));
   }
 
   function archivePreviousIntraday(state, todayStr) {
@@ -403,9 +424,16 @@ window.HSPC.IntradayEngine = (function () {
     const validBars = sanitizeBarsForDate(state.intraday.bars, prevDate, state.intraday.prevClose);
     if (validBars.length > 0) {
       const idx = state.intradayHistory.findIndex((h) => h.date === prevDate);
+      if (idx >= 0 && state.intradayHistory[idx].closed) return;
       const record = {
         date: prevDate,
         prevClose: state.intraday.prevClose || validBars[0].open,
+        open: Number(state.intraday.open) > 0 ? Number(state.intraday.open) : validBars[0].open,
+        high: Number(state.intraday.high) > 0 ? Number(state.intraday.high) : Math.max(...validBars.map((b) => b.high)),
+        low: Number(state.intraday.low) > 0 ? Number(state.intraday.low) : Math.min(...validBars.map((b) => b.low)),
+        currentPrice: Number(state.intraday.currentPrice) > 0 ? Number(state.intraday.currentPrice) : validBars[validBars.length - 1].close,
+        lastBarTs: validBars[validBars.length - 1].ts,
+        closed: true,
         bars: validBars,
         events: Array.isArray(state.intraday.events) ? state.intraday.events.slice() : [],
         archivedCatalystWon: Number(state.intraday.archivedCatalystWon || 0),
@@ -415,6 +443,7 @@ window.HSPC.IntradayEngine = (function () {
       };
       trimEventsWithArchive(record, 60);
       completeSessionBarsToClose(state, record);
+      record.closed = true;
       if (idx >= 0) state.intradayHistory[idx] = record;
       else state.intradayHistory.push(record);
       state.intradayHistory.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -471,7 +500,7 @@ window.HSPC.IntradayEngine = (function () {
     intra.lastBarTs = filled[filled.length - 1].ts;
   }
 
-  // v10.0.3 단일 결정론적 5분봉 슬롯 전진 코어 (syncToNow / replayDateSession / completeSessionBarsToClose 완전 통일)
+  // v10.0.5 단일 결정론적 5분봉 슬롯 전진 코어 (Append-Only 전진 전용: syncToNow / completeSessionBarsToClose)
   function getPriorDailyTech(state, targetDateStr) {
     const Engine = window.HSPC.Engine;
     const priorDaily = Array.isArray(state && state.dailyRecords)
@@ -630,8 +659,11 @@ window.HSPC.IntradayEngine = (function () {
     const nowMs = Date.now();
     const { openTs, closeTs } = getMarketWindowForDate(todayStr);
 
-    // 00:00~07:59 개장 전: 금일 5분봉 절대 미생성 (전일 20:00 종가·히스토리 유지)
+    // 00:00~07:59 개장 전: 금일 5분봉 신규 미생성 (기존 봉이 이미 존재하면 Append-Only 불변 보존)
     if (nowMs < openTs) {
+      if (state.intraday && state.intraday.date === todayStr && Array.isArray(state.intraday.bars) && state.intraday.bars.length > 0) {
+        return state.intraday;
+      }
       state.intraday = {
         date: todayStr,
         prevClose: baseClose,
@@ -648,14 +680,12 @@ window.HSPC.IntradayEngine = (function () {
       return state.intraday;
     }
 
-    // 08:00 이후: 기존 금일 세션이 있으면 장외 유령 봉 정화 후 재사용
+    // 08:00 이후: 기존 금일 세션이 있으면 확정 봉을 불변 유지한 채 재사용 (prevClose/dayPrevClose 덮어쓰기 금지)
     if (state.intraday && state.intraday.date === todayStr) {
-      const cleanedBars = sanitizeBarsForDate(state.intraday.bars, todayStr, baseClose);
+      const existingPrev = Number(state.intraday.prevClose) > 0 ? Number(state.intraday.prevClose) : baseClose;
+      const cleanedBars = sanitizeBarsForDate(state.intraday.bars, todayStr, existingPrev);
       if (cleanedBars.length > 0) {
-        if (state.intraday.prevClose !== baseClose) {
-          cleanedBars.forEach((b) => { b.dayPrevClose = baseClose; });
-        }
-        state.intraday.prevClose = baseClose;
+        state.intraday.prevClose = existingPrev;
         state.intraday.bars = cleanedBars;
         state.intraday.open = cleanedBars[0].open;
         state.intraday.currentPrice = cleanedBars[cleanedBars.length - 1].close;
@@ -827,31 +857,51 @@ window.HSPC.IntradayEngine = (function () {
         : 1.0;
     const adjDeltaWon = roundTick10(Math.abs(deltaWon) * alignMult) * dir;
 
+    const currentSlotTs = floorTo5Min(nowMs);
     const lastBar = intra.bars[intra.bars.length - 1];
+    // Append-Only 불변 가드: 확정 과거 5분봉(ts < currentSlotTs) 절대 수정 금지
+    if (!lastBar || lastBar.ts < currentSlotTs) {
+      if (dedupKey && state.intradayAfterHoursQueue.some((q) => q && q.dedupKey === dedupKey)) {
+        return intra;
+      }
+      state.intradayAfterHoursQueue.push({
+        ts: evTs,
+        timeLabel: formatHHMM(evTs),
+        type,
+        weight: Number(weight) || 1,
+        label: label || type,
+        dedupKey
+      });
+      if (state.intradayAfterHoursQueue.length > 30) {
+        state.intradayAfterHoursQueue = state.intradayAfterHoursQueue.slice(-30);
+      }
+      return intra;
+    }
+
     const beforePrice = intra.currentPrice;
     const nextPrice = applySoftResistanceMove(beforePrice, adjDeltaWon, intra.prevClose, band.softPct, lower, upper);
     const actualDelta = nextPrice - beforePrice;
     intra.fundamentalAnchor = clamp(roundTick10((intra.fundamentalAnchor || beforePrice) + actualDelta), lower, upper);
 
-    if (lastBar) {
-      lastBar.close = nextPrice;
-      lastBar.high = Math.max(lastBar.high, nextPrice);
-      lastBar.low = Math.min(lastBar.low, nextPrice);
-      lastBar.volume = Math.round((lastBar.volume || 0) + volBoost);
-      if (label && (dir > 0 || type === "DISCLOSURE" || type === "EXAM_COMPLETED")) {
-        lastBar.eventTag = String(label).slice(0, 18);
-      }
+    // 현재 열려 있는 최신 5분봉(lastBar.ts >= currentSlotTs)에만 실시간 반영
+    lastBar.close = nextPrice;
+    lastBar.high = Math.max(lastBar.high, nextPrice);
+    lastBar.low = Math.min(lastBar.low, nextPrice);
+    lastBar.volume = Math.round((lastBar.volume || 0) + volBoost);
+    if (label && (dir > 0 || type === "DISCLOSURE" || type === "EXAM_COMPLETED" || type === "AMENDMENT")) {
+      lastBar.eventTag = String(label).slice(0, 18);
     }
 
     intra.currentPrice = nextPrice;
     intra.high = Math.max(intra.high, nextPrice);
     intra.low = Math.min(intra.low, nextPrice);
     if (dir > 0) {
-      intra.lastActivityMs = Math.max(Number(intra.lastActivityMs || 0), evTs);
+      intra.lastActivityMs = Math.max(Number(intra.lastActivityMs || 0), nowMs);
     }
     intra.events.push({
       ts: evTs,
-      timeLabel: formatHHMM(evTs),
+      appliedBarTs: lastBar.ts,
+      timeLabel: formatHHMM(nowMs),
       type,
       label: label || type,
       weight: Number(weight) || 1,
@@ -879,6 +929,35 @@ window.HSPC.IntradayEngine = (function () {
     }
     combined.sort((a, b) => a.ts - b.ts);
     return combined;
+  }
+
+  function getReadOnlySummary(state, prevClose) {
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const status = getMarketSessionStatus(todayStr, Date.now());
+    const intra = state && state.intraday && state.intraday.date === todayStr ? state.intraday : null;
+    const bars = intra && Array.isArray(intra.bars) ? intra.bars : [];
+    const base = (intra && Number(intra.prevClose) > 0 ? Number(intra.prevClose) : 0) || prevClose || C.IPO_PRICE || 10000;
+    const curPrice = bars.length > 0 ? bars[bars.length - 1].close : (intra && Number(intra.currentPrice) > 0 ? Number(intra.currentPrice) : base);
+    const changeWon = curPrice - base;
+    const changePct = Number(((changeWon / Math.max(10, base)) * 100).toFixed(2));
+    const totalVol = bars.reduce((s, b) => s + (b.volume || 0), 0);
+    return {
+      date: todayStr,
+      sessionStatus: status,
+      open: intra && Number(intra.open) > 0 ? Number(intra.open) : base,
+      high: intra && Number(intra.high) > 0 ? Number(intra.high) : curPrice,
+      low: intra && Number(intra.low) > 0 ? Number(intra.low) : curPrice,
+      close: curPrice,
+      prevClose: base,
+      changeWon,
+      changePct,
+      volume: totalVol,
+      barCount: bars.length,
+      totalCombinedBars: bars.length,
+      afterHoursQueued: Array.isArray(state?.intradayAfterHoursQueue) ? state.intradayAfterHoursQueue.length : 0,
+      lastActivityMs: intra ? intra.lastActivityMs : 0,
+      events: intra && Array.isArray(intra.events) ? intra.events : []
+    };
   }
 
   function getSummary(state, prevClose) {
@@ -962,11 +1041,13 @@ window.HSPC.IntradayEngine = (function () {
     };
   }
 
-  // dailyRecords 일봉을 5분봉 실측 OHLCV와 1원 단위까지 강제 일치
+  // dailyRecords 최초 마감 확정 시점용 5분봉 OHLCV 동기화 (과거 CLOSED 일봉 덮어쓰기 금지)
   function syncDailyRecordFromIntraday(state, dateStr, prevCloseOverride) {
     if (!state || !dateStr || !Array.isArray(state.dailyRecords)) return false;
     const dailyIdx = state.dailyRecords.findIndex((r) => r && r.date === dateStr);
     if (dailyIdx < 0) return false;
+    const rec = state.dailyRecords[dailyIdx];
+    if (rec.sessionStatus === "CLOSED") return false;
     const ohlcv = getDaySessionOhlcv(state, dateStr);
     if (!ohlcv) return false;
 
@@ -977,7 +1058,6 @@ window.HSPC.IntradayEngine = (function () {
           ? roundTick10(Number(priorDaily[priorDaily.length - 1].market.close))
           : roundTick10(ohlcv.prevClose || ohlcv.open));
 
-    const rec = state.dailyRecords[dailyIdx];
     rec.market = rec.market || {};
     rec.market.open = ohlcv.open;
     rec.market.high = Math.max(ohlcv.high, ohlcv.open, ohlcv.close);
@@ -994,301 +1074,22 @@ window.HSPC.IntradayEngine = (function () {
     return true;
   }
 
-  // v9.8 Phase 0: 5분봉 → 일/주/월봉 단방향 SSOT 상시 정합화 (과거 미완성 보완 + 1원 단위 일치 + prevClose 체인 정렬)
-  function reconcileDailyWithIntraday(state) {
-    if (!state || !Array.isArray(state.dailyRecords)) return false;
-    ensureHistoryContainer(state);
-    let changed = false;
-    const sorted = state.dailyRecords.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    for (let i = 0; i < sorted.length; i++) {
-      const rec = sorted[i];
-      if (!rec || !rec.date) continue;
-      const prevRec = i > 0 ? sorted[i - 1] : null;
-      const prevClose = prevRec && Number(prevRec.market?.close) > 0 ? Number(prevRec.market.close) : undefined;
-      if (syncDailyRecordFromIntraday(state, rec.date, prevClose)) {
-        changed = true;
-      }
-    }
-    // intraday 및 intradayHistory 각 세션의 dayPrevClose도 직전 마감 일봉 종가와 정렬
-    const findPriorClose = (dStr) => {
-      const priors = sorted.filter((r) => r && r.date < dStr && Number(r.market?.close) > 0);
-      return priors.length ? Number(priors[priors.length - 1].market.close) : 0;
-    };
-    (state.intradayHistory || []).forEach((h) => {
-      if (!h || !h.date || !Array.isArray(h.bars)) return;
-      const pc = findPriorClose(h.date);
-      if (pc > 0 && h.prevClose !== pc) {
-        h.prevClose = pc;
-        h.bars.forEach((b) => { b.dayPrevClose = pc; });
-        changed = true;
-      }
-    });
-    if (state.intraday && state.intraday.date && Array.isArray(state.intraday.bars)) {
-      const pc = findPriorClose(state.intraday.date);
-      if (pc > 0 && state.intraday.prevClose !== pc) {
-        state.intraday.prevClose = pc;
-        state.intraday.bars.forEach((b) => { b.dayPrevClose = pc; });
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  function inferEventTypeFromTag(tag) {
-    const s = String(tag || "");
-    if (s.includes("분석") || s.includes("통계")) return "NEWS_STATS";
-    if (s.includes("공시")) return "DISCLOSURE";
-    if (s.includes("운동")) return "WORKOUT";
-    if (s.includes("순공") || s.includes("타이머")) return "TIMER";
-    if (s.includes("완료:")) return "TASK";
-    if (s.includes("실적")) return "EARNINGS";
-    if (s.includes("예상치")) return "CONSENSUS";
-    return "STUDY";
-  }
-
-  function hasIntradayDiscontinuity(sessionObj) {
-    if (!sessionObj || !Array.isArray(sessionObj.bars) || sessionObj.bars.length === 0) return false;
-    const bars = sessionObj.bars;
-    for (let i = 1; i < bars.length; i++) {
-      if (!bars[i] || !bars[i - 1]) continue;
-      if (bars[i].open !== bars[i - 1].close) return true;
-      if (!bars[i].eventTag && Math.abs((bars[i].close || 0) - (bars[i].open || 0)) >= 150) return true;
-    }
-    const anchor = Number(sessionObj.fundamentalAnchor || 0);
-    if (anchor <= 0) return true;
-    const openP = Number(sessionObj.open || bars[0].open || 0);
-    const evSum = (Array.isArray(sessionObj.events) ? sessionObj.events : []).reduce((sum, ev) => {
-      if (!ev || ev.type === "OPEN") return sum;
-      return sum + (Number(ev.deltaWon) || 0);
-    }, 0);
-    const expectedAnchor = openP + Number(sessionObj.archivedCatalystWon || 0) + evSum - Number(sessionObj.driftWonAccum || 0);
-    if (Math.abs(anchor - expectedAnchor) >= 50) return true;
-    return false;
-  }
-
-  // 특정 날짜의 기존 events(원본 rawDeltaWon 보존)를 100% 멱등 동일 코어로 재구성
-  function replayDateSession(state, targetDateStr, opts) {
-    if (!state || !targetDateStr) return { replayed: false };
-    ensureHistoryContainer(state);
-    const isActiveMatch = Boolean(state.intraday && state.intraday.date === targetDateStr);
-    const histIdx = state.intradayHistory.findIndex((h) => h && h.date === targetDateStr);
-    const dailyIdx = Array.isArray(state.dailyRecords)
-      ? state.dailyRecords.findIndex((r) => r && r.date === targetDateStr)
-      : -1;
-
-    if (!isActiveMatch && histIdx < 0) return { replayed: false };
-
-    const src = isActiveMatch ? state.intraday : state.intradayHistory[histIdx];
-    const srcBars = Array.isArray(src.bars) ? src.bars : [];
-    const priorDaily = Array.isArray(state.dailyRecords)
-      ? state.dailyRecords.filter((r) => r && r.date < targetDateStr)
-      : [];
-    const oldPrevClose = roundTick10(
-      Number(src.prevClose) > 0
-        ? Number(src.prevClose)
-        : (priorDaily.length ? priorDaily[priorDaily.length - 1].market.close : (C.IPO_PRICE || 10000))
-    );
-    const forcedPrev = opts && Number(opts.forcePrevClose) > 0 ? roundTick10(Number(opts.forcePrevClose)) : 0;
-    const priorClose = priorDaily.length && Number(priorDaily[priorDaily.length - 1].market?.close) > 0
-      ? roundTick10(Number(priorDaily[priorDaily.length - 1].market.close))
-      : 0;
-    const prevClose = forcedPrev || priorClose || oldPrevClose;
-
-    const { openTs, closeTs } = getMarketWindowForDate(targetDateStr);
-    const band = getBandLimits(state, prevClose, targetDateStr);
-    const { upper, lower } = band;
-    const oldOpen = roundTick10(Number(src.open || (srcBars[0] && srcBars[0].open) || oldPrevClose));
-    const oldGap = oldOpen - oldPrevClose;
-    const openPrice = clamp(roundTick10(prevClose + oldGap), lower, upper);
-
-    const validSrcBars = sanitizeBarsForDate(srcBars, targetDateStr, oldPrevClose);
-    const forcedEnd = opts && Number(opts.targetEndTs) > 0 ? floorTo5Min(Number(opts.targetEndTs)) : 0;
-    const lastSrcTs = validSrcBars.length > 0 ? validSrcBars[validSrcBars.length - 1].ts : openTs;
-    const endTs = dailyIdx >= 0
-      ? closeTs
-      : clamp(Math.max(forcedEnd, lastSrcTs), openTs, closeTs);
-
-    let rawEvents = Array.isArray(src.events)
-      ? src.events.filter((ev) => ev && ev.type && ev.type !== "OPEN" && typeof ev.ts === "number")
-          .slice()
-          .sort((a, b) => a.ts - b.ts)
-      : [];
-    // 아카이브 중 events 유실된 구버전 데이터 → bars.eventTag 폴백 복원
-    if (rawEvents.length === 0 && validSrcBars.length > 0) {
-      rawEvents = validSrcBars
-        .filter((b) => b.eventTag && b.eventTag !== "개장" && b.eventTag !== "장마감" && b.eventTag !== "개장(장외반영)")
-        .map((b) => ({
-          ts: b.ts,
-          timeLabel: b.timeLabel || formatHHMM(b.ts),
-          type: inferEventTypeFromTag(b.eventTag),
-          label: b.eventTag,
-          deltaWon: 0
-        }));
-    }
-    const hasExplicitConsensus = rawEvents.some((ev) => ev && ev.type === "CONSENSUS");
-    const eventsBySlot = new Map();
-    rawEvents.forEach((ev) => {
-      const slotTs = clamp(floorTo5Min(ev.ts), openTs, endTs);
-      if (!eventsBySlot.has(slotTs)) eventsBySlot.set(slotTs, []);
-      eventsBySlot.get(slotTs).push(ev);
-    });
-
-    const firstTag = (validSrcBars[0] && validSrcBars[0].eventTag) ? validSrcBars[0].eventTag : "개장";
-    const firstBar = {
-      ts: openTs,
-      date: targetDateStr,
-      timeLabel: formatHHMM(openTs),
-      open: openPrice,
-      high: openPrice,
-      low: openPrice,
-      close: openPrice,
-      volume: (validSrcBars[0] && Number(validSrcBars[0].volume) > 0) ? Math.round(Number(validSrcBars[0].volume)) : 1200,
-      eventTag: firstTag,
-      dayPrevClose: prevClose
-    };
-    const existingOpenEv = Array.isArray(src.events) ? src.events.find((ev) => ev && ev.type === "OPEN") : null;
-    const ctx = {
-      dateStr: targetDateStr,
-      openTs,
-      closeTs,
-      prevClose,
-      openPrice,
-      band,
-      driftFloor: Math.max(lower, roundTick10(openPrice * 0.992)),
-      dailyTech: getPriorDailyTech(state, targetDateStr),
-      isFriday: new Date(`${targetDateStr}T09:00:00`).getDay() === 5,
-      fri9Ts: new Date(`${targetDateStr}T09:00:00`).getTime(),
-      skipAutoConsensus: hasExplicitConsensus,
-      consensusTriggeredDate: hasExplicitConsensus ? targetDateStr : "",
-      bars: [firstBar],
-      events: [{
-        ts: openTs,
-        timeLabel: firstBar.timeLabel,
-        type: "OPEN",
-        label: (existingOpenEv && existingOpenEv.label) ? String(existingOpenEv.label) : "08:00 정규장 개장",
-        deltaWon: openPrice - prevClose
-      }],
-      fundamentalAnchor: openPrice,
-      lastActivityMs: openTs,
-      driftWonAccum: 0,
-      archivedCatalystWon: Number(src.archivedCatalystWon || 0)
-    };
-
-    let curTs = openTs + FIVE_MIN_MS;
-    let guard = 0;
-    while (curTs <= endTs && curTs <= closeTs && guard < 160) {
-      guard += 1;
-      const bar = advanceSlotDeterministic(ctx, curTs, state);
-
-      const slotEvs = eventsBySlot.get(curTs) || [];
-      slotEvs.forEach((ev) => {
-        const lbl = String(ev.label || ev.type || "");
-        const isNegLabel = lbl.includes("취소") || lbl.includes("하락") || lbl.includes("미달");
-        const hasRaw = ev.rawDeltaWon !== undefined && Number.isFinite(Number(ev.rawDeltaWon));
-        let rawDelta = hasRaw ? Number(ev.rawDeltaWon) : Number(ev.deltaWon);
-        let volBoost = 2200;
-        if (!hasRaw && (!Number.isFinite(rawDelta) || rawDelta === 0)) {
-          const fallbackW = ev.type === "WORKOUT" ? 8000 : ev.type === "STUDY" ? 3 : ev.type === "TASK" ? 4 : ev.type === "DISCLOSURE" ? 1 : 10;
-          const evWeight = Number.isFinite(Number(ev.weight)) && Number(ev.weight) !== 0
-            ? Number(ev.weight)
-            : (isNegLabel ? -fallbackW : fallbackW);
-          const est = calcCatalystTicks(ev.type, evWeight, band.catalystMult);
-          rawDelta = est.deltaWon;
-          volBoost = est.volBoost;
-        }
-        const beforeP = bar.close;
-        const nextP = applySoftResistanceMove(beforeP, rawDelta, prevClose, band.softPct, lower, upper);
-        const appliedDelta = nextP - beforeP;
-        ctx.fundamentalAnchor = clamp(roundTick10(ctx.fundamentalAnchor + appliedDelta), lower, upper);
-        bar.close = nextP;
-        bar.high = Math.max(bar.high, nextP);
-        bar.low = Math.min(bar.low, nextP);
-        bar.volume = Math.round(bar.volume + volBoost);
-        if (lbl && (appliedDelta !== 0 || ev.type === "DISCLOSURE" || ev.type === "EXAM_COMPLETED")) bar.eventTag = lbl.slice(0, 18);
-        if (appliedDelta >= 0 || ev.type === "DISCLOSURE" || ev.type === "EXAM_COMPLETED") ctx.lastActivityMs = Math.max(ctx.lastActivityMs, ev.ts);
-        // 원본 rawDeltaWon 영구 보존 (N회 리플레이 100% 멱등 보장)
-        ctx.events.push(Object.assign({}, ev, {
-          rawDeltaWon: hasRaw ? Number(ev.rawDeltaWon) : rawDelta,
-          deltaWon: appliedDelta
-        }));
-      });
-
-      curTs += FIVE_MIN_MS;
-    }
-
-    const rebuiltBars = ctx.bars;
-    const high = Math.max(...rebuiltBars.map((b) => b.high));
-    const low = Math.min(...rebuiltBars.map((b) => b.low));
-    const close = rebuiltBars[rebuiltBars.length - 1].close;
-    const totalVol = rebuiltBars.reduce((s, b) => s + (b.volume || 0), 0);
-
-    const finalized = {
-      date: targetDateStr,
-      prevClose,
-      open: openPrice,
-      currentPrice: close,
-      fundamentalAnchor: ctx.fundamentalAnchor,
-      high,
-      low,
-      bars: rebuiltBars,
-      events: ctx.events,
-      archivedCatalystWon: ctx.archivedCatalystWon,
-      lastActivityMs: ctx.lastActivityMs,
-      lastBarTs: rebuiltBars[rebuiltBars.length - 1].ts,
-      driftWonAccum: ctx.driftWonAccum,
-      consensusTriggeredDate: ctx.consensusTriggeredDate
-    };
-    trimEventsWithArchive(finalized, 60);
-
-    if (isActiveMatch) {
-      state.intraday = Object.assign({}, src, finalized);
-    }
-    if (histIdx >= 0) {
-      state.intradayHistory[histIdx] = {
-        date: targetDateStr,
-        prevClose,
-        bars: rebuiltBars,
-        events: finalized.events,
-        archivedCatalystWon: finalized.archivedCatalystWon,
-        driftWonAccum: finalized.driftWonAccum,
-        fundamentalAnchor: finalized.fundamentalAnchor,
-        consensusTriggeredDate: finalized.consensusTriggeredDate
-      };
-    }
-    if (dailyIdx >= 0) {
-      syncDailyRecordFromIntraday(state, targetDateStr, prevClose);
-    }
-
-    return {
-      replayed: true,
-      date: targetDateStr,
-      prevClose,
-      barCount: rebuiltBars.length,
-      open: openPrice,
-      high,
-      low,
-      close,
-      volume: totalVol
-    };
-  }
-
   return {
     getMarketWindowForDate,
     getMarketSessionStatus,
     getKstSlotSeedKey,
+    floorTo5Min,
     advanceSlotDeterministic,
     ensureToday,
     syncToNow,
     pushCatalyst,
     getCombinedIntradayBars,
+    getReadOnlySummary,
     getSummary,
     buildPreviewBar,
     getDaySessionOhlcv,
     syncDailyRecordFromIntraday,
     completeSessionBarsToClose,
-    reconcileDailyWithIntraday,
-    repairGapsInBars,
-    hasIntradayDiscontinuity,
-    replayDateSession
+    repairGapsInBars
   };
 })();

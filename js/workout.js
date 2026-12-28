@@ -1351,8 +1351,6 @@ window.HSPC.WorkoutController = (function () {
             ${[60, 90, 120, 150].map((sec) => `<button type="button" class="wo-preset-btn ${ex.restSec === sec ? "is-active" : ""}" data-wo-rest-preset="${sec}">${sec}s</button>`).join("")}
           </div>
           <div class="wo-ex-nav-btns">
-            <button type="button" class="wo-chip-btn" id="wo-btn-prev-best" title="이전 기록 최고 중량으로 미완료 세트 채우기">전회차 최고 불러오기</button>
-            <button type="button" class="wo-chip-btn" id="wo-btn-plus-25" title="미완료 세트 +2.5kg 증량">+2.5kg 점진과부하</button>
             <button type="button" class="wo-chip-btn" id="wo-prev-ex" ${ui.activeExIdx === 0 ? "disabled" : ""}>‹ 이전</button>
             <button type="button" class="wo-chip-btn" id="wo-next-ex" ${isLastEx ? "disabled" : ""}>다음 ›</button>
           </div>
@@ -2048,54 +2046,6 @@ window.HSPC.WorkoutController = (function () {
           render(state);
         });
       });
-      const prevBestBtn = $("wo-btn-prev-best");
-      if (prevBestBtn) {
-        prevBestBtn.addEventListener("click", () => {
-          blurActiveInput();
-          const prev = getLastExerciseRecord(wo, ex.name);
-          if (!prev || !Array.isArray(prev.sets) || !prev.sets.length) {
-            alert("이전 수행 기록이 없습니다.");
-            return;
-          }
-          let bestW = 0;
-          let bestR = 0;
-          prev.sets.forEach((ps) => {
-            if (!ps) return;
-            const w = Number(ps.weightKg ?? ps.weight ?? 0);
-            const r = Number(ps.reps ?? 0);
-            if (w > bestW || (w === bestW && r > bestR)) {
-              bestW = w;
-              bestR = r;
-            }
-          });
-          if (bestW <= 0) {
-            alert("불러올 유효 중량 기록이 없습니다.");
-            return;
-          }
-          ex.sets.forEach((s) => {
-            if (!s.done) {
-              s.weightKg = bestW;
-              if (bestR > 0 && !s.reps) s.reps = bestR;
-            }
-          });
-          hooks.onMutate();
-          render(state);
-        });
-      }
-      const plus25Btn = $("wo-btn-plus-25");
-      if (plus25Btn) {
-        plus25Btn.addEventListener("click", () => {
-          blurActiveInput();
-          ex.sets.forEach((s) => {
-            if (!s.done) {
-              const cur = Number(s.weightKg) || 0;
-              s.weightKg = Math.round((cur + 2.5) * 10) / 10;
-            }
-          });
-          hooks.onMutate();
-          render(state);
-        });
-      }
       const addSetBtn = $("wo-btn-add-set");
       if (addSetBtn) {
         addSetBtn.addEventListener("click", () => {
