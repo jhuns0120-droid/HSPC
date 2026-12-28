@@ -34,6 +34,29 @@ window.HSPC.IntradayEngine = (function () {
     return Math.floor(ts / FIVE_MIN_MS) * FIVE_MIN_MS;
   }
 
+  // KST(UTC+9) 기준 결정론적 슬롯 시드 키 (기기 타임존 차이 무관 동일 파동)
+  function getKstSlotSeedKey(ts) {
+    const kst = new Date(Number(ts) + 9 * 60 * 60 * 1000);
+    return `${kst.getUTCFullYear()}-${pad2(kst.getUTCMonth() + 1)}-${pad2(kst.getUTCDate())}-${pad2(kst.getUTCHours())}${pad2(kst.getUTCMinutes())}`;
+  }
+
+  // events 60건 상한 잘림 시 버려진 비-OPEN 촉매 deltaWon을 archivedCatalystWon에 보존해 오탐 차단
+  function trimEventsWithArchive(sessionObj, maxEvents = 60) {
+    if (!sessionObj || !Array.isArray(sessionObj.events)) return;
+    if (sessionObj.archivedCatalystWon === undefined || !Number.isFinite(Number(sessionObj.archivedCatalystWon))) {
+      sessionObj.archivedCatalystWon = 0;
+    }
+    if (sessionObj.events.length <= maxEvents) return;
+    const dropCount = sessionObj.events.length - maxEvents;
+    const dropped = sessionObj.events.splice(0, dropCount);
+    let extra = 0;
+    dropped.forEach((ev) => {
+      if (!ev || ev.type === "OPEN") return;
+      extra += Number(ev.deltaWon) || 0;
+    });
+    sessionObj.archivedCatalystWon = Number(sessionObj.archivedCatalystWon || 0) + extra;
+  }
+
   // 전 요일 동일: 08:00 개장 ~ 20:00 폐장 (1영업일 145봉)
   function getMarketWindowForDate(dateStr) {
     const openDt = new Date(`${dateStr}T08:00:00`);
@@ -145,9 +168,10 @@ window.HSPC.IntradayEngine = (function () {
     const softPct = Math.max(0.005, Number(bandCfg && bandCfg.softPct) || 0.012);
     const effRangeMult = clamp(liq.rangeMult * modeRangeMult, 0.9, 2.8);
 
-    const n1 = seededNoise(`${dateStr}-${ts}-p`);
-    const n2 = seededNoise(`${dateStr}-${ts}-h`);
-    const n3 = seededNoise(`${dateStr}-${ts}-l`);
+    const kstKey = getKstSlotSeedKey(ts);
+    const n1 = seededNoise(`${kstKey}-p`);
+    const n2 = seededNoise(`${kstKey}-h`);
+    const n3 = seededNoise(`${kstKey}-l`);
 
     // 펀더멘털 기준가 대비 ±0.35% 이상 이격 시 탄성 복원력 작동
     const anchorDev = (anchorPrice - prevPrice) / Math.max(10, prevPrice * 0.0035);
@@ -258,6 +282,10 @@ window.HSPC.IntradayEngine = (function () {
       baseTicks = Math.min(6, Math.max(1, Math.round(absW * 1.2)));
       capTicks = 12;
       volBoost = 2400 + Math.round(absW * 450);
+    } else if (type === "EXAM_COMPLETED") {
+      baseTicks = 8;
+      capTicks = 16;
+      volBoost = 6000;
     } else if (type === "EARNINGS") {
       // 공식 실적발표 컨센서스 서프라이즈(%) 비례 강한 리레이팅 틱 반영
       baseTicks = Math.min(25, Math.max(4, Math.round(absW * 0.45)));
@@ -351,8 +379,13 @@ window.HSPC.IntradayEngine = (function () {
           date: entry.date,
           prevClose: entry.prevClose || validBars[0].open,
           bars: validBars,
-          events: Array.isArray(entry.events) ? entry.events.slice(-60) : []
+          events: Array.isArray(entry.events) ? entry.events.slice() : [],
+          archivedCatalystWon: Number(entry.archivedCatalystWon || 0),
+          driftWonAccum: Number(entry.driftWonAccum || 0),
+          fundamentalAnchor: Number(entry.fundamentalAnchor || 0),
+          consensusTriggeredDate: entry.consensusTriggeredDate || ""
         };
+        trimEventsWithArchive(rec, 60);
         if (todayStr && rec.date < todayStr) {
           completeSessionBarsToClose(state, rec);
         }
@@ -374,8 +407,13 @@ window.HSPC.IntradayEngine = (function () {
         date: prevDate,
         prevClose: state.intraday.prevClose || validBars[0].open,
         bars: validBars,
-        events: Array.isArray(state.intraday.events) ? state.intraday.events.slice(-60) : []
+        events: Array.isArray(state.intraday.events) ? state.intraday.events.slice() : [],
+        archivedCatalystWon: Number(state.intraday.archivedCatalystWon || 0),
+        driftWonAccum: Number(state.intraday.driftWonAccum || 0),
+        fundamentalAnchor: Number(state.intraday.fundamentalAnchor || 0),
+        consensusTriggeredDate: state.intraday.consensusTriggeredDate || ""
       };
+      trimEventsWithArchive(record, 60);
       completeSessionBarsToClose(state, record);
       if (idx >= 0) state.intradayHistory[idx] = record;
       else state.intradayHistory.push(record);
@@ -433,7 +471,92 @@ window.HSPC.IntradayEngine = (function () {
     intra.lastBarTs = filled[filled.length - 1].ts;
   }
 
-  // v9.8 Phase 0: 전일/과거 미완성 5분봉 세션을 20:00 마감 봉까지 결정론적으로 자동 연장 보완
+  // v10.0.3 단일 결정론적 5분봉 슬롯 전진 코어 (syncToNow / replayDateSession / completeSessionBarsToClose 완전 통일)
+  function getPriorDailyTech(state, targetDateStr) {
+    const Engine = window.HSPC.Engine;
+    const priorDaily = Array.isArray(state && state.dailyRecords)
+      ? state.dailyRecords.filter((r) => r && r.date < targetDateStr)
+      : [];
+    return Engine && Engine.evaluateTechnicalSignal && priorDaily.length >= 6
+      ? Engine.evaluateTechnicalSignal(priorDaily.map((r) => r.market).filter(Boolean))
+      : { score: 0, volMult: 1.0, tags: [] };
+  }
+
+  function advanceSlotDeterministic(ctx, curTs, state) {
+    const Engine = window.HSPC.Engine;
+    const prevBar = ctx.bars[ctx.bars.length - 1];
+    const prevPrice = prevBar ? prevBar.close : ctx.openPrice;
+    let eventTag = curTs === ctx.closeTs ? "장마감" : "";
+    let extraVol = 0;
+    let inactivityBias = 0;
+
+    // 금요일 09:00 주간실적발표 D-1 컨센서스 1회 결정론 반영 (명시적 CONSENSUS 보유 시 skip)
+    if (ctx.isFriday && curTs >= ctx.fri9Ts && ctx.consensusTriggeredDate !== ctx.dateStr && !ctx.skipAutoConsensus && Engine && Engine.evaluateFridayConsensus) {
+      const fri = Engine.evaluateFridayConsensus(state && state.weeklyGuidance, (state && state.weeklyEarningsHistory) || [], ctx.dateStr);
+      const rawDeltaWon = Math.round(fri.ticks * ctx.band.catalystMult) * (C.KRX_TICK || 10);
+      const prevAnchor = ctx.fundamentalAnchor;
+      ctx.fundamentalAnchor = applySoftResistanceMove(prevAnchor, rawDeltaWon, ctx.prevClose, ctx.band.softPct, ctx.band.lower, ctx.band.upper);
+      const appliedDelta = ctx.fundamentalAnchor - prevAnchor;
+      ctx.consensusTriggeredDate = ctx.dateStr;
+      eventTag = fri.label;
+      extraVol += fri.volBoost;
+      ctx.events.push({
+        ts: curTs,
+        timeLabel: formatHHMM(curTs),
+        type: "CONSENSUS",
+        label: `주간실적 예상치 (${fri.label})`,
+        rawDeltaWon,
+        deltaWon: appliedDelta,
+        dedupKey: `consensus-${ctx.dateStr}`
+      });
+    }
+
+    const protectedNow = isProtectedSlot(curTs, state);
+    const inactiveMs = curTs - (ctx.lastActivityMs || ctx.openTs);
+    if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !protectedNow) {
+      const slotIdx = Math.floor((curTs - ctx.openTs) / FIVE_MIN_MS);
+      if (slotIdx % 4 === 0 && ctx.fundamentalAnchor > ctx.driftFloor) {
+        const nextAnchor = clamp(roundTick10(ctx.fundamentalAnchor - 10), ctx.driftFloor, ctx.band.upper);
+        if (nextAnchor < ctx.fundamentalAnchor) {
+          ctx.driftWonAccum = Number(ctx.driftWonAccum || 0) + (ctx.fundamentalAnchor - nextAnchor);
+          ctx.fundamentalAnchor = nextAnchor;
+          extraVol += 260;
+        }
+      }
+      inactivityBias = -0.18;
+    }
+
+    const impBias = (!protectedNow && Engine && typeof Engine.evaluateImplicitConsensus === "function")
+      ? Engine.evaluateImplicitConsensus(state).implicitDriftBias
+      : 0;
+    const effInactivityBias = inactivityBias + clamp(impBias * 200, -0.20, 0.30);
+
+    const recent5m = ctx.bars.slice(-130);
+    const intraTech = Engine && Engine.evaluateTechnicalSignal && recent5m.length >= 6
+      ? Engine.evaluateTechnicalSignal(recent5m)
+      : { score: 0, volMult: 1.0, tags: [] };
+    const blendedTechScore = clamp(intraTech.score * 0.70 + ctx.dailyTech.score * 0.30, -1, 1);
+
+    const bar = buildMicroBar(
+      ctx.dateStr,
+      curTs,
+      prevPrice,
+      ctx.fundamentalAnchor,
+      ctx.band.lower,
+      ctx.band.upper,
+      ctx.prevClose,
+      blendedTechScore,
+      intraTech.volMult,
+      effInactivityBias,
+      eventTag,
+      extraVol,
+      ctx.band
+    );
+    ctx.bars.push(bar);
+    return bar;
+  }
+
+  // v9.8 Phase 0 / v10.0.3: 전일/과거 미완성 5분봉 세션을 20:00 마감 봉까지 동일 코어로 자동 연장 보완
   function completeSessionBarsToClose(state, sessionObj, targetEndTs) {
     if (!sessionObj || !sessionObj.date || !Array.isArray(sessionObj.bars) || sessionObj.bars.length === 0) return false;
     const dateStr = sessionObj.date;
@@ -447,74 +570,55 @@ window.HSPC.IntradayEngine = (function () {
     if (lastExisting.ts >= endTs) return false;
 
     const band = getBandLimits(state || {}, prevClose, dateStr);
-    const { upper, lower } = band;
     const openPrice = sessionObj.bars[0].open || prevClose;
-    let anchor = Number(sessionObj.fundamentalAnchor) > 0 ? Number(sessionObj.fundamentalAnchor) : lastExisting.close;
-    const driftFloor = Math.max(lower, roundTick10(openPrice * 0.992));
+    const initAnchor = Number(sessionObj.fundamentalAnchor) > 0 ? Number(sessionObj.fundamentalAnchor) : lastExisting.close;
     let lastActivityMs = Number(sessionObj.lastActivityMs) || lastExisting.ts;
     if (Array.isArray(sessionObj.events) && sessionObj.events.length > 0) {
       const maxEvTs = Math.max(...sessionObj.events.map((e) => Number(e && e.ts) || 0));
       if (maxEvTs > lastActivityMs) lastActivityMs = maxEvTs;
     }
-    const Engine = window.HSPC.Engine;
-    const priorDaily = Array.isArray(state?.dailyRecords)
-      ? state.dailyRecords.filter((r) => r && r.date < dateStr)
-      : [];
-    const dailyTech = Engine && Engine.evaluateTechnicalSignal && priorDaily.length >= 6
-      ? Engine.evaluateTechnicalSignal(priorDaily.map((r) => r.market).filter(Boolean))
-      : { score: 0, volMult: 1.0, tags: [] };
+    const evList = Array.isArray(sessionObj.events) ? sessionObj.events : [];
+    const hasConsensusEv = evList.some((e) => e && e.type === "CONSENSUS");
+    const ctx = {
+      dateStr,
+      openTs,
+      closeTs,
+      prevClose,
+      openPrice,
+      band,
+      driftFloor: Math.max(band.lower, roundTick10(openPrice * 0.992)),
+      dailyTech: getPriorDailyTech(state, dateStr),
+      isFriday: new Date(`${dateStr}T09:00:00`).getDay() === 5,
+      fri9Ts: new Date(`${dateStr}T09:00:00`).getTime(),
+      skipAutoConsensus: hasConsensusEv,
+      consensusTriggeredDate: hasConsensusEv ? dateStr : (sessionObj.consensusTriggeredDate || ""),
+      bars: sessionObj.bars,
+      events: evList,
+      fundamentalAnchor: initAnchor,
+      lastActivityMs,
+      driftWonAccum: Number(sessionObj.driftWonAccum || 0),
+      archivedCatalystWon: Number(sessionObj.archivedCatalystWon || 0)
+    };
 
     let curTs = lastExisting.ts + FIVE_MIN_MS;
     let guard = 0;
     while (curTs <= endTs && curTs <= closeTs && guard < 160) {
       guard += 1;
-      const prevBar = sessionObj.bars[sessionObj.bars.length - 1];
-      const prevPrice = prevBar.close;
-      let extraVol = 0;
-      let inactivityBias = 0;
-      const eventTag = curTs === closeTs ? "장마감" : "";
-      const inactiveMs = curTs - lastActivityMs;
-      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs)) {
-        const slotIdx = Math.floor((curTs - openTs) / FIVE_MIN_MS);
-        if (slotIdx % 4 === 0 && anchor > driftFloor) {
-          const nextAnchor = clamp(roundTick10(anchor - 10), driftFloor, upper);
-          if (nextAnchor < anchor) {
-            anchor = nextAnchor;
-            extraVol += 260;
-          }
-        }
-        inactivityBias = -0.18;
-      }
-      const recent5m = sessionObj.bars.slice(-130);
-      const intraTech = Engine && Engine.evaluateTechnicalSignal && recent5m.length >= 6
-        ? Engine.evaluateTechnicalSignal(recent5m)
-        : { score: 0, volMult: 1.0, tags: [] };
-      const blendedTechScore = clamp(intraTech.score * 0.70 + dailyTech.score * 0.30, -1, 1);
-      const bar = buildMicroBar(
-        dateStr,
-        curTs,
-        prevPrice,
-        anchor,
-        lower,
-        upper,
-        prevClose,
-        blendedTechScore,
-        intraTech.volMult,
-        inactivityBias,
-        eventTag,
-        extraVol,
-        band
-      );
-      sessionObj.bars.push(bar);
+      advanceSlotDeterministic(ctx, curTs, state);
       curTs += FIVE_MIN_MS;
     }
     sessionObj.prevClose = prevClose;
-    sessionObj.open = sessionObj.bars[0].open;
-    sessionObj.currentPrice = sessionObj.bars[sessionObj.bars.length - 1].close;
-    sessionObj.high = Math.max(...sessionObj.bars.map((b) => b.high));
-    sessionObj.low = Math.min(...sessionObj.bars.map((b) => b.low));
-    sessionObj.lastBarTs = sessionObj.bars[sessionObj.bars.length - 1].ts;
-    sessionObj.fundamentalAnchor = anchor;
+    sessionObj.open = ctx.bars[0].open;
+    sessionObj.currentPrice = ctx.bars[ctx.bars.length - 1].close;
+    sessionObj.high = Math.max(...ctx.bars.map((b) => b.high));
+    sessionObj.low = Math.min(...ctx.bars.map((b) => b.low));
+    sessionObj.lastBarTs = ctx.bars[ctx.bars.length - 1].ts;
+    sessionObj.fundamentalAnchor = ctx.fundamentalAnchor;
+    sessionObj.driftWonAccum = ctx.driftWonAccum;
+    sessionObj.consensusTriggeredDate = ctx.consensusTriggeredDate;
+    sessionObj.events = ctx.events;
+    sessionObj.archivedCatalystWon = ctx.archivedCatalystWon;
+    trimEventsWithArchive(sessionObj, 60);
     return true;
   }
 
@@ -564,7 +668,7 @@ window.HSPC.IntradayEngine = (function () {
     }
 
     // 금일 08:00 신규 개장 봉 생성 (장외 촉매 대기열 일괄 반영)
-    const { openPrice, afterHoursApplied } = computeOpenPrice(state, baseClose, true);
+    const { openPrice, afterHoursApplied } = computeOpenPrice(state, baseClose, true, todayStr);
     const firstBar = {
       ts: openTs,
       date: todayStr,
@@ -594,6 +698,7 @@ window.HSPC.IntradayEngine = (function () {
         label: afterHoursApplied > 0 ? `08:00 개장 (장외 활동 ${afterHoursApplied}건 반영)` : "08:00 정규장 개장",
         deltaWon: openPrice - baseClose
       }],
+      archivedCatalystWon: 0,
       lastActivityMs: openTs,
       lastBarTs: openTs,
       driftWonAccum: 0,
@@ -619,18 +724,32 @@ window.HSPC.IntradayEngine = (function () {
     if (targetTs <= intra.lastBarTs) return intra;
 
     const band = getBandLimits(state, intra.prevClose, todayStr);
-    const { upper, lower } = band;
+    const openPrice = intra.open || intra.prevClose;
     if (!intra.fundamentalAnchor || intra.fundamentalAnchor <= 0) {
-      intra.fundamentalAnchor = intra.open || intra.prevClose;
+      intra.fundamentalAnchor = openPrice;
     }
-    // 방치 감쇠는 개장가 대비 최대 -0.8%까지만 허용 (과도한 폭락 방지)
-    const driftFloor = Math.max(lower, roundTick10(intra.open * 0.992));
-    const Engine = window.HSPC.Engine;
-    const dailyTech = Engine && Engine.evaluateTechnicalSignal && Array.isArray(state.dailyRecords)
-      ? Engine.evaluateTechnicalSignal(state.dailyRecords.map((r) => r.market).filter(Boolean))
-      : { score: 0, volMult: 1.0, tags: [] };
-    const isFriday = new Date(`${todayStr}T09:00:00`).getDay() === 5;
-    const fri9Ts = new Date(`${todayStr}T09:00:00`).getTime();
+    intra.events = Array.isArray(intra.events) ? intra.events : [];
+    const hasConsensusEv = intra.events.some((e) => e && e.type === "CONSENSUS");
+    const ctx = {
+      dateStr: todayStr,
+      openTs,
+      closeTs,
+      prevClose: intra.prevClose,
+      openPrice,
+      band,
+      driftFloor: Math.max(band.lower, roundTick10(openPrice * 0.992)),
+      dailyTech: getPriorDailyTech(state, todayStr),
+      isFriday: new Date(`${todayStr}T09:00:00`).getDay() === 5,
+      fri9Ts: new Date(`${todayStr}T09:00:00`).getTime(),
+      skipAutoConsensus: hasConsensusEv,
+      consensusTriggeredDate: hasConsensusEv ? todayStr : (intra.consensusTriggeredDate || ""),
+      bars: intra.bars,
+      events: intra.events,
+      fundamentalAnchor: intra.fundamentalAnchor,
+      lastActivityMs: intra.lastActivityMs || openTs,
+      driftWonAccum: Number(intra.driftWonAccum || 0),
+      archivedCatalystWon: Number(intra.archivedCatalystWon || 0)
+    };
 
     let curTs = intra.lastBarTs + FIVE_MIN_MS;
     if (curTs < openTs) curTs = openTs;
@@ -638,74 +757,7 @@ window.HSPC.IntradayEngine = (function () {
     let guard = 0;
     while (curTs <= targetTs && curTs <= closeTs && guard < 160) {
       guard += 1;
-      const lastBar = intra.bars[intra.bars.length - 1];
-      const prevPrice = lastBar ? lastBar.close : intra.currentPrice;
-      let eventTag = curTs === closeTs ? "장마감" : "";
-      let extraVol = 0;
-      let inactivityBias = 0;
-
-      // 금요일 09:00 주간실적발표 D-1 예상치(컨센서스) 1회 자동 반영 (미공시 당주 내부 실적 참조 없음)
-      if (isFriday && curTs >= fri9Ts && intra.consensusTriggeredDate !== todayStr && Engine && Engine.evaluateFridayConsensus) {
-        const fri = Engine.evaluateFridayConsensus(state.weeklyGuidance, state.weeklyEarningsHistory || [], todayStr);
-        const deltaWon = Math.round(fri.ticks * band.catalystMult) * (C.KRX_TICK || 10);
-        intra.fundamentalAnchor = applySoftResistanceMove(intra.fundamentalAnchor, deltaWon, intra.prevClose, band.softPct, lower, upper);
-        intra.consensusTriggeredDate = todayStr;
-        eventTag = fri.label;
-        extraVol = fri.volBoost;
-        intra.events = intra.events || [];
-        intra.events.push({
-          ts: curTs,
-          timeLabel: formatHHMM(curTs),
-          type: "CONSENSUS",
-          label: `주간실적 예상치 (${fri.label})`,
-          deltaWon
-        });
-      }
-
-      const inactiveMs = curTs - (intra.lastActivityMs || openTs);
-      // 30분 이상 미활동 + 정규장(08:00~20:00) 비보호 구간 → 기회비용 하향 드리프트 (보호구간은 정지)
-      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs, state)) {
-        const slotIdx = Math.floor((curTs - openTs) / FIVE_MIN_MS);
-        if (slotIdx % 4 === 0 && intra.fundamentalAnchor > driftFloor) {
-          const nextAnchor = clamp(roundTick10(intra.fundamentalAnchor - 10), driftFloor, upper);
-          if (nextAnchor < intra.fundamentalAnchor) {
-            intra.driftWonAccum = (intra.driftWonAccum || 0) + (intra.fundamentalAnchor - nextAnchor);
-            intra.fundamentalAnchor = nextAnchor;
-            extraVol += 260;
-          }
-        }
-        inactivityBias = -0.18;
-      }
-
-      // v10.0 Implicit Consensus 완만한 자연 리레이팅 드리프트 (일간 최대 +0.15%, 보호구간 정지)
-      const impBias = (!isProtectedSlot(curTs, state) && Engine && typeof Engine.evaluateImplicitConsensus === "function")
-        ? Engine.evaluateImplicitConsensus(state).implicitDriftBias
-        : 0;
-      const effInactivityBias = inactivityBias + clamp(impBias * 200, -0.20, 0.30);
-
-      // 5분봉 추세추종 + 일봉 추세 가중 결합
-      const recent5m = intra.bars.slice(-130);
-      const intraTech = Engine && Engine.evaluateTechnicalSignal && recent5m.length >= 6
-        ? Engine.evaluateTechnicalSignal(recent5m)
-        : { score: 0, volMult: 1.0, tags: [] };
-      const blendedTechScore = clamp(intraTech.score * 0.70 + dailyTech.score * 0.30, -1, 1);
-
-      const bar = buildMicroBar(
-        todayStr,
-        curTs,
-        prevPrice,
-        intra.fundamentalAnchor,
-        lower,
-        upper,
-        intra.prevClose,
-        blendedTechScore,
-        intraTech.volMult,
-        effInactivityBias,
-        eventTag,
-        extraVol,
-        band
-      );
-      intra.bars.push(bar);
+      const bar = advanceSlotDeterministic(ctx, curTs, state);
       intra.currentPrice = bar.close;
       intra.high = Math.max(intra.high, bar.high);
       intra.low = Math.min(intra.low, bar.low);
@@ -713,10 +765,16 @@ window.HSPC.IntradayEngine = (function () {
       curTs += FIVE_MIN_MS;
     }
 
+    intra.fundamentalAnchor = ctx.fundamentalAnchor;
+    intra.driftWonAccum = ctx.driftWonAccum;
+    intra.consensusTriggeredDate = ctx.consensusTriggeredDate;
+    intra.events = ctx.events;
+    intra.archivedCatalystWon = ctx.archivedCatalystWon;
+    trimEventsWithArchive(intra, 60);
     return intra;
   }
 
-  function pushCatalyst(state, type, weight, label) {
+  function pushCatalyst(state, type, weight, label, opts) {
     const records = state.dailyRecords || [];
     const todayStr = window.HSPC.getTodayLocalStr();
     const prevRec = records.slice().reverse().find((r) => r.date < todayStr) || records[records.length - 1];
@@ -724,16 +782,22 @@ window.HSPC.IntradayEngine = (function () {
 
     ensureHistoryContainer(state);
     const nowMs = Date.now();
+    const evTs = opts && typeof opts.ts === "number" && Number.isFinite(opts.ts) ? opts.ts : nowMs;
+    const dedupKey = opts && opts.dedupKey ? String(opts.dedupKey) : "";
     const status = getMarketSessionStatus(todayStr, nowMs);
 
     // 장외 시간(20:00~07:59) 또는 당일 마감 확정 후 → 봉을 움직이지 않고 익일 08:00 시가 갭 대기열에 적립
     if (status !== "OPEN" || isTodayClosed(state, todayStr)) {
+      if (dedupKey && state.intradayAfterHoursQueue.some((q) => q && q.dedupKey === dedupKey)) {
+        return ensureToday(state, prevClose);
+      }
       state.intradayAfterHoursQueue.push({
-        ts: nowMs,
-        timeLabel: formatHHMM(nowMs),
+        ts: evTs,
+        timeLabel: formatHHMM(evTs),
         type,
         weight: Number(weight) || 1,
-        label: label || type
+        label: label || type,
+        dedupKey
       });
       if (state.intradayAfterHoursQueue.length > 30) {
         state.intradayAfterHoursQueue = state.intradayAfterHoursQueue.slice(-30);
@@ -742,6 +806,11 @@ window.HSPC.IntradayEngine = (function () {
     }
 
     const intra = syncToNow(state, prevClose);
+    intra.events = Array.isArray(intra.events) ? intra.events : [];
+    if (dedupKey && intra.events.some((ev) => ev && ev.dedupKey === dedupKey)) {
+      return intra;
+    }
+
     const band = getBandLimits(state, intra.prevClose, todayStr);
     const { upper, lower } = band;
     const { dir, deltaWon, volBoost } = calcCatalystTicks(type, weight, band.catalystMult);
@@ -769,7 +838,7 @@ window.HSPC.IntradayEngine = (function () {
       lastBar.high = Math.max(lastBar.high, nextPrice);
       lastBar.low = Math.min(lastBar.low, nextPrice);
       lastBar.volume = Math.round((lastBar.volume || 0) + volBoost);
-      if (label && (dir > 0 || type === "DISCLOSURE")) {
+      if (label && (dir > 0 || type === "DISCLOSURE" || type === "EXAM_COMPLETED")) {
         lastBar.eventTag = String(label).slice(0, 18);
       }
     }
@@ -778,20 +847,19 @@ window.HSPC.IntradayEngine = (function () {
     intra.high = Math.max(intra.high, nextPrice);
     intra.low = Math.min(intra.low, nextPrice);
     if (dir > 0) {
-      intra.lastActivityMs = nowMs;
+      intra.lastActivityMs = Math.max(Number(intra.lastActivityMs || 0), evTs);
     }
-    intra.events = intra.events || [];
     intra.events.push({
-      ts: nowMs,
-      timeLabel: formatHHMM(nowMs),
+      ts: evTs,
+      timeLabel: formatHHMM(evTs),
       type,
       label: label || type,
       weight: Number(weight) || 1,
-      deltaWon: actualDelta
+      rawDeltaWon: adjDeltaWon,
+      deltaWon: actualDelta,
+      dedupKey
     });
-    if (intra.events.length > 60) {
-      intra.events = intra.events.slice(-60);
-    }
+    trimEventsWithArchive(intra, 60);
 
     return intra;
   }
@@ -993,12 +1061,12 @@ window.HSPC.IntradayEngine = (function () {
       if (!ev || ev.type === "OPEN") return sum;
       return sum + (Number(ev.deltaWon) || 0);
     }, 0);
-    const expectedAnchor = openP + evSum - Number(sessionObj.driftWonAccum || 0);
+    const expectedAnchor = openP + Number(sessionObj.archivedCatalystWon || 0) + evSum - Number(sessionObj.driftWonAccum || 0);
     if (Math.abs(anchor - expectedAnchor) >= 50) return true;
     return false;
   }
 
-  // 특정 날짜(예: 2026-12-20~22)의 기존 events(유실 시 bars.eventTag 폴백)를 보존한 채 새 변동성 엔진으로 연쇄 재구성
+  // 특정 날짜의 기존 events(원본 rawDeltaWon 보존)를 100% 멱등 동일 코어로 재구성
   function replayDateSession(state, targetDateStr, opts) {
     if (!state || !targetDateStr) return { replayed: false };
     ensureHistoryContainer(state);
@@ -1057,17 +1125,13 @@ window.HSPC.IntradayEngine = (function () {
           deltaWon: 0
         }));
     }
+    const hasExplicitConsensus = rawEvents.some((ev) => ev && ev.type === "CONSENSUS");
     const eventsBySlot = new Map();
     rawEvents.forEach((ev) => {
       const slotTs = clamp(floorTo5Min(ev.ts), openTs, endTs);
       if (!eventsBySlot.has(slotTs)) eventsBySlot.set(slotTs, []);
       eventsBySlot.get(slotTs).push(ev);
     });
-
-    const Engine = window.HSPC.Engine;
-    const dailyTech = Engine && Engine.evaluateTechnicalSignal && priorDaily.length >= 6
-      ? Engine.evaluateTechnicalSignal(priorDaily.map((r) => r.market).filter(Boolean))
-      : { score: 0, volMult: 1.0, tags: [] };
 
     const firstTag = (validSrcBars[0] && validSrcBars[0].eventTag) ? validSrcBars[0].eventTag : "개장";
     const firstBar = {
@@ -1082,75 +1146,48 @@ window.HSPC.IntradayEngine = (function () {
       eventTag: firstTag,
       dayPrevClose: prevClose
     };
-    const rebuiltBars = [firstBar];
     const existingOpenEv = Array.isArray(src.events) ? src.events.find((ev) => ev && ev.type === "OPEN") : null;
-    const rebuiltEvents = [{
-      ts: openTs,
-      timeLabel: firstBar.timeLabel,
-      type: "OPEN",
-      label: (existingOpenEv && existingOpenEv.label) ? String(existingOpenEv.label) : "08:00 정규장 개장",
-      deltaWon: openPrice - prevClose
-    }];
-
-    let fundamentalAnchor = openPrice;
-    let lastActivityMs = openTs;
-    let driftWonAccum = 0;
-    const driftFloor = Math.max(lower, roundTick10(openPrice * 0.992));
+    const ctx = {
+      dateStr: targetDateStr,
+      openTs,
+      closeTs,
+      prevClose,
+      openPrice,
+      band,
+      driftFloor: Math.max(lower, roundTick10(openPrice * 0.992)),
+      dailyTech: getPriorDailyTech(state, targetDateStr),
+      isFriday: new Date(`${targetDateStr}T09:00:00`).getDay() === 5,
+      fri9Ts: new Date(`${targetDateStr}T09:00:00`).getTime(),
+      skipAutoConsensus: hasExplicitConsensus,
+      consensusTriggeredDate: hasExplicitConsensus ? targetDateStr : "",
+      bars: [firstBar],
+      events: [{
+        ts: openTs,
+        timeLabel: firstBar.timeLabel,
+        type: "OPEN",
+        label: (existingOpenEv && existingOpenEv.label) ? String(existingOpenEv.label) : "08:00 정규장 개장",
+        deltaWon: openPrice - prevClose
+      }],
+      fundamentalAnchor: openPrice,
+      lastActivityMs: openTs,
+      driftWonAccum: 0,
+      archivedCatalystWon: Number(src.archivedCatalystWon || 0)
+    };
 
     let curTs = openTs + FIVE_MIN_MS;
     let guard = 0;
     while (curTs <= endTs && curTs <= closeTs && guard < 160) {
       guard += 1;
-      const prevBar = rebuiltBars[rebuiltBars.length - 1];
-      const prevPrice = prevBar.close;
-      let extraVol = 0;
-      let eventTag = curTs === closeTs ? "장마감" : "";
-      let inactivityBias = 0;
-
-      const inactiveMs = curTs - lastActivityMs;
-      if (inactiveMs >= INACTIVITY_THRESHOLD_MS && !isProtectedSlot(curTs)) {
-        const slotIdx = Math.floor((curTs - openTs) / FIVE_MIN_MS);
-        if (slotIdx % 4 === 0 && fundamentalAnchor > driftFloor) {
-          const nextAnchor = clamp(roundTick10(fundamentalAnchor - 10), driftFloor, upper);
-          if (nextAnchor < fundamentalAnchor) {
-            driftWonAccum += (fundamentalAnchor - nextAnchor);
-            fundamentalAnchor = nextAnchor;
-            extraVol += 260;
-          }
-        }
-        inactivityBias = -0.18;
-      }
-
-      const recent5m = rebuiltBars.slice(-130);
-      const intraTech = Engine && Engine.evaluateTechnicalSignal && recent5m.length >= 6
-        ? Engine.evaluateTechnicalSignal(recent5m)
-        : { score: 0, volMult: 1.0, tags: [] };
-      const blendedTechScore = clamp(intraTech.score * 0.70 + dailyTech.score * 0.30, -1, 1);
-
-      const bar = buildMicroBar(
-        targetDateStr,
-        curTs,
-        prevPrice,
-        fundamentalAnchor,
-        lower,
-        upper,
-        prevClose,
-        blendedTechScore,
-        intraTech.volMult,
-        inactivityBias,
-        eventTag,
-        extraVol,
-        band
-      );
+      const bar = advanceSlotDeterministic(ctx, curTs, state);
 
       const slotEvs = eventsBySlot.get(curTs) || [];
       slotEvs.forEach((ev) => {
         const lbl = String(ev.label || ev.type || "");
         const isNegLabel = lbl.includes("취소") || lbl.includes("하락") || lbl.includes("미달");
-        let rawDelta = Number(ev.deltaWon);
+        const hasRaw = ev.rawDeltaWon !== undefined && Number.isFinite(Number(ev.rawDeltaWon));
+        let rawDelta = hasRaw ? Number(ev.rawDeltaWon) : Number(ev.deltaWon);
         let volBoost = 2200;
-        if (!Number.isFinite(rawDelta) || rawDelta === 0) {
-          // 구 상한 벽 고착(actualDelta=0) 또는 유실 복원 촉매 → ev.weight 우선, 없을 시 폴백 가중치 사용
+        if (!hasRaw && (!Number.isFinite(rawDelta) || rawDelta === 0)) {
           const fallbackW = ev.type === "WORKOUT" ? 8000 : ev.type === "STUDY" ? 3 : ev.type === "TASK" ? 4 : ev.type === "DISCLOSURE" ? 1 : 10;
           const evWeight = Number.isFinite(Number(ev.weight)) && Number(ev.weight) !== 0
             ? Number(ev.weight)
@@ -1162,47 +1199,60 @@ window.HSPC.IntradayEngine = (function () {
         const beforeP = bar.close;
         const nextP = applySoftResistanceMove(beforeP, rawDelta, prevClose, band.softPct, lower, upper);
         const appliedDelta = nextP - beforeP;
-        fundamentalAnchor = clamp(roundTick10(fundamentalAnchor + appliedDelta), lower, upper);
+        ctx.fundamentalAnchor = clamp(roundTick10(ctx.fundamentalAnchor + appliedDelta), lower, upper);
         bar.close = nextP;
         bar.high = Math.max(bar.high, nextP);
         bar.low = Math.min(bar.low, nextP);
         bar.volume = Math.round(bar.volume + volBoost);
-        if (lbl && (appliedDelta !== 0 || ev.type === "DISCLOSURE")) bar.eventTag = lbl.slice(0, 18);
-        if (appliedDelta >= 0 || ev.type === "DISCLOSURE") lastActivityMs = Math.max(lastActivityMs, ev.ts);
-        rebuiltEvents.push(Object.assign({}, ev, { deltaWon: appliedDelta }));
+        if (lbl && (appliedDelta !== 0 || ev.type === "DISCLOSURE" || ev.type === "EXAM_COMPLETED")) bar.eventTag = lbl.slice(0, 18);
+        if (appliedDelta >= 0 || ev.type === "DISCLOSURE" || ev.type === "EXAM_COMPLETED") ctx.lastActivityMs = Math.max(ctx.lastActivityMs, ev.ts);
+        // 원본 rawDeltaWon 영구 보존 (N회 리플레이 100% 멱등 보장)
+        ctx.events.push(Object.assign({}, ev, {
+          rawDeltaWon: hasRaw ? Number(ev.rawDeltaWon) : rawDelta,
+          deltaWon: appliedDelta
+        }));
       });
 
-      rebuiltBars.push(bar);
       curTs += FIVE_MIN_MS;
     }
 
+    const rebuiltBars = ctx.bars;
     const high = Math.max(...rebuiltBars.map((b) => b.high));
     const low = Math.min(...rebuiltBars.map((b) => b.low));
     const close = rebuiltBars[rebuiltBars.length - 1].close;
     const totalVol = rebuiltBars.reduce((s, b) => s + (b.volume || 0), 0);
 
+    const finalized = {
+      date: targetDateStr,
+      prevClose,
+      open: openPrice,
+      currentPrice: close,
+      fundamentalAnchor: ctx.fundamentalAnchor,
+      high,
+      low,
+      bars: rebuiltBars,
+      events: ctx.events,
+      archivedCatalystWon: ctx.archivedCatalystWon,
+      lastActivityMs: ctx.lastActivityMs,
+      lastBarTs: rebuiltBars[rebuiltBars.length - 1].ts,
+      driftWonAccum: ctx.driftWonAccum,
+      consensusTriggeredDate: ctx.consensusTriggeredDate
+    };
+    trimEventsWithArchive(finalized, 60);
+
     if (isActiveMatch) {
-      state.intraday = Object.assign({}, src, {
-        date: targetDateStr,
-        prevClose,
-        open: openPrice,
-        currentPrice: close,
-        fundamentalAnchor,
-        high,
-        low,
-        bars: rebuiltBars,
-        events: rebuiltEvents.slice(-60),
-        lastActivityMs,
-        lastBarTs: rebuiltBars[rebuiltBars.length - 1].ts,
-        driftWonAccum
-      });
+      state.intraday = Object.assign({}, src, finalized);
     }
     if (histIdx >= 0) {
       state.intradayHistory[histIdx] = {
         date: targetDateStr,
         prevClose,
         bars: rebuiltBars,
-        events: rebuiltEvents.slice(-60)
+        events: finalized.events,
+        archivedCatalystWon: finalized.archivedCatalystWon,
+        driftWonAccum: finalized.driftWonAccum,
+        fundamentalAnchor: finalized.fundamentalAnchor,
+        consensusTriggeredDate: finalized.consensusTriggeredDate
       };
     }
     if (dailyIdx >= 0) {
@@ -1225,6 +1275,8 @@ window.HSPC.IntradayEngine = (function () {
   return {
     getMarketWindowForDate,
     getMarketSessionStatus,
+    getKstSlotSeedKey,
+    advanceSlotDeterministic,
     ensureToday,
     syncToNow,
     pushCatalyst,

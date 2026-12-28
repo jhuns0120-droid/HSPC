@@ -817,7 +817,31 @@ window.HSPC.WorkoutController = (function () {
       return { bestWeightKg: bestSetW, bestSet: bestSetW > 0 ? `${bestSetW}kg × ${bestSetR}` : "", matchedName: bestSetEx, est1rm: bestEst1rm };
     };
     const latPrimary = toKpiObj("latpulldown", ["latpulldown", "랫풀다운", "latpull"], ["onearm", "원암", "single", "싱글", "armpulldown", "암풀다운"]);
-    const latFallback = null;
+    const latFallback = (() => {
+      let bestW = 0;
+      let bestR = 0;
+      let bestEx = "";
+      (wo.history || []).forEach((rec) => {
+        (rec.exercises || []).forEach((ex) => {
+          const nm = String(ex.name || "").toLowerCase().replace(/\s+/g, "");
+          const isLat = ["latpulldown", "랫풀다운", "latpull"].some((kw) => nm.includes(kw));
+          const isOneArm = ["onearm", "원암", "single", "싱글"].some((kw) => nm.includes(kw));
+          const isArmPull = ["armpulldown", "암풀다운"].some((kw) => nm.includes(kw));
+          if (!isLat || !isOneArm || isArmPull) return;
+          (ex.sets || []).forEach((s) => {
+            if (!s || s.done === false || s.isWarmup || String(s.setType || "").toUpperCase() === "W") return;
+            const w = Number(s?.weightKg ?? s?.weight ?? 0);
+            const r = Number(s?.reps ?? 0);
+            if (w > 0 && r > 0 && (w > bestW || (w === bestW && r > bestR))) {
+              bestW = w;
+              bestR = r;
+              bestEx = ex.name || "";
+            }
+          });
+        });
+      });
+      return bestW > 0 ? { bestWeightKg: bestW, bestSet: `${bestW}kg × ${bestR}`, matchedName: bestEx } : null;
+    })();
     const benchBest = toKpiObj("bench", ["benchpress", "벤치프레스"], ["decline", "dumbbell", "덤벨", "디클라인"]);
     const squatBest = toKpiObj("squat", ["barbellsquat", "바벨스쿼트", "squat", "스쿼트"], ["bulgarian", "split", "불가리안", "스플릿", "goblet", "고블릿"]);
     const calcPct = (val, target) => (val > 0 ? Math.min(999, Math.round((val / target) * 100)) : 0);
@@ -876,7 +900,7 @@ window.HSPC.WorkoutController = (function () {
           <div class="wo-kpi-item">
             <span>${label}</span>
             <div class="wo-kpi-main"><strong>-</strong></div>
-            <small class="wo-kpi-meta">목표 ${targetKg}kg</small>
+            <small class="wo-kpi-meta">원암 ${escapeHtml(fallbackData.bestSet)} · 양측 미기록</small>
           </div>
         `;
       }

@@ -189,7 +189,7 @@ window.HSPC.PlanController = (function () {
     if (!wkMeta.examProtectedMedia) {
       const mDates = Object.keys(state.mediaMonthlySnapshots || {}).sort();
       const lastM = mDates[mDates.length - 1];
-      if (!lastM || ((new Date(todayStr + "T09:00:00") - new Date(lastM + "-28T09:00:00")) / 86400000) > 35) {
+      if (!lastM || ((new Date(todayStr + "T09:00:00") - new Date(lastM + "-28T09:00:00")) / 86400000) > 30) {
         warnBadges.push(`<span class="hud-warn is-soft">미디어 30일+ 공백</span>`);
       }
     }

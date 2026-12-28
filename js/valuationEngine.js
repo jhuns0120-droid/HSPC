@@ -875,10 +875,11 @@ window.HSPC.Engine = (function () {
     const idleCash = Number(finMeta.idleCashKrw || 0);
     const stock = Number(finMeta.stockPortfolioValue !== undefined ? finMeta.stockPortfolioValue : (comp.stockPortfolioValue || 0));
     const fxRate = Number(finMeta.usdKrwRef || 1380);
+    const fxAsOf = String(finMeta.fxAsOf || (state && state.fxReference && state.fxReference.asOf) || "기준 미설정");
     const total = cash + idleCash + stock;
     const cashPct = total > 0 ? ((cash + idleCash) / total) * 100 : 12.0;
     const tier = cashPct >= 15.0 ? "safe" : cashPct >= 12.0 ? "ok" : "warn";
-    return { cash, idleCash, stock, total, fxRate, cashPct, tier };
+    return { cash, idleCash, stock, total, fxRate, fxAsOf, cashPct, tier };
   }
 
   return {

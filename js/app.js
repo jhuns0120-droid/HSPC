@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0.2";
+  const APP_VERSION = "v10.0.3";
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -421,19 +421,21 @@
           nextCascade.weeks["2026-12-W51"] = w51;
         }
 
-        // 52W 미완료 18년 카드 → 53W 안전 이관 (완료분은 52W 보존)
+        // 52W 미완료 18년 카드 → 53W 안전 이관 (완료분은 52W 보존 · ID+정규화 텍스트 중복 방지)
+        const normPlanTxt = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
         const prev52 = (prevCascade.weeks && prevCascade.weeks["2026-12-W52"]) || [];
         prev52.forEach((it) => {
           if (!it || !it.id) return;
           const is18 = it.pillarId === 1 && /\b18\b|18\s*(헌법|언어|자료|상황|오답|PSAT)/.test(String(it.text || ""));
           if (!is18) return;
+          const nt = normPlanTxt(it.text);
           if (it.done) {
-            if (!nextCascade.weeks["2026-12-W52"].some((x) => x && x.id === it.id)) {
+            if (!nextCascade.weeks["2026-12-W52"].some((x) => x && (x.id === it.id || (nt && normPlanTxt(x.text) === nt)))) {
               nextCascade.weeks["2026-12-W52"].push(JSON.parse(JSON.stringify(it)));
             }
           } else {
             nextCascade.weeks["2026-12-W53"] = nextCascade.weeks["2026-12-W53"] || [];
-            if (!nextCascade.weeks["2026-12-W53"].some((x) => x && x.id === it.id)) {
+            if (!nextCascade.weeks["2026-12-W53"].some((x) => x && (x.id === it.id || (nt && normPlanTxt(x.text) === nt)))) {
               nextCascade.weeks["2026-12-W53"].push(JSON.parse(JSON.stringify(it)));
             }
           }
@@ -612,7 +614,7 @@
       parsed.migrations.v20261219_seedHistoryConsensusAndMonthly = true;
     }
 
-    // [마이그레이션 4] 운동 루틴(Pull/Push/Legs/Upper/Lower) 각 카드 10단위(10,000kg) 부여 (51W 포함 전 주차)
+    // [마이그레이션 4] 운동 루틴(Pull/Push/Legs/Upper/Lower) 각 카드 목표 볼륨 10,000kg 부여 (비-R&D estPages 재주입 금지)
     if (!parsed.migrations.v20261220_workout10Units) {
       const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
       if (weeksObj) {
@@ -620,17 +622,56 @@
         Object.values(weeksObj).forEach((arr) => {
           (arr || []).forEach((it) => {
             if (!it) return;
-            if (Number(it.pillarId) === 3 && woRe.test(String(it.text || "").trim()) && (!it.estPages || Number(it.estPages) === 0)) {
-              it.estPages = 10;
+            if (Number(it.pillarId) === 3 && woRe.test(String(it.text || "").trim())) {
               it.targetVolumeKg = 10000;
-              if (it.done && (!it.doneUnits || Number(it.doneUnits) === 0)) {
-                it.doneUnits = 10;
-              }
+              if (it.estPages !== undefined) delete it.estPages;
             }
           });
         });
       }
       parsed.migrations.v20261220_workout10Units = true;
+    }
+
+    // [마이그레이션 8 · v10.0.3] 2026-12-W53 중복 w2652-4~8 정리 (완료분 w2653-3~7 승계)
+    if (!parsed.migrations.v20261228_dedupW53) {
+      const w53 = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks && parsed.plans["2027"].cascade.weeks["2026-12-W53"];
+      if (Array.isArray(w53)) {
+        const normT = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
+        const dupRe = /^w2652-[4-8]$/;
+        const survivors = w53.filter((it) => !(it && dupRe.test(String(it.id || ""))));
+        const dups = w53.filter((it) => it && dupRe.test(String(it.id || "")));
+        dups.forEach((d) => {
+          const match = survivors.find((s) => s && (
+            (normT(s.text) && normT(s.text) === normT(d.text)) ||
+            (/^w2653-[3-7]$/.test(String(s.id || "")) && Number(String(s.id).slice(-1)) === Number(String(d.id).slice(-1)) - 1)
+          ));
+          if (match) {
+            if (d.done) match.done = true;
+            if (Number(d.doneUnits || 0) > Number(match.doneUnits || 0)) match.doneUnits = Number(d.doneUnits);
+          }
+        });
+        parsed.plans["2027"].cascade.weeks["2026-12-W53"] = survivors;
+      }
+      parsed.migrations.v20261228_dedupW53 = true;
+    }
+
+    // [마이그레이션 9 · v10.0.3] 전 주차·월·분기 비-R&D estPages 영구 제거
+    if (!parsed.migrations.v20261228_stripNonRndEstPages) {
+      const cas = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade;
+      const stripEst = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach((it) => {
+          if (!it || it.estPages === undefined) return;
+          const div = it.div || (Number(it.pillarId) === 1 || Number(it.pillarId) === 2 ? "rnd" : "other");
+          if (div !== "rnd") delete it.estPages;
+        });
+      };
+      if (cas) {
+        Object.values(cas.quarters || {}).forEach(stripEst);
+        Object.values(cas.months || {}).forEach(stripEst);
+        Object.values(cas.weeks || {}).forEach(stripEst);
+      }
+      parsed.migrations.v20261228_stripNonRndEstPages = true;
     }
 
     // [마이그레이션 5] 기발행 51W 실적 뉴스의 R&D 순공시간 오비교(25.0h 대비 미달 → 20.0h 달성) 1회 교정
@@ -1355,12 +1396,12 @@
     merged.sectionUpdatedAt = secOut;
     merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
 
-    // v9.8.1 Phase A: Event-Sourced 결정론적 intraday / intradayHistory 병합 (bars 단순 혼합 금지 + fundamentalAnchor 재계산)
+    // v9.8.1 / v10.0.3: Event-Sourced 결정론적 intraday / intradayHistory 병합 (dedupKey 중복 차단 + rawDeltaWon 보존 + 조건부 리플레이)
     const intradaySig = (obj) => {
       if (!obj || !Array.isArray(obj.bars) || obj.bars.length === 0) return obj ? `${obj.date || ""}|0` : "null";
       const last = obj.bars[obj.bars.length - 1];
       const evs = Array.isArray(obj.events) ? obj.events : [];
-      return `${obj.date || ""}|${obj.prevClose || 0}|${obj.open || 0}|${obj.high || 0}|${obj.low || 0}|${obj.currentPrice || last.close || 0}|${obj.bars.length}|${last.ts || 0}|${obj.fundamentalAnchor || 0}|${evs.length}|${evs.reduce((s, e) => s + (Number(e && e.deltaWon) || 0), 0)}`;
+      return `${obj.date || ""}|${obj.prevClose || 0}|${obj.open || 0}|${obj.high || 0}|${obj.low || 0}|${obj.currentPrice || last.close || 0}|${obj.bars.length}|${last.ts || 0}|${obj.fundamentalAnchor || 0}|${Number(obj.archivedCatalystWon || 0)}|${evs.length}|${evs.reduce((s, e) => s + (Number(e && e.deltaWon) || 0), 0)}`;
     };
 
     const mergeIntradayPair = (a, b, aSecTs, bSecTs) => {
@@ -1375,21 +1416,33 @@
       const bWins = (bSecTs || 0) >= (aSecTs || 0);
       const base = JSON.parse(JSON.stringify(bWins ? b : a));
 
-      // events 합집합 병합 (OPEN은 단일화, 나머지 ts|type|label 충돌 시 |deltaWon| 큰 항목 유지)
+      // events 합집합 병합 (OPEN 단일화, dedupKey 우선 중복 완벽 차단, rawDeltaWon 보유 항목 우선)
       const evtMap = new Map();
       const addEvts = (arr) => {
         (Array.isArray(arr) ? arr : []).forEach((ev) => {
           if (!ev) return;
-          const k = ev.type === "OPEN" ? `${ev.ts || 0}|OPEN` : `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`;
+          const k = ev.type === "OPEN"
+            ? `${ev.ts || 0}|OPEN`
+            : (ev.dedupKey ? String(ev.dedupKey) : `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`);
           const prev = evtMap.get(k);
-          if (!prev || Math.abs(Number(ev.deltaWon) || 0) > Math.abs(Number(prev.deltaWon) || 0)) {
+          const evHasRaw = ev.rawDeltaWon !== undefined && Number.isFinite(Number(ev.rawDeltaWon));
+          const prevHasRaw = Boolean(prev && prev.rawDeltaWon !== undefined && Number.isFinite(Number(prev.rawDeltaWon)));
+          const evMag = Math.abs(Number(evHasRaw ? ev.rawDeltaWon : ev.deltaWon) || 0);
+          const prevMag = prev ? Math.abs(Number(prevHasRaw ? prev.rawDeltaWon : prev.deltaWon) || 0) : -1;
+          if (!prev || (evHasRaw && !prevHasRaw) || (evHasRaw === prevHasRaw && evMag > prevMag)) {
             evtMap.set(k, Object.assign({}, ev));
           }
         });
       };
       addEvts(a.events);
       addEvts(b.events);
-      const mergedEvents = Array.from(evtMap.values()).sort((x, y) => (x.ts || 0) - (y.ts || 0)).slice(-60);
+      let archivedCat = Math.max(Number(a.archivedCatalystWon || 0), Number(b.archivedCatalystWon || 0));
+      const allSorted = Array.from(evtMap.values()).sort((x, y) => (x.ts || 0) - (y.ts || 0));
+      if (allSorted.length > 60) {
+        const dropped = allSorted.splice(0, allSorted.length - 60);
+        dropped.forEach((d) => { if (d && d.type !== "OPEN") archivedCat += Number(d.deltaWon) || 0; });
+      }
+      const mergedEvents = allSorted;
 
       // 공통 기준값 (prevClose / open / maxBarTs / lastActivityMs)
       const aPrev = Number(a.prevClose || 0);
@@ -1404,7 +1457,6 @@
       const bOpenGap = Math.abs(bOpen - (bPrev || prevClose));
       let open = bWins ? (bOpen > 0 ? bOpen : aOpen) : (aOpen > 0 ? aOpen : bOpen);
       if (aOpen > 0 && bOpen > 0 && aOpen !== bOpen) {
-        // 양쪽 시가 상이 시 장외 갭이 큰 유효 개장가(또는 동일 시 최신) 선택으로 대칭성 보장
         open = aOpenGap > bOpenGap ? aOpen : (bOpenGap > aOpenGap ? bOpen : open);
       }
 
@@ -1413,13 +1465,13 @@
       const maxBarTs = Math.max(Number(a.lastBarTs || 0), Number(b.lastBarTs || 0), aBarMaxTs, bBarMaxTs);
       const lastActivityMs = Math.max(Number(a.lastActivityMs || 0), Number(b.lastActivityMs || 0));
 
-      // 폴백용 bars (events가 비어있는 레거시 히스토리의 eventTag 복원용으로만 유지)
       const fallbackBars = aBars.length >= bBars.length ? aBars : bBars;
 
       base.date = dA || dB || base.date || "";
       base.prevClose = prevClose > 0 ? prevClose : base.prevClose;
       base.open = open > 0 ? open : base.open;
       base.events = mergedEvents;
+      base.archivedCatalystWon = archivedCat;
       base.bars = JSON.parse(JSON.stringify(fallbackBars));
       base.lastBarTs = maxBarTs;
       base.lastActivityMs = lastActivityMs;
@@ -1463,7 +1515,9 @@
         : mergedHistObj;
     }
 
-    // 결정론적 리플레이 실행 (양 기기 동일 OHLCV & fundamentalAnchor 보장)
+    // v10.0.3 조건부 결정론 리플레이 & 핑퐁 Push 차단 (원격과 동일 시 needPush = false 유지)
+    const remoteIntraSig = intradaySig(remoteState.intraday);
+    const localIntraSig = intradaySig(localState.intraday);
     if (IE && typeof IE.replayDateSession === "function") {
       if (merged.intraday && merged.intraday.date && Array.isArray(merged.intraday.bars) && merged.intraday.bars.length > 0) {
         IE.replayDateSession(merged, merged.intraday.date, { targetEndTs: merged.intraday.lastBarTs });
@@ -1480,11 +1534,10 @@
     if (IE && typeof IE.reconcileDailyWithIntraday === "function") {
       IE.reconcileDailyWithIntraday(merged);
     }
-    // 리플레이 완료된 최종 결과 기준으로 changedLocal / needPush 판정 (무한 푸시 루프 방지)
     if (merged.intraday) {
       const finalSig = intradaySig(merged.intraday);
-      if (intradaySig(localState.intraday) !== finalSig) changedLocal = true;
-      if (intradaySig(remoteState.intraday) !== finalSig) needPush = true;
+      if (localIntraSig !== finalSig) changedLocal = true;
+      if (remoteIntraSig !== finalSig) needPush = true;
     }
 
     return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
@@ -1809,7 +1862,12 @@
       tryLoadServerState(hasPending);
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flushPendingSync();
+      if (document.visibilityState === "hidden") {
+        flushPendingSync();
+      } else if (document.visibilityState === "visible") {
+        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === "1";
+        tryLoadServerState(hasPending);
+      }
     });
     window.addEventListener("pagehide", flushPendingSync);
 
@@ -2151,6 +2209,17 @@
     const hrs = parseNum($("in-rnd-hours"));
     const mins = parseNum($("in-rnd-mins"));
     d.actuals.rnd.studyMinutes = hrs === null && mins === null ? null : (hrs || 0) * 60 + (mins || 0);
+    if ($("in-rnd-exam-done")) {
+      const prevExamDone = Boolean(d.actuals.rnd.examCompleted);
+      const nextExamDone = Boolean($("in-rnd-exam-done").checked);
+      d.actuals.rnd.examCompleted = nextExamDone;
+      if (!prevExamDone && nextExamDone && d.date === window.HSPC.getTodayLocalStr() && window.HSPC.IntradayEngine) {
+        window.HSPC.IntradayEngine.pushCatalyst(appState, "EXAM_COMPLETED", 1, "공식 시험 응시 완료", { dedupKey: `exam-completed-${d.date}` });
+        saveState(["partialRecords", "intraday"]);
+        renderAll();
+        return;
+      }
+    }
 
     d.actuals.healthcare.workedOut = $("in-hc-worked").value === "true";
     d.actuals.healthcare.routineName = $("in-hc-routine").value;
@@ -2236,6 +2305,11 @@
     } else {
       $("in-rnd-hours").value = String(Math.floor(d.actuals.rnd.studyMinutes / 60));
       $("in-rnd-mins").value = String(d.actuals.rnd.studyMinutes % 60);
+    }
+    if ($("in-rnd-exam-wrap") && $("in-rnd-exam-done")) {
+      const isEx = Boolean(Calendar && typeof Calendar.isExamDate === "function" && Calendar.isExamDate(d.date, appState));
+      $("in-rnd-exam-wrap").style.display = isEx ? "" : "none";
+      $("in-rnd-exam-done").checked = Boolean(d.actuals.rnd.examCompleted);
     }
 
     $("in-hc-worked").value = d.actuals.healthcare.workedOut ? "true" : "false";
@@ -3059,7 +3133,8 @@
       PerfCharts.drawBarLineChart($("perf-rnd-pages"), pageSeries, { tf: perfTf, unit: "단위", decimals: 0, goalLine: 54, height: 440, barColor: "#7dd3fc", lineColor: "#0284c7" });
     } else if (activeDivPane === "div-hc") {
       const weightSeries = PerfCharts.buildCombinedWeightSeries(appState);
-      PerfCharts.drawIndicatorChart($("perf-hc-weight"), weightSeries, { ...opts, unit: "kg", decimals: 1, goalLine: 70.0, height: 670 });
+      const isCompactHc = window.innerWidth <= 960;
+      PerfCharts.drawIndicatorChart($("perf-hc-weight"), weightSeries, { ...opts, unit: "kg", decimals: 1, goalLine: 70.0, height: isCompactHc ? 280 : 670 });
       PerfCharts.drawInbodyLineChart($("perf-ib-muscle"), appState.inbodySeries, "muscleKg", "골격근량", "kg", "#2563eb");
       PerfCharts.drawInbodyLineChart($("perf-ib-fatpct"), appState.inbodySeries, "fatPct", "체지방률", "%", "#e5404b");
       PerfCharts.drawInbodyLineChart($("perf-ib-fatkg"), appState.inbodySeries, "fatKg", "체지방량", "kg", "#059669");
@@ -3978,13 +4053,196 @@
     return { startMin: origStart, endMin: ne };
   }
 
+  // v10.0.3 Ripple/Reorder 충돌 해소기 (점유 구간을 원래 빈자리 방향으로 밀어내기 · locked 고정 · 공백 유지)
+  function rsResolveMoveWithRipple(dragBlk, targetStart, timeline, trackStart = RS_TRACK_START, trackEnd = RS_TRACK_END) {
+    if (!dragBlk || dragBlk.locked) return { ok: false };
+    const dur = Math.max(15, Number(dragBlk.endMin) - Number(dragBlk.startMin));
+    const origStart = Number(dragBlk.startMin);
+    const locked = (timeline || []).filter((b) => b && b.locked).sort((a, b) => a.startMin - b.startMin);
+    const movable = (timeline || []).filter((b) => b && !b.locked && b.id !== dragBlk.id).sort((a, b) => a.startMin - b.startMin);
+
+    const toClean = (b, s, e) => ({
+      id: b.id,
+      baseId: b.baseId || b.id,
+      startMin: s,
+      endMin: e,
+      label: b.label,
+      kind: b.kind,
+      drift: b.drift
+    });
+
+    let candStart = Math.max(trackStart, Math.min(trackEnd - dur, rsSnap15(targetStart)));
+    const overlapsLocked = locked.some((lb) => candStart < lb.endMin && candStart + dur > lb.startMin);
+    if (overlapsLocked) {
+      const snappedFree = rsFindNearestFreeSlot(candStart, dur, locked, trackStart, trackEnd);
+      if (snappedFree === null) return { ok: false };
+      candStart = snappedFree;
+    }
+    const candEnd = candStart + dur;
+
+    // 1) 이동 대상이 다른 !locked 블록과 겹치지 않으면 공백 그대로 유지하며 즉시 안착
+    const collidesMovable = movable.some((mb) => candStart < mb.endMin && candEnd > mb.startMin);
+    if (!collidesMovable) {
+      return {
+        ok: true,
+        blocks: [toClean(dragBlk, candStart, candEnd)]
+          .concat(movable.map((m) => toClean(m, m.startMin, m.endMin)))
+          .sort((a, b) => a.startMin - b.startMin)
+      };
+    }
+
+    // 2) Ripple 패킹 시도 (preferDir: "left" 또는 "right" — 원래 빈자리 방향 우선)
+    const tryPack = (preferDir) => {
+      const placedAll = [{ startMin: candStart, endMin: candEnd }].concat(locked.map((l) => ({ startMin: l.startMin, endMin: l.endMin })));
+      const outMovables = [];
+
+      const findSlotBefore = (limitEnd, d) => {
+        const occ = Calendar && Calendar.mergeIntervals
+          ? Calendar.mergeIntervals(placedAll.map((x) => [x.startMin, x.endMin]))
+          : [];
+        let best = null;
+        let cursor = trackStart;
+        occ.forEach(([bs, be]) => {
+          const gapEnd = Math.min(bs, limitEnd);
+          if (gapEnd - cursor >= d) best = gapEnd - d;
+          if (be > cursor) cursor = be;
+        });
+        if (limitEnd - cursor >= d) best = limitEnd - d;
+        return best;
+      };
+
+      const findSlotAfter = (limitStart, d) => {
+        const occ = Calendar && Calendar.mergeIntervals
+          ? Calendar.mergeIntervals(placedAll.map((x) => [x.startMin, x.endMin]))
+          : [];
+        let cursor = trackStart;
+        for (let i = 0; i < occ.length; i++) {
+          const [bs, be] = occ[i];
+          const gapStart = Math.max(cursor, limitStart);
+          if (bs - gapStart >= d) return gapStart;
+          if (be > cursor) cursor = be;
+        }
+        const tailStart = Math.max(cursor, limitStart);
+        if (trackEnd - tailStart >= d) return tailStart;
+        return null;
+      };
+
+      // 충돌하지 않는 블록은 원위치 유지(단, 진행 방향의 연쇄 충돌은 필요 시 이동)
+      const order = preferDir === "left"
+        ? movable.slice().sort((a, b) => b.startMin - a.startMin)
+        : movable.slice().sort((a, b) => a.startMin - b.startMin);
+
+      for (let i = 0; i < order.length; i++) {
+        const mb = order[i];
+        const md = Math.max(15, mb.endMin - mb.startMin);
+        const isFree = !placedAll.some((p) => mb.startMin < p.endMin && mb.endMin > p.startMin);
+        if (isFree) {
+          placedAll.push({ startMin: mb.startMin, endMin: mb.endMin });
+          outMovables.push(toClean(mb, mb.startMin, mb.endMin));
+          continue;
+        }
+        let placedStart = null;
+        if (preferDir === "left") {
+          placedStart = findSlotBefore(candStart, md);
+          if (placedStart === null) placedStart = findSlotAfter(candEnd, md);
+        } else {
+          placedStart = findSlotAfter(candEnd, md);
+          if (placedStart === null) placedStart = findSlotBefore(candStart, md);
+        }
+        if (placedStart === null) return null;
+        placedAll.push({ startMin: placedStart, endMin: placedStart + md });
+        outMovables.push(toClean(mb, placedStart, placedStart + md));
+      }
+
+      return [toClean(dragBlk, candStart, candEnd)]
+        .concat(outMovables)
+        .sort((a, b) => a.startMin - b.startMin);
+    };
+
+    const primaryDir = candStart >= origStart ? "left" : "right";
+    const fallbackDir = primaryDir === "left" ? "right" : "left";
+
+    // 3) 100% 꽉 찬 트랙 전용 Sequential Reorder Packer (locked 블록 고정, 양측 !locked 블록 연속 Ripple 배치)
+    const tryReorderPack = (dir) => {
+      const targetList = movable.slice().sort((a, b) => a.startMin - b.startMin);
+      // 드래그 방향 기준 삽입 위치 계산 (오른쪽→왼쪽이면 candStart 이후 블록을 뒤로 밀고, 왼쪽→오른쪽이면 candEnd 이전 블록을 앞으로 당김)
+      let insertIdx = targetList.findIndex((b) => (dir === "right" ? b.endMin > candStart : b.startMin >= candStart));
+      if (insertIdx < 0) insertIdx = targetList.length;
+
+      const leftList = targetList.slice(0, insertIdx);
+      const rightList = targetList.slice(insertIdx);
+      const lockedOcc = Calendar && Calendar.mergeIntervals
+        ? Calendar.mergeIntervals(locked.map((l) => [l.startMin, l.endMin]))
+        : [];
+
+      const packRightward = (list, startCursor) => {
+        const res = [];
+        let cur = startCursor;
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i];
+          const d = Math.max(15, b.endMin - b.startMin);
+          let placed = false;
+          while (cur + d <= trackEnd) {
+            const hit = lockedOcc.find(([ls, le]) => cur < le && cur + d > ls);
+            if (!hit) {
+              res.push(toClean(b, cur, cur + d));
+              cur += d;
+              placed = true;
+              break;
+            }
+            cur = hit[1];
+          }
+          if (!placed) return null;
+        }
+        return res;
+      };
+
+      const packLeftward = (list, endCursor) => {
+        const res = [];
+        let cur = endCursor;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const b = list[i];
+          const d = Math.max(15, b.endMin - b.startMin);
+          let placed = false;
+          while (cur - d >= trackStart) {
+            const hit = lockedOcc.find(([ls, le]) => cur - d < le && cur > ls);
+            if (!hit) {
+              res.push(toClean(b, cur - d, cur));
+              cur -= d;
+              placed = true;
+              break;
+            }
+            cur = hit[0];
+          }
+          if (!placed) return null;
+        }
+        return res;
+      };
+
+      const leftPacked = packLeftward(leftList, candStart);
+      const rightPacked = packRightward(rightList, candEnd);
+      if (leftPacked && rightPacked) {
+        return leftPacked.concat([toClean(dragBlk, candStart, candEnd)], rightPacked).sort((a, b) => a.startMin - b.startMin);
+      }
+      // 만약 candStart가 약간 어긋나 좌/우 한쪽이 넘치면, 전체 순서를 trackStart부터 locked 건너뛰며 재패킹
+      const ordered = leftList.concat([dragBlk], rightList);
+      const fullPacked = packRightward(ordered, trackStart);
+      return fullPacked ? fullPacked.sort((a, b) => a.startMin - b.startMin) : null;
+    };
+
+    const packed = tryPack(primaryDir) || tryPack(fallbackDir) || tryReorderPack(primaryDir) || tryReorderPack(fallbackDir);
+    if (!packed) return { ok: false };
+    return { ok: true, blocks: packed };
+  }
+
   window.HSPC.RoutinePlannerUtils = {
     snap15: rsSnap15,
     findNearestFreeSlot: rsFindNearestFreeSlot,
-    clampResize: rsClampResize
+    clampResize: rsClampResize,
+    resolveMoveWithRipple: rsResolveMoveWithRipple
   };
 
-  // v10.0.2 일간 루틴 스펙트럼 자유 타임블록 플래너 (7~24 · 일정/이동 실제 블록 대체 · 공백 허용 · 15분 스냅 드래그/리사이즈)
+  // v10.0.3 일간 루틴 스펙트럼 자유 타임블록 플래너 (7~24 · 일정/이동 대체 · Ripple/Reorder · 개별 삭제 · reset:true 툼스톤)
   function renderDailyRoutineSpectrum(dateStr) {
     const mount = $("daily-routine-spectrum");
     if (!mount || !Calendar || !Array.isArray(Calendar.ROUTINE_BLOCKS)) return;
@@ -4034,18 +4292,22 @@
       : "";
 
     const selBlk = timeline.find((b) => !b.locked && b.id === activeRoutineBlockId) || null;
-    const popHtml = (selBlk && Array.isArray(selBlk.items) && selBlk.items.length > 0) ? `
+    const selItems = selBlk && Array.isArray(selBlk.items) ? selBlk.items : [];
+    const popHtml = selBlk ? `
       <div class="rs-popover">
         <div class="rs-pop-head">
           <strong>${escapeHtmlSafe(selBlk.label)} (${rsFmtHHMM(selBlk.startMin)}~${rsFmtHHMM(selBlk.endMin)})</strong>
-          <button type="button" class="pt-mini-btn" id="btn-rs-close">닫기</button>
+          <div class="rs-pop-actions">
+            <button type="button" class="pt-mini-btn btn-danger-ghost" id="btn-rs-delete">삭제</button>
+            <button type="button" class="pt-mini-btn" id="btn-rs-close">닫기</button>
+          </div>
         </div>
-        <div class="rs-pop-list">
-          ${selBlk.items.map((it) => {
+        ${selItems.length > 0 ? `<div class="rs-pop-list">
+          ${selItems.map((it) => {
             const checked = Boolean(rcDay[it.id] && rcDay[it.id].done);
             return `<label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${it.id}" data-rs-habit="${it.habitId || ""}" /><span>${escapeHtmlSafe(it.label)}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>`;
           }).join("")}
-        </div>
+        </div>` : ""}
       </div>` : "";
 
     mount.innerHTML = `
@@ -4062,11 +4324,35 @@
       <div class="rs-scale tabular">${scaleTicksHtml.join("")}</div>
       ${popHtml}`;
 
+    // [기본값] 클릭 시 reset: true 툼스톤 유지 (멀티디바이스 병합 시 이전 레이아웃 부활 차단)
     const resetBtn = $("btn-rs-reset");
     if (resetBtn) {
       resetBtn.addEventListener("click", () => {
         appState.routineLayouts = appState.routineLayouts || {};
         appState.routineLayouts[dStr] = { blocks: null, reset: true, updatedAt: Date.now() };
+        activeRoutineBlockId = null;
+        saveState(["settings"]);
+        renderDailyRoutineSpectrum(dStr);
+      });
+    }
+
+    const delBtn = $("btn-rs-delete");
+    if (delBtn && selBlk) {
+      delBtn.addEventListener("click", () => {
+        const remaining = timeline
+          .filter((b) => !b.locked && b.id !== selBlk.id)
+          .map((b) => ({
+            id: b.id,
+            baseId: b.baseId || b.id,
+            startMin: b.startMin,
+            endMin: b.endMin,
+            label: b.label,
+            kind: b.kind,
+            drift: b.drift
+          }))
+          .sort((a, b) => a.startMin - b.startMin);
+        appState.routineLayouts = appState.routineLayouts || {};
+        appState.routineLayouts[dStr] = { blocks: remaining, reset: false, updatedAt: Date.now() };
         activeRoutineBlockId = null;
         saveState(["settings"]);
         renderDailyRoutineSpectrum(dStr);
@@ -4086,6 +4372,9 @@
 
     const trackWrap = mount.querySelector(".rs-track-wrap");
     const trackEl = mount.querySelector(".rs-track");
+    const domByBlkId = new Map();
+    mount.querySelectorAll("[data-rs-block]").forEach((node) => domByBlkId.set(node.dataset.rsBlock, node));
+
     mount.querySelectorAll("[data-rs-block]").forEach((el) => {
       const blkId = el.dataset.rsBlock;
       const blk = timeline.find((b) => !b.locked && b.id === blkId);
@@ -4094,10 +4383,8 @@
       el.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
-          if (Array.isArray(blk.items) && blk.items.length > 0) {
-            activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
-            renderDailyRoutineSpectrum(dStr);
-          }
+          activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
+          renderDailyRoutineSpectrum(dStr);
         }
       });
 
@@ -4109,7 +4396,6 @@
         const startY = e.clientY;
         const origStart = blk.startMin;
         const origEnd = blk.endMin;
-        const origDur = origEnd - origStart;
         const trackRect = trackEl ? trackEl.getBoundingClientRect() : { width: 1 };
         const trackWidth = Math.max(1, trackRect.width);
         const others = timeline.filter((o) => o.id !== blk.id);
@@ -4121,6 +4407,7 @@
         let dragging = false;
         let finalStart = origStart;
         let finalEnd = origEnd;
+        let plannedBlocks = null;
         let valid = true;
         let chipEl = null;
 
@@ -4136,21 +4423,31 @@
         }
 
         function cleanup() {
-          el.removeEventListener("pointermove", onMove);
-          el.removeEventListener("pointerup", onUp);
-          el.removeEventListener("pointercancel", onCancel);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onCancel);
           el.classList.remove("is-dragging", "is-invalid");
+          if (trackEl) trackEl.classList.remove("is-reordering");
           if (chipEl && chipEl.parentNode) chipEl.parentNode.removeChild(chipEl);
           chipEl = null;
           try { if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch (_) {}
         }
 
-        function applyVisual(s, en, isValid) {
+        function applyVisual(s, en, isValid, rippleBlocks) {
           const lp = ((s - RS_TRACK_START) / RS_TRACK_SPAN) * 100;
           const wp = ((en - s) / RS_TRACK_SPAN) * 100;
           el.style.left = `${lp.toFixed(4)}%`;
           el.style.width = `${wp.toFixed(4)}%`;
           el.classList.toggle("is-invalid", !isValid);
+          if (Array.isArray(rippleBlocks)) {
+            rippleBlocks.forEach((rb) => {
+              if (rb.id === blk.id) return;
+              const sib = domByBlkId.get(rb.id);
+              if (!sib) return;
+              sib.style.left = `${(((rb.startMin - RS_TRACK_START) / RS_TRACK_SPAN) * 100).toFixed(4)}%`;
+              sib.style.width = `${(((rb.endMin - rb.startMin) / RS_TRACK_SPAN) * 100).toFixed(4)}%`;
+            });
+          }
           const chip = ensureChip();
           if (chip) {
             chip.textContent = `${rsFmtHHMM(s)}~${rsFmtHHMM(en)}`;
@@ -4159,13 +4456,16 @@
           }
         }
 
+        const activePtrId = e.pointerId;
         function onMove(ev) {
+          if (ev.pointerId !== activePtrId) return;
           const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
           if (!dragging && Math.hypot(dx, dy) < RS_DRAG_THRESHOLD_PX) return;
           if (!dragging) {
             dragging = true;
             el.classList.add("is-dragging");
+            if (mode === "move" && trackEl) trackEl.classList.add("is-reordering");
           }
           if (ev.cancelable) ev.preventDefault();
           const deltaMin = rsSnap15((dx / trackWidth) * RS_TRACK_SPAN);
@@ -4173,21 +4473,25 @@
             const clamped = rsClampResize(mode, origStart, origEnd, deltaMin, prevEnd, nextStart, RS_TRACK_START, RS_TRACK_END);
             finalStart = clamped.startMin;
             finalEnd = clamped.endMin;
+            plannedBlocks = null;
             valid = true;
-            applyVisual(finalStart, finalEnd, true);
+            applyVisual(finalStart, finalEnd, true, null);
           } else {
             const cand = rsSnap15(origStart + deltaMin);
-            const free = rsFindNearestFreeSlot(cand, origDur, others, RS_TRACK_START, RS_TRACK_END);
-            if (free === null) {
+            const res = rsResolveMoveWithRipple(blk, cand, timeline, RS_TRACK_START, RS_TRACK_END);
+            if (!res.ok) {
               valid = false;
+              plannedBlocks = null;
               finalStart = origStart;
               finalEnd = origEnd;
-              applyVisual(origStart, origEnd, false);
+              applyVisual(origStart, origEnd, false, timeline.filter((b) => !b.locked));
             } else {
               valid = true;
-              finalStart = free;
-              finalEnd = free + origDur;
-              applyVisual(finalStart, finalEnd, true);
+              plannedBlocks = res.blocks;
+              const movedSelf = res.blocks.find((b) => b.id === blk.id);
+              finalStart = movedSelf ? movedSelf.startMin : origStart;
+              finalEnd = movedSelf ? movedSelf.endMin : origEnd;
+              applyVisual(finalStart, finalEnd, true, res.blocks);
             }
           }
         }
@@ -4197,27 +4501,28 @@
           const wasValid = valid;
           const ns = finalStart;
           const ne = finalEnd;
+          const pBlocks = plannedBlocks;
           cleanup();
           if (!wasDragging) {
-            if (Array.isArray(blk.items) && blk.items.length > 0) {
-              activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
-              renderDailyRoutineSpectrum(dStr);
-            }
+            activeRoutineBlockId = activeRoutineBlockId === blk.id ? null : blk.id;
+            renderDailyRoutineSpectrum(dStr);
             return;
           }
           if (wasValid && (ns !== origStart || ne !== origEnd)) {
-            const updatedBlocks = timeline
-              .filter((b) => !b.locked)
-              .map((b) => ({
-                id: b.id,
-                baseId: b.baseId || b.id,
-                startMin: b.id === blk.id ? ns : b.startMin,
-                endMin: b.id === blk.id ? ne : b.endMin,
-                label: b.label,
-                kind: b.kind,
-                drift: b.drift
-              }))
-              .sort((a, b) => a.startMin - b.startMin);
+            const updatedBlocks = Array.isArray(pBlocks) && pBlocks.length > 0
+              ? pBlocks
+              : timeline
+                  .filter((b) => !b.locked)
+                  .map((b) => ({
+                    id: b.id,
+                    baseId: b.baseId || b.id,
+                    startMin: b.id === blk.id ? ns : b.startMin,
+                    endMin: b.id === blk.id ? ne : b.endMin,
+                    label: b.label,
+                    kind: b.kind,
+                    drift: b.drift
+                  }))
+                  .sort((a, b) => a.startMin - b.startMin);
             appState.routineLayouts = appState.routineLayouts || {};
             appState.routineLayouts[dStr] = {
               blocks: updatedBlocks,
@@ -4234,9 +4539,9 @@
           renderDailyRoutineSpectrum(dStr);
         }
 
-        el.addEventListener("pointermove", onMove);
-        el.addEventListener("pointerup", onUp);
-        el.addEventListener("pointercancel", onCancel);
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
       });
     });
 
@@ -4295,8 +4600,27 @@
           ${!(snap && snap.locked) ? `<button type="button" class="btn btn-sm btn-primary" id="btn-lock-fy2026" style="margin-top:8px;">FY2026 결산 잠금 실행</button>` : ""}
         </div>
         <div class="card">
-          <div class="card-header"><h3 class="card-title">통합 현금 가드레일 (12.0%)</h3><span class="badge ${cg.tier === "safe" ? "badge-up" : cg.tier === "ok" ? "badge-info" : "badge-down"} tabular">${cg.cashPct.toFixed(1)}%</span></div>
-          <div class="page-subtitle tabular">가용 ${cg.cash.toLocaleString()}원 · 유휴 ${cg.idleCash.toLocaleString()}원 · 기준환율 ${cg.fxRate}원/\$</div>
+          <div class="card-header">
+            <h3 class="card-title">통합 현금 가드레일 (12.0%)</h3>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="badge ${cg.tier === "safe" ? "badge-up" : cg.tier === "ok" ? "badge-info" : "badge-down"} tabular">${cg.cashPct.toFixed(1)}%</span>
+              <button type="button" class="pt-mini-btn" id="btn-fin-meta-toggle">잔고 갱신</button>
+            </div>
+          </div>
+          <div class="page-subtitle tabular">가용 ${cg.cash.toLocaleString()}원 · 유휴 ${cg.idleCash.toLocaleString()}원 · 기준환율 ${cg.fxRate}원/\$ (${escapeHtmlSafe(cg.fxAsOf || "기준 미설정")})</div>
+          <div id="fin-meta-editor" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:11.5px;">
+              <label>가용현금<input type="number" id="fm-cash" value="${cg.cash}" /></label>
+              <label>유휴현금<input type="number" id="fm-idle" value="${cg.idleCash}" /></label>
+              <label>주식평가액<input type="number" id="fm-stock" value="${cg.stock}" /></label>
+              <label>DCA 누적액<input type="number" id="fm-dca" value="${dcaAmt}" /></label>
+              <label>기준환율<input type="number" step="0.1" id="fm-fx" value="${cg.fxRate}" /></label>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;">
+              <button type="button" class="btn btn-sm" id="btn-fin-meta-cancel">취소</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-fin-meta-save">저장</button>
+            </div>
+          </div>
         </div>
         <div class="card">
           <div class="card-header"><h3 class="card-title">상반기 354만 DCA 판정</h3><span class="badge ${dcaPass ? "badge-up" : "badge-neutral"}">${dcaPass ? "충족" : "진행 중"}</span></div>
@@ -4326,6 +4650,32 @@
         };
         saveState(["settings", "dailyRecords"]);
         renderFinanceV10Cards();
+      });
+    }
+    const fmToggle = $("btn-fin-meta-toggle");
+    const fmEditor = $("fin-meta-editor");
+    if (fmToggle && fmEditor) {
+      fmToggle.addEventListener("click", () => {
+        fmEditor.style.display = fmEditor.style.display === "none" ? "block" : "none";
+      });
+    }
+    if ($("btn-fin-meta-cancel") && fmEditor) {
+      $("btn-fin-meta-cancel").addEventListener("click", () => { fmEditor.style.display = "none"; });
+    }
+    if ($("btn-fin-meta-save")) {
+      $("btn-fin-meta-save").addEventListener("click", () => {
+        appState.financeMeta = appState.financeMeta || {};
+        appState.financeMeta.availableCashKrw = Math.max(0, Number($("fm-cash")?.value) || 0);
+        appState.financeMeta.idleCashKrw = Math.max(0, Number($("fm-idle")?.value) || 0);
+        appState.financeMeta.stockPortfolioValue = Math.max(0, Number($("fm-stock")?.value) || 0);
+        appState.financeMeta.dcaH1Amount = Math.max(0, Number($("fm-dca")?.value) || 0);
+        const fxVal = Number($("fm-fx")?.value);
+        if (Number.isFinite(fxVal) && fxVal > 0) appState.financeMeta.usdKrwRef = fxVal;
+        const nowKst = new Date();
+        appState.financeMeta.fxAsOf = `${window.HSPC.getTodayLocalStr()} ${String(nowKst.getHours()).padStart(2, "0")}:${String(nowKst.getMinutes()).padStart(2, "0")}`;
+        saveState(["settings"]);
+        renderFinanceV10Cards();
+        showToast("자산·환율 기준값이 갱신되었습니다.");
       });
     }
   }
@@ -4542,6 +4892,126 @@
       const m2 = mergeStates(l2, r2);
       const tlDefault = Calendar.buildEffectiveDayTimeline("2026-12-26", Object.assign({}, m2.merged, { customEvents: [], offDays: {} }));
       return m1.changedLocal === true && m1.merged.routineLayouts["2026-12-26"].updatedAt === 250 && m2.changedLocal === true && m2.merged.routineLayouts["2026-12-26"].reset === true && tlDefault.length === Calendar.ROUTINE_BLOCKS.length;
+    });
+    check("24. Case 0-A: 결정론적 3회 리플레이 멱등 일치", () => {
+      const IE = window.HSPC.IntradayEngine;
+      const st = clone();
+      const dStr = "2026-12-26";
+      const { openTs } = IE.getMarketWindowForDate(dStr);
+      st.dailyRecords = (st.dailyRecords || []).filter((r) => r && r.date < dStr);
+      st.offDays = {}; st.routineLayouts = {}; st.customEvents = [];
+      st.intraday = {
+        date: dStr,
+        prevClose: 10000,
+        open: 10000,
+        currentPrice: 10000,
+        fundamentalAnchor: 10000,
+        high: 10000,
+        low: 10000,
+        bars: [{ ts: openTs, date: dStr, timeLabel: "08:00", open: 10000, high: 10000, low: 10000, close: 10000, volume: 1200, eventTag: "개장", dayPrevClose: 10000 }],
+        events: [
+          { ts: openTs, timeLabel: "08:00", type: "OPEN", label: "08:00 정규장 개장", deltaWon: 0 },
+          { ts: openTs + 60 * 60000, timeLabel: "09:00", type: "STUDY", label: "테스트 학습", weight: 10, rawDeltaWon: 60, deltaWon: 60, dedupKey: "smoke-0a-study" }
+        ],
+        archivedCatalystWon: 0,
+        driftWonAccum: 0,
+        lastActivityMs: openTs,
+        lastBarTs: openTs + 180 * 60000
+      };
+      const r1 = IE.replayDateSession(st, dStr, { targetEndTs: openTs + 180 * 60000 });
+      const snap1 = { len: st.intraday.bars.length, price: st.intraday.currentPrice, anchor: st.intraday.fundamentalAnchor, evD: (st.intraday.events.find((e) => e.dedupKey === "smoke-0a-study") || {}).deltaWon };
+      IE.replayDateSession(st, dStr, { targetEndTs: openTs + 180 * 60000 });
+      IE.replayDateSession(st, dStr, { targetEndTs: openTs + 180 * 60000 });
+      const snap3 = { len: st.intraday.bars.length, price: st.intraday.currentPrice, anchor: st.intraday.fundamentalAnchor, evD: (st.intraday.events.find((e) => e.dedupKey === "smoke-0a-study") || {}).deltaWon };
+      return r1.replayed && snap1.len === snap3.len && snap1.price === snap3.price && snap1.anchor === snap3.anchor && snap1.evD === snap3.evD;
+    });
+    check("25. Case 0-B: 중복 TIMER 촉매 dedupKey 차단", () => {
+      const l = clone(); const r = clone();
+      const dStr = "2026-12-26";
+      const baseTs = new Date(`${dStr}T09:00:00`).getTime();
+      const dk = `timer-${dStr}-12345-1`;
+      const baseIntra = (tsOff) => ({
+        date: dStr,
+        prevClose: 10000,
+        open: 10000,
+        currentPrice: 10010,
+        fundamentalAnchor: 10010,
+        high: 10010,
+        low: 10000,
+        bars: [{ ts: baseTs, date: dStr, timeLabel: "09:00", open: 10000, high: 10010, low: 10000, close: 10010, volume: 1200, eventTag: "개장", dayPrevClose: 10000 }],
+        events: [
+          { ts: baseTs, timeLabel: "09:00", type: "OPEN", label: "개장", deltaWon: 0 },
+          { ts: baseTs + tsOff, timeLabel: "09:00", type: "TIMER", label: "타이머 10m", weight: 10, rawDeltaWon: 10, deltaWon: 10, dedupKey: dk }
+        ],
+        lastBarTs: baseTs
+      });
+      l.intraday = baseIntra(0);
+      r.intraday = baseIntra(1000);
+      const res = mergeStates(l, r);
+      const tCount = (res.merged.intraday.events || []).filter((e) => e && e.type === "TIMER" && e.dedupKey === dk).length;
+      return tCount === 1;
+    });
+    check("26. Case 2-A: W53 중복 제거 및 비-R&D estPages 0건", () => {
+      const st = clone();
+      st.plans["2027"].cascade.weeks["2026-12-W53"] = [
+        { id: "w2653-3", pillarId: 1, div: "rnd", text: "18 헌법", done: false },
+        { id: "w2652-4", pillarId: 1, div: "rnd", text: "18 헌법", done: true }
+      ];
+      st.plans["2027"].cascade.weeks["2027-01-W1"] = st.plans["2027"].cascade.weeks["2027-01-W1"] || [];
+      st.plans["2027"].cascade.weeks["2027-01-W1"].push({ id: "tmp-hc-est", pillarId: 3, div: "hc", text: "Pull", estPages: 10 });
+      delete st.migrations.v20261228_dedupW53;
+      delete st.migrations.v20261228_stripNonRndEstPages;
+      const norm = normalizeState(st);
+      const w53 = norm.plans["2027"].cascade.weeks["2026-12-W53"] || [];
+      const hasDup = w53.some((x) => x && /^w2652-[4-8]$/.test(String(x.id || "")));
+      const inherited = (w53.find((x) => x && x.id === "w2653-3") || {}).done === true;
+      let badEst = 0;
+      const cas = norm.plans["2027"].cascade;
+      Object.values(cas.weeks || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
+      Object.values(cas.months || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
+      Object.values(cas.quarters || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
+      return !hasDup && inherited && badEst === 0;
+    });
+    check("27. 루틴 Ripple/Reorder 자동 밀어내기 및 locked 고정", () => {
+      const U = window.HSPC.RoutinePlannerUtils;
+      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
+      const tl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
+      const wo = tl.find((b) => b.id === "wo"); // 1200~1320
+      const res = U.resolveMoveWithRipple(wo, 960, tl); // 공부4(960~1050) 앞으로 이동
+      if (!res.ok) return false;
+      const movedWo = res.blocks.find((b) => b.id === "wo");
+      let noOverlap = true;
+      const sorted = res.blocks.slice().sort((a, b) => a.startMin - b.startMin);
+      for (let i = 1; i < sorted.length; i++) {
+        if (sorted[i].startMin < sorted[i - 1].endMin) noOverlap = false;
+      }
+      // 100% 꽉 찬 트랙에서 짧은 30분 이동(wo 1200→1170) Ripple 검증
+      const res30 = U.resolveMoveWithRipple(wo, 1170, tl);
+      let noOverlap30 = Boolean(res30 && res30.ok);
+      if (noOverlap30) {
+        const s30 = res30.blocks.slice().sort((a, b) => a.startMin - b.startMin);
+        for (let i = 1; i < s30.length; i++) {
+          if (s30[i].startMin < s30[i - 1].endMin) noOverlap30 = false;
+        }
+      }
+      // locked 일정(일요일 알바) 침범 차단 확인
+      const tlSun = Calendar.buildEffectiveDayTimeline("2026-12-27", st);
+      const s1Sun = tlSun.find((b) => b.id === "s1");
+      const resSun = U.resolveMoveWithRipple(s1Sun, 840, tlSun); // 알바 795~1350 중앙 시도
+      const lockedEv = tlSun.find((b) => b.locked && b.kind === "event");
+      const okSun = resSun.ok && resSun.blocks.every((b) => b.endMin <= lockedEv.startMin || b.startMin >= lockedEv.endMin);
+      return Boolean(movedWo && movedWo.startMin === 960 && noOverlap && noOverlap30 && okSun);
+    });
+    check("28. 루틴 개별 삭제 공백 유지 및 reset:true 원본 복원", () => {
+      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
+      const baseTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
+      const withoutS1 = baseTl.filter((b) => !b.locked && b.id !== "s1").map((b) => ({ id: b.id, baseId: b.baseId || b.id, startMin: b.startMin, endMin: b.endMin, label: b.label, kind: b.kind, drift: b.drift }));
+      st.routineLayouts = { "2026-12-26": { blocks: withoutS1, reset: false, updatedAt: 1000 } };
+      const delTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
+      const deletedOk = !delTl.some((b) => b.id === "s1") && delTl.length === baseTl.length - 1;
+      st.routineLayouts["2026-12-26"] = { blocks: null, reset: true, updatedAt: 2000 };
+      const rstTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
+      return deletedOk && rstTl.some((b) => b.id === "s1") && rstTl.length === baseTl.length;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
@@ -5555,6 +6025,12 @@
       else { appState.dailyRecords.push(newRecord); appState.dailyRecords.sort((a, b) => a.date.localeCompare(b.date)); }
       if (IE && typeof IE.reconcileDailyWithIntraday === "function") IE.reconcileDailyWithIntraday(appState);
 
+      const commitSections = ["dailyRecords", "partialRecords"];
+      if (draft.actuals.rnd.examCompleted && IE && typeof IE.pushCatalyst === "function") {
+        IE.pushCatalyst(appState, "EXAM_COMPLETED", 1, "공식 시험 응시 완료", { dedupKey: `exam-completed-${draft.date}` });
+        commitSections.push("intraday");
+      }
+
       if (appState.partialRecords && appState.partialRecords[draft.date]) delete appState.partialRecords[draft.date];
 
       selectedCloseDate = newRecord.date;
@@ -5562,7 +6038,7 @@
       appState.activeDraft.date = todayStr;
       appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
 
-      saveState(["dailyRecords", "partialRecords"]);
+      saveState(commitSections);
       populateInputsFromState();
       renderAll();
       switchView("view-dashboard");
@@ -6201,10 +6677,25 @@
   renderAll();
   renderTimerView();
 
-  // 장중 5분봉 실시간 갱신 (60초 간격, 공부 타이머 작동 중이면 활동 유지 + 10분마다 촉매)
+  // 핵심지표 헬스케어 체중 차트 반응형 높이 재렌더 (모바일 960px 이하 280px ↔ 데스크톱 670px)
+  let lastHcCompact = window.innerWidth <= 960;
+  let hcResizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(hcResizeTimer);
+    hcResizeTimer = setTimeout(() => {
+      const nextCompact = window.innerWidth <= 960;
+      const inHcAnalytics = $("view-analytics") && $("view-analytics").classList.contains("active") && activeDivPane === "div-hc";
+      if (nextCompact !== lastHcCompact || inHcAnalytics) {
+        lastHcCompact = nextCompact;
+        if (inHcAnalytics) renderAnalyticsView();
+      }
+    }, 180);
+  });
+
+  // 장중 5분봉 실시간 갱신 (60초 간격 · 단순 시간 틱은 localStorage만 갱신해 PC↔모바일 Gist 경합 차단)
   let lastTimerCatalystBucket = -1;
   setInterval(() => {
-    if (!window.HSPC.IntradayEngine) return;
+    if (!window.HSPC.IntradayEngine || syncInFlight) return;
     const todayStr = window.HSPC.getTodayLocalStr();
     if (appState.dailyRecords.some((r) => r.date === todayStr)) return;
     const prevRec = getLatestRecord();
@@ -6213,8 +6704,11 @@
       const bucket = Math.floor(elapsedMin / 10);
       if (bucket > 0 && bucket !== lastTimerCatalystBucket) {
         lastTimerCatalystBucket = bucket;
-        window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", 10, `타이머 ${elapsedMin}m`);
-        saveState("studyTimer", { delayMs: 60000 });
+        const timerStartAnchor = appState.studyTimer.firstStartedAtMs || appState.studyTimer.startedAtMs || 0;
+        const bucketTs = Math.floor(Date.now() / (5 * 60 * 1000)) * (5 * 60 * 1000);
+        const dedupKey = `timer-${todayStr}-${timerStartAnchor}-${bucket}`;
+        window.HSPC.IntradayEngine.pushCatalyst(appState, "TIMER", 10, `타이머 ${elapsedMin}m`, { dedupKey, ts: bucketTs });
+        saveState(["studyTimer", "intraday"], { delayMs: 60000 });
       } else if (appState.intraday) {
         appState.intraday.lastActivityMs = Date.now();
       }
@@ -6222,7 +6716,7 @@
     const prevBarsLen = appState.intraday?.bars?.length || 0;
     window.HSPC.IntradayEngine.syncToNow(appState, prevRec ? prevRec.market.close : 10000);
     if ((appState.intraday?.bars?.length || 0) !== prevBarsLen) {
-      saveState("dailyRecords", { delayMs: 60000 });
+      window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
       renderAll();
     }
   }, 60000);

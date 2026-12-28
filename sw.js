@@ -4,10 +4,10 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261226-091949";
+const CACHE_NAME = "hspc-shell-20261228-094035";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
-const NET_TIMEOUT_MS = 3000;
+const NET_TIMEOUT_MS = 6000;
 
 const CORE_SHELL_URLS = [
   "./",
@@ -154,7 +154,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin static assets: Network-First (3s timeout) with instant Cache Fallback
+  // Same-origin static assets: Network-First (6s timeout) with instant Cache Fallback
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetchWithTimeout(req, NET_TIMEOUT_MS)
@@ -165,7 +165,7 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || fetch(req)))
+        .catch(() => caches.match(req, { ignoreSearch: true }).then((cached) => cached || fetch(req)))
     );
   }
 });

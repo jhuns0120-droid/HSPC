@@ -335,6 +335,18 @@ window.HSPC.StudyController = (function () {
     const weekAgo = addDaysStr(today, -6);
     const weekCnt = logs.filter((l) => l.date >= weekAgo).length;
 
+    const curWeekKey = (window.HSPC.PlanController && typeof window.HSPC.PlanController.getCurrentPlanWeekKey === "function")
+      ? window.HSPC.PlanController.getCurrentPlanWeekKey(today)
+      : "";
+    const curWeekCards = ((state && state.plans && state.plans["2027"] && state.plans["2027"].cascade && state.plans["2027"].cascade.weeks && curWeekKey)
+      ? (state.plans["2027"].cascade.weeks[curWeekKey] || [])
+      : []).filter((c) => c && (c.div === "rnd" || Number(c.pillarId) === 1 || Number(c.pillarId) === 2) && !c.done);
+    const notifyStudy = (msg) => {
+      if (window.HSPC.showToast) window.HSPC.showToast(msg);
+      else console.info("[Study]", msg);
+    };
+    let activeOfflinePreset = null;
+
     grid.className = "study-pastdb-wrap";
     grid.innerHTML = `
       <div class="study-psat-grid tabular">
@@ -358,6 +370,9 @@ window.HSPC.StudyController = (function () {
             <option value="언어논리">언어논리</option>
             <option value="자료해석">자료해석</option>
             <option value="상황판단">상황판단</option>
+            <option value="2차 백지">2차 백지</option>
+            <option value="Synoptic_5">Synoptic_5</option>
+            <option value="헌법">헌법</option>
           </select>
           <input type="text" id="psat-round-in" placeholder="회차 (예: 2024 5급)" style="width:140px;" />
           <input type="number" id="psat-score-in" placeholder="점수" min="0" max="100" style="width:82px;" />
@@ -365,7 +380,11 @@ window.HSPC.StudyController = (function () {
           <select id="psat-tag-sel" style="width:auto;">
             ${(window.HSPC.PSAT_WRONG_TAGS || []).map((tg) => `<option value="${tg.code}">${tg.label}</option>`).join("")}
           </select>
-          <input type="text" id="psat-memo-in" class="field-grow" placeholder="취약 유형·복기 메모 (선택)" />
+          <select id="psat-week-card-sel" style="width:auto;max-width:190px;">
+            <option value="">주간 카드 자동 매칭</option>
+            ${curWeekCards.map((c) => `<option value="${c.id}">${String(c.text || c.title || c.id).slice(0, 26)}</option>`).join("")}
+          </select>
+          <input type="text" id="psat-memo-in" class="field-grow" placeholder="복기 메모 (선택)" />
           <button type="button" class="btn btn-primary btn-sm" id="btn-psat-save">기록 저장 (+9단위)</button>
         </div>
       </div>
@@ -383,44 +402,32 @@ window.HSPC.StudyController = (function () {
       </div>
     `;
 
+    const syncSaveBtnLabel = () => {
+      const m = Math.max(1, Number($("psat-min-in")?.value) || 90);
+      const u = Math.max(1, Math.round(m / 10));
+      const sb = $("btn-psat-save");
+      if (sb) sb.textContent = `기록 저장 (+${u}단위)`;
+    };
+    if ($("psat-min-in")) $("psat-min-in").addEventListener("input", syncSaveBtnLabel);
+
     grid.querySelectorAll("[data-offline-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const preset = btn.dataset.offlinePreset;
         const cfg = {
-          psat90: { label: "PSAT 90분 실전", minutes: 90, units: 9, target: "psat", subject: $("psat-area-sel")?.value || "언어논리" },
+          psat90: { label: "PSAT 90분 실전", minutes: 90, units: 9, target: "psat", subject: ["언어논리", "자료해석", "상황판단"].includes($("psat-area-sel")?.value) ? $("psat-area-sel").value : "언어논리" },
           met120: { label: "2차 백지답안 120분", minutes: 120, units: 12, target: "mock", subject: "2차 백지" },
           synoptic5: { label: "Synoptic_5 일기도 작도", minutes: 60, units: 6, target: "mock", subject: "Synoptic_5" },
           const25: { label: "헌법 25분 실전", minutes: 25, units: 3, target: "mock", subject: "헌법" }
         }[preset];
         if (!cfg) return;
-        const scoreStr = prompt(`[${cfg.label}] 점수(0~100)를 입력하세요 (취소 시 미입력 저장 없음):`, "80");
-        if (scoreStr === null) return;
-        const score = Math.max(0, Math.min(100, Number(scoreStr) || 0));
-        const tag = preset === "psat90" ? (prompt("오답태그 입력 (L1~L4, D1~D4, S1~S4):", "D1") || "D1").toUpperCase() : "";
-        if (cfg.target === "psat") {
-          st.psatLogs.push({ id: `psat-${Date.now()}`, date: today, area: cfg.subject, subject: cfg.subject, round: `${today} ${cfg.label}`, score, minutes: cfg.minutes, tag, wrongTags: tag ? [tag] : [], memo: "원터치 오프라인" });
-        } else {
-          st.mockLogs = Array.isArray(st.mockLogs) ? st.mockLogs : [];
-          st.mockLogs.push({ id: `mock-${Date.now()}`, date: today, type: cfg.subject, label: cfg.label, score, minutes: cfg.minutes, rubricScore: preset === "met120" ? 3.2 : undefined, pass: score >= 60, safe: score >= 80 });
-        }
-        if (state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
-          state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + cfg.minutes;
-        }
-        if (hooks && hooks.onLessonComplete) {
-          hooks.onLessonComplete({
-            unitId: `off-${preset}-${Date.now()}`,
-            sourceStudyKey: `offline:${preset}`,
-            title: cfg.label,
-            units: cfg.units,
-            planMatchKeywords: [cfg.subject, preset === "synoptic5" ? "일기도" : "기출"]
-          });
-        }
-        const totalMinNow = Number(state?.activeDraft?.actuals?.rnd?.studyMinutes || 0);
-        if (totalMinNow >= 480) {
-          alert(`${cfg.label} 기록 완료! 금일 누적 순공 ${Math.floor(totalMinNow / 60)}h ${totalMinNow % 60}m (8시간+ 보너스 구간 달성)`);
-        }
-        hooks.onMutate();
-        render(state);
+        activeOfflinePreset = Object.assign({ preset }, cfg);
+        if ($("psat-area-sel")) $("psat-area-sel").value = cfg.subject;
+        if ($("psat-round-in")) $("psat-round-in").value = `${today} ${cfg.label}`;
+        if ($("psat-min-in")) $("psat-min-in").value = String(cfg.minutes);
+        if ($("psat-score-in") && !$("psat-score-in").value) $("psat-score-in").value = "80";
+        if ($("psat-tag-sel")) $("psat-tag-sel").style.display = preset === "psat90" ? "" : "none";
+        syncSaveBtnLabel();
+        if ($("psat-score-in")) $("psat-score-in").focus();
       });
     });
 
@@ -430,28 +437,49 @@ window.HSPC.StudyController = (function () {
         const area = $("psat-area-sel")?.value || "언어논리";
         const round = ($("psat-round-in")?.value || "").trim() || `${today} 실전`;
         const score = Number($("psat-score-in")?.value);
-        const minutes = Number($("psat-min-in")?.value) || 90;
-        const tag = $("psat-tag-sel")?.value || "L1";
+        const minutes = Math.max(1, Number($("psat-min-in")?.value) || 90);
+        const isMockArea = area === "2차 백지" || area === "Synoptic_5" || area === "헌법";
+        const tag = !isMockArea ? ($("psat-tag-sel")?.value || "L1") : "";
         const memo = ($("psat-memo-in")?.value || "").trim();
+        const selectedCardId = ($("psat-week-card-sel")?.value || "").trim();
         if (!Number.isFinite(score) || score < 0 || score > 100) {
-          alert("0~100 사이의 점수를 입력하세요.");
+          notifyStudy("0~100 사이의 점수를 입력하세요.");
           return;
         }
         const units = Math.max(1, Math.round(minutes / 10));
-        const logItem = { id: `psat-${Date.now()}`, date: today, area, subject: area, round, score, minutes, tag, wrongTags: tag ? [tag] : [], memo };
-        st.psatLogs.push(logItem);
+        const presetKey = activeOfflinePreset ? activeOfflinePreset.preset : (isMockArea ? area : "psat");
+        let logId = "";
+        if (isMockArea) {
+          st.mockLogs = Array.isArray(st.mockLogs) ? st.mockLogs : [];
+          logId = `mock-${Date.now()}`;
+          st.mockLogs.push({ id: logId, date: today, type: area, label: round, score, minutes, rubricScore: area === "2차 백지" ? 3.2 : undefined, pass: score >= 60, safe: score >= 80, memo });
+        } else {
+          logId = `psat-${Date.now()}`;
+          st.psatLogs.push({ id: logId, date: today, area, subject: area, round, score, minutes, tag, wrongTags: tag ? [tag] : [], memo });
+        }
         if (state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
           state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + minutes;
         }
+        const selCardObj = selectedCardId ? curWeekCards.find((c) => c.id === selectedCardId) : null;
         if (hooks && hooks.onLessonComplete) {
           hooks.onLessonComplete({
-            unitId: logItem.id,
-            sourceStudyKey: `psat:${area}`,
-            title: `PSAT ${area} ${round} (${score}점)`,
+            unitId: logId,
+            sourceStudyKey: `offline:${presetKey}`,
+            title: isMockArea ? round : `PSAT ${area} ${round} (${score}점)`,
             units,
-            planMatchKeywords: ["PSAT", area, "기출"]
+            targetCardId: selectedCardId || undefined,
+            planMatchKeywords: selCardObj
+              ? [String(selCardObj.text || selCardObj.title || "")]
+              : (isMockArea ? [area, area === "Synoptic_5" ? "일기도" : "기출"] : ["PSAT", area, "기출"])
           });
         }
+        const totalMinNow = Number(state?.activeDraft?.actuals?.rnd?.studyMinutes || 0);
+        if (totalMinNow >= 480) {
+          notifyStudy(`${round} 저장 · 누적 ${Math.floor(totalMinNow / 60)}h ${totalMinNow % 60}m (8시간+ 보너스)`);
+        } else {
+          notifyStudy(`${round} 저장 (+${units}단위)`);
+        }
+        activeOfflinePreset = null;
         hooks.onMutate();
         render(state);
       });
