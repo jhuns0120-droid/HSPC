@@ -2,7 +2,16 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.0.6";
+  const APP_VERSION = "v10.1";
+  const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
+  const FIN_DASH_META_KEY = "HSPC_FINANCE_DASHBOARD_META_V1";
+  const MEDIA_PIPELINE_STAGES = [
+    { id: "plan", label: "기획" },
+    { id: "script", label: "MD 대본" },
+    { id: "tts", label: "TTS" },
+    { id: "edit", label: "PPT·편집" },
+    { id: "upload", label: "업로드" }
+  ];
   const LOCAL_SCHEMA_VERSION = 10;
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
@@ -565,6 +574,9 @@
     if (!parsed.routineChecks || typeof parsed.routineChecks !== "object") parsed.routineChecks = {};
     if (!parsed.routineLayouts || typeof parsed.routineLayouts !== "object") parsed.routineLayouts = {};
     if (!parsed.mediaMonthlySnapshots || typeof parsed.mediaMonthlySnapshots !== "object") parsed.mediaMonthlySnapshots = {};
+    if (!parsed.mediaPipeline || typeof parsed.mediaPipeline !== "object") {
+      parsed.mediaPipeline = { stage: "plan", title: "", lastUploadDate: "", active: false, updatedAt: 0 };
+    }
     if (!parsed.inbodyUnavailable || typeof parsed.inbodyUnavailable !== "object") parsed.inbodyUnavailable = {};
     if (!Array.isArray(parsed.carryOverTray)) parsed.carryOverTray = [];
     if (!parsed.financeMeta || typeof parsed.financeMeta !== "object") {
@@ -1569,6 +1581,27 @@
       }
     });
 
+    // mediaPipeline: 단일 객체 updatedAt 최신값
+    {
+      const lv = localState.mediaPipeline || null;
+      const rv = remoteState.mediaPipeline || null;
+      if (lv && !rv) { merged.mediaPipeline = Object.assign({}, lv); needPush = true; }
+      else if (rv && !lv) { merged.mediaPipeline = Object.assign({}, rv); changedLocal = true; }
+      else if (lv && rv) {
+        const lt = Number(lv.updatedAt || 0);
+        const rt = Number(rv.updatedAt || 0);
+        if (rt >= lt) {
+          merged.mediaPipeline = Object.assign({}, rv);
+          if (rt > lt) changedLocal = true;
+        } else {
+          merged.mediaPipeline = Object.assign({}, lv);
+          needPush = true;
+        }
+      } else {
+        merged.mediaPipeline = { stage: "plan", title: "", lastUploadDate: "", active: false, updatedAt: 0 };
+      }
+    }
+
     // inbodyUnavailable: 주차 키 합집합, updatedAt 최신값
     merged.inbodyUnavailable = {};
     const allIbW = new Set([...Object.keys(localState.inbodyUnavailable || {}), ...Object.keys(remoteState.inbodyUnavailable || {})]);
@@ -1927,6 +1960,280 @@
     pushStateToServer({ keepalive: true });
   }
 
+  function loadCachedFinanceDashboard() {
+    try {
+      const raw = localStorage.getItem(FIN_DASH_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.portfolio) ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getFinanceDashboardMeta() {
+    try {
+      const raw = localStorage.getItem(FIN_DASH_META_KEY);
+      if (!raw) return { source: "cache", fetchedAt: "" };
+      const parsed = JSON.parse(raw);
+      return {
+        source: parsed && parsed.source === "live" ? "live" : "cache",
+        fetchedAt: String(parsed?.fetchedAt || "")
+      };
+    } catch (_) {
+      return { source: "cache", fetchedAt: "" };
+    }
+  }
+
+  function saveCachedFinanceDashboard(obj, source) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || !obj.portfolio) return false;
+    try {
+      const serialized = JSON.stringify(obj);
+      if (window.HSPC && window.HSPC.safeStorageSet) window.HSPC.safeStorageSet(FIN_DASH_CACHE_KEY, serialized);
+      else localStorage.setItem(FIN_DASH_CACHE_KEY, serialized);
+      localStorage.setItem(FIN_DASH_META_KEY, JSON.stringify({ source: source || "live", fetchedAt: new Date().toISOString() }));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function daysBetweenDatesIso(fromIso, toIso) {
+    if (!fromIso || !toIso) return null;
+    const d1 = new Date(`${String(fromIso).slice(0, 10)}T12:00:00`);
+    const d2 = new Date(`${String(toIso).slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
+    return Math.max(0, Math.round((d2 - d1) / 86400000));
+  }
+
+  function getMediaStatusSummary(state, todayStr) {
+    const mp = (state && state.mediaPipeline && typeof state.mediaPipeline === "object")
+      ? state.mediaPipeline
+      : { stage: "plan", title: "", lastUploadDate: "", active: false, updatedAt: 0 };
+    const stageObj = MEDIA_PIPELINE_STAGES.find((s) => s.id === mp.stage) || MEDIA_PIPELINE_STAGES[0];
+    let lastUpload = mp.lastUploadDate || "";
+    if (!lastUpload) {
+      const recs = (state && Array.isArray(state.dailyRecords) ? state.dailyRecords : []).slice().reverse();
+      const found = recs.find((r) => Number(r?.actuals?.media?.uploads || 0) > 0);
+      if (found) lastUpload = found.date;
+    }
+    const gapDays = lastUpload ? daysBetweenDatesIso(lastUpload, todayStr) : null;
+    const isActive = Boolean(mp.active);
+    const neutralBadge = isActive ? stageObj.label : "수험 보호";
+    return { mp, stageObj, lastUpload, gapDays, isActive, neutralBadge };
+  }
+
+  function renderMediaHub(containerOverride) {
+    const mount = containerOverride || $("media-hub-mount");
+    if (!mount) return;
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const curYm = todayStr.slice(0, 7);
+    const info = getMediaStatusSummary(appState, todayStr);
+    const snaps = appState.mediaMonthlySnapshots || {};
+    const curSnap = snaps[curYm] || {};
+    const hasZeroOrIdle = !info.isActive || Number(curSnap.uploadsLongform || 0) === 0;
+    const gapTxt = info.gapDays !== null ? `업로드 공백 D+${info.gapDays}` : "업로드 대기";
+
+    mount.innerHTML = `
+      <div class="media-hub-grid">
+        <div class="card media-pipe-card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <h2 class="card-title">콘텐츠 제작 파이프라인</h2>
+            <div class="media-badge-group">
+              <span class="badge badge-neutral tabular">${gapTxt}</span>
+              <span class="badge ${info.isActive ? "badge-info" : "badge-neutral"}">${info.isActive ? "제작 중" : "수험 보호"}</span>
+            </div>
+          </div>
+          <div class="media-stage-bar" role="group" aria-label="제작 단계">
+            ${MEDIA_PIPELINE_STAGES.map((st) => `
+              <button type="button" class="media-stage-btn ${info.mp.stage === st.id ? "is-active" : ""}" data-media-stage="${st.id}">${st.label}</button>
+            `).join("")}
+          </div>
+          <div class="media-pipe-form">
+            <input type="text" id="media-pipe-title" class="media-title-in" value="${escapeHtmlSafe(info.mp.title || "")}" placeholder="현재 제작 콘텐츠 제목" />
+            <button type="button" class="btn btn-sm" id="media-pipe-active-toggle">${info.isActive ? "수험 보호로 전환" : "제작 중 전환"}</button>
+            <button type="button" class="btn btn-sm btn-primary" id="media-pipe-save">저장</button>
+          </div>
+        </div>
+
+        <div class="card media-snap-hub-card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <h2 class="card-title">월간 스냅샷</h2>
+            <div class="media-badge-group">
+              ${hasZeroOrIdle ? `<span class="badge badge-neutral">${info.isActive ? "제작 중" : "수험 보호"}</span>` : ""}
+              <button type="button" class="btn btn-sm btn-primary" id="btn-media-open-snap">월간 스냅샷 입력</button>
+            </div>
+          </div>
+          <div class="media-snap-kpis tabular">
+            <div><span>기준월</span><strong>${curYm}</strong></div>
+            <div><span>롱폼</span><strong>${Number(curSnap.uploadsLongform || 0)}편</strong></div>
+            <div><span>조회수</span><strong>${Number(curSnap.cumViews || 0).toLocaleString()}</strong></div>
+            <div><span>구독자</span><strong>${Number(curSnap.currentSubscribers || 0).toLocaleString()}</strong></div>
+          </div>
+          <div id="media-hub-snap-form" class="media-hub-snap-form" style="display:none;">
+            <div class="rep-guidance-grid cols-4">
+              <div class="field"><label>월(YYYY-MM)</label><input type="month" id="mh-snap-ym" value="${curYm}" /></div>
+              <div class="field"><label>롱폼 업로드</label><input type="number" min="0" id="mh-snap-uploads" value="${Number(curSnap.uploadsLongform || 0)}" /></div>
+              <div class="field"><label>쇼츠 · 조회수</label><div style="display:flex;gap:4px;"><input type="number" min="0" id="mh-snap-shorts" placeholder="쇼츠" value="${Number(curSnap.uploadsShorts || 0)}" style="min-width:0;" /><input type="number" min="0" id="mh-snap-views" placeholder="조회수" value="${Number(curSnap.cumViews || 0)}" style="min-width:0;" /></div></div>
+              <div class="field"><label>구독자 · 증감</label><div style="display:flex;gap:4px;"><input type="number" min="0" id="mh-snap-subs" placeholder="구독" value="${Number(curSnap.currentSubscribers || 0)}" style="min-width:0;" /><input type="number" id="mh-snap-subdelta" placeholder="증감" value="${Number(curSnap.subDelta || 0)}" style="min-width:0;" /></div></div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;">
+              <button type="button" class="btn btn-sm" id="mh-snap-cancel">닫기</button>
+              <button type="button" class="btn btn-sm btn-primary" id="mh-snap-save">저장</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    mount.querySelectorAll("[data-media-stage]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextStage = btn.dataset.mediaStage;
+        appState.mediaPipeline = Object.assign({}, info.mp, {
+          stage: nextStage,
+          title: $("media-pipe-title") ? $("media-pipe-title").value.trim() : (info.mp.title || ""),
+          lastUploadDate: nextStage === "upload" ? todayStr : (info.mp.lastUploadDate || ""),
+          updatedAt: Date.now()
+        });
+        saveState("settings");
+        renderMediaHub();
+        renderDashboardScorecard();
+      });
+    });
+    const actBtn = $("media-pipe-active-toggle");
+    if (actBtn) {
+      actBtn.addEventListener("click", () => {
+        appState.mediaPipeline = Object.assign({}, info.mp, {
+          active: !info.isActive,
+          title: $("media-pipe-title") ? $("media-pipe-title").value.trim() : (info.mp.title || ""),
+          updatedAt: Date.now()
+        });
+        saveState("settings");
+        renderMediaHub();
+        renderDashboardScorecard();
+      });
+    }
+    const savePipeBtn = $("media-pipe-save");
+    if (savePipeBtn) {
+      savePipeBtn.addEventListener("click", () => {
+        appState.mediaPipeline = Object.assign({}, info.mp, {
+          title: $("media-pipe-title") ? $("media-pipe-title").value.trim() : (info.mp.title || ""),
+          updatedAt: Date.now()
+        });
+        saveState("settings");
+        renderMediaHub();
+        renderDashboardScorecard();
+      });
+    }
+    const openSnapBtn = $("btn-media-open-snap");
+    if (openSnapBtn) {
+      openSnapBtn.addEventListener("click", () => {
+        const form = $("media-hub-snap-form");
+        if (form) form.style.display = form.style.display === "none" ? "block" : "none";
+      });
+    }
+    const cancelSnapBtn = $("mh-snap-cancel");
+    if (cancelSnapBtn) {
+      cancelSnapBtn.addEventListener("click", () => {
+        if ($("media-hub-snap-form")) $("media-hub-snap-form").style.display = "none";
+      });
+    }
+    const saveSnapBtn = $("mh-snap-save");
+    if (saveSnapBtn) {
+      saveSnapBtn.addEventListener("click", () => {
+        const ym = ($("mh-snap-ym")?.value || "").trim() || curYm;
+        appState.mediaMonthlySnapshots = appState.mediaMonthlySnapshots || {};
+        appState.mediaMonthlySnapshots[ym] = Object.assign({}, appState.mediaMonthlySnapshots[ym] || {}, {
+          uploadsLongform: Number($("mh-snap-uploads")?.value || 0),
+          uploadsShorts: Number($("mh-snap-shorts")?.value || 0),
+          cumViews: Number($("mh-snap-views")?.value || 0),
+          currentSubscribers: Number($("mh-snap-subs")?.value || 0),
+          subDelta: Number($("mh-snap-subdelta")?.value || 0),
+          updatedAt: Date.now()
+        });
+        saveState("settings");
+        renderMediaHub();
+        renderDashboardScorecard();
+      });
+    }
+  }
+
+  function buildDashboardScorecardHtml(state, finDataOpt) {
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const recToday = (state.dailyRecords || []).find((r) => r.date === todayStr)
+      || (state.partialRecords && state.partialRecords[todayStr])
+      || (state.activeDraft && state.activeDraft.date === todayStr ? state.activeDraft : null);
+    const rndMin = Number(recToday?.actuals?.rnd?.studyMinutes || 0);
+    const rndUnits = Number(recToday?.actuals?.rnd?.completedPages || 0);
+    const rndTime = `${Math.floor(rndMin / 60)}h ${Math.round(rndMin % 60)}m`;
+
+    const hcVol = Number(recToday?.actuals?.healthcare?.volumeKg || 0);
+    const hcProt = Number(recToday?.actuals?.healthcare?.proteinG || 0);
+    const hcKcal = Number(recToday?.actuals?.healthcare?.kcal || 0);
+    const hcDef = (window.HSPC.HcAnalytics && typeof window.HSPC.HcAnalytics.computePrevDayNutritionDeficit === "function")
+      ? window.HSPC.HcAnalytics.computePrevDayNutritionDeficit(state, todayStr)
+      : { isDeficit: false };
+
+    const finData = finDataOpt !== undefined ? finDataOpt : loadCachedFinanceDashboard();
+    const pf = finData && finData.portfolio ? finData.portfolio : null;
+    const finMain = pf ? `${Math.round(Number(pf.totalAssetsKrw || 0) / 10000).toLocaleString()}만` : "대기";
+    const finSub = pf ? `현금 ${Number(pf.cashRatioPct || 0).toFixed(1)}%` : "동기화 대기";
+    const finGuardCls = !pf ? "is-neutral" : (String(pf.cashStatus || "green").toLowerCase() === "red" ? "is-danger" : (pf.dca2027H1 && pf.dca2027H1.cashGuardPass === false ? "is-warn" : "is-ok"));
+
+    const mInfo = getMediaStatusSummary(state, todayStr);
+    const mediaSub = mInfo.gapDays !== null ? `D+${mInfo.gapDays}` : (mInfo.isActive ? "제작 중" : "수험 보호");
+
+    const sleepH = Number(recToday?.actuals?.infra?.sleepHours || 0);
+    const sleepReg = Number(recToday?.actuals?.infra?.sleepRegularity || 0);
+
+    return `
+      <div class="dash-sc-grid">
+        <button type="button" class="dash-sc-tile" data-sc-div="div-rnd">
+          <div class="dash-sc-head"><span><i class="dash-sc-dot" style="background:var(--div-rnd);"></i>R&amp;D</span></div>
+          <strong class="dash-sc-val tabular">${rndTime}</strong>
+          <span class="dash-sc-sub tabular">${rndUnits}단위</span>
+        </button>
+        <button type="button" class="dash-sc-tile" data-sc-div="div-hc">
+          <div class="dash-sc-head"><span><i class="dash-sc-dot" style="background:var(--div-hc);"></i>헬스케어</span>${hcDef.isDeficit ? `<span class="dash-sc-alert" title="전일 영양 결핍"></span>` : ""}</div>
+          <strong class="dash-sc-val tabular">${hcVol > 0 ? `${(hcVol / 1000).toFixed(1)}t` : (hcKcal > 0 ? `${Math.round(hcKcal)}kcal` : "대기")}</strong>
+          <span class="dash-sc-sub tabular">${hcProt > 0 ? `P ${Math.round(hcProt)}g` : (hcDef.isDeficit ? "전일 결핍" : "-")}</span>
+        </button>
+        <button type="button" class="dash-sc-tile" data-sc-div="div-fin">
+          <div class="dash-sc-head"><span><i class="dash-sc-dot" style="background:var(--div-fin);"></i>자산관리</span><span class="dash-sc-pill ${finGuardCls}">${pf ? (pf.dca2027H1 && pf.dca2027H1.cashGuardPass === false ? "주의" : "정상") : "대기"}</span></div>
+          <strong class="dash-sc-val tabular">${finMain}</strong>
+          <span class="dash-sc-sub tabular">${finSub}</span>
+        </button>
+        <button type="button" class="dash-sc-tile" data-sc-div="div-media">
+          <div class="dash-sc-head"><span><i class="dash-sc-dot" style="background:var(--div-media);"></i>미디어</span></div>
+          <strong class="dash-sc-val">${escapeHtmlSafe(mInfo.isActive ? mInfo.stageObj.label : "수험 보호")}</strong>
+          <span class="dash-sc-sub tabular">${mediaSub}</span>
+        </button>
+        <button type="button" class="dash-sc-tile dash-sc-infra" data-sc-div="div-infra">
+          <div class="dash-sc-head"><span><i class="dash-sc-dot" style="background:var(--div-infra);"></i>경영지원</span></div>
+          <strong class="dash-sc-val tabular">${sleepH > 0 ? `${sleepH.toFixed(1)}h` : "-"}</strong>
+          <span class="dash-sc-sub tabular">${sleepReg > 0 ? `규칙 ${sleepReg}` : "수면 대기"}</span>
+        </button>
+      </div>`;
+  }
+
+  function renderDashboardScorecard() {
+    const mount = $("dash-div-scorecard");
+    if (!mount) return;
+    mount.innerHTML = buildDashboardScorecardHtml(appState);
+    mount.querySelectorAll("[data-sc-div]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const divId = btn.dataset.scDiv;
+        switchView("view-analytics");
+        const tabBtn = document.querySelector(`.div-tab-btn[data-div="${divId}"]`);
+        if (tabBtn) tabBtn.click();
+        else {
+          activeDivPane = divId;
+          renderAnalyticsView();
+        }
+      });
+    });
+  }
+
   async function tryLoadServerState(forceBidirectional = false) {
     const CS = window.HSPC.CloudSync;
     const hasCloud = Boolean(CS && CS.isConfigured());
@@ -1945,10 +2252,18 @@
     try {
       if (hasCloud) {
         try {
-          const pullP = typeof CS.pullBundle === "function" ? CS.pullBundle() : CS.pullState().then((s) => ({ state: s, agentColumns: [] }));
+          const pullP = typeof CS.pullBundle === "function" ? CS.pullBundle() : CS.pullState().then((s) => ({ state: s, agentColumns: [], financeDashboard: null }));
           const bundle = await withSyncTimeout(pullP, 3500);
           const data = bundle ? bundle.state : null;
           const remoteCols = bundle && Array.isArray(bundle.agentColumns) ? bundle.agentColumns : [];
+          if (bundle && bundle.financeDashboard) {
+            if (saveCachedFinanceDashboard(bundle.financeDashboard, "live")) {
+              if ($("view-analytics") && $("view-analytics").classList.contains("active") && activeDivPane === "div-fin" && window.HSPC.FinanceBoard) {
+                window.HSPC.FinanceBoard.render($("fin-trading-board"), bundle.financeDashboard, getFinanceDashboardMeta());
+              }
+              renderDashboardScorecard();
+            }
+          }
           if (data && Array.isArray(data.dailyRecords) && data.dailyRecords.length > 0) {
             if (remoteCols.length > 0) {
               data.agentColumns = mergeByKey(data.agentColumns, remoteCols, (c) => (c && (c.id || c.eventKey)) || "", true)
@@ -2040,6 +2355,17 @@
           }
           $("sync-status-label").textContent = "PC 서버 동기화됨";
           $("settings-sync-info").textContent = `동기화 서버 연결됨 (${location.origin}). 클라우드 Gist를 연결하면 PC 없이도 5G/LTE에서 동기화됩니다.`;
+          fetch("/api/finance-dashboard", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((fd) => {
+              if (fd && saveCachedFinanceDashboard(fd, "live")) {
+                if ($("view-analytics") && $("view-analytics").classList.contains("active") && activeDivPane === "div-fin" && window.HSPC.FinanceBoard) {
+                  window.HSPC.FinanceBoard.render($("fin-trading-board"), fd, getFinanceDashboardMeta());
+                }
+                renderDashboardScorecard();
+              }
+            })
+            .catch(() => {});
         }
       } catch (e) {
         $("sync-status-label").textContent = "오프라인 캐시 모드";
@@ -2950,6 +3276,7 @@
     $("hdr-today-date").textContent = `기준일 ${todayStr} (${todayDow})`;
 
     renderMissingAlerts(todayStr);
+    renderDashboardScorecard();
 
     const latest = getLatestRecord();
     const priorRecords = appState.dailyRecords.filter((r) => r.date < appState.activeDraft.date);
@@ -3404,6 +3731,9 @@
       PerfCharts.drawBarLineChart($("perf-rnd-study"), studySeries, { tf: perfTf, unit: "h", decimals: 1, goalLine: 4.0, height: 440 });
       PerfCharts.drawBarLineChart($("perf-rnd-pages"), pageSeries, { tf: perfTf, unit: "단위", decimals: 0, goalLine: 54, height: 440, barColor: "#7dd3fc", lineColor: "#0284c7" });
     } else if (activeDivPane === "div-hc") {
+      if (window.HSPC.HcAnalytics && typeof window.HSPC.HcAnalytics.renderHcIntel === "function") {
+        window.HSPC.HcAnalytics.renderHcIntel($("perf-hc-intel"), appState);
+      }
       const weightSeries = PerfCharts.buildCombinedWeightSeries(appState);
       const isCompactHc = window.innerWidth <= 960;
       PerfCharts.drawIndicatorChart($("perf-hc-weight"), weightSeries, { ...opts, unit: "kg", decimals: 1, goalLine: 70.0, height: isCompactHc ? 280 : 670 });
@@ -3489,6 +3819,11 @@
       });
       PerfCharts.drawIndicatorChart($("perf-fin-net"), netSeries, { ...opts, unit: "원", decimals: 0, height: 540 });
       PerfCharts.drawIndicatorChart($("perf-fin-stock"), stkSeries, { ...opts, unit: "원", decimals: 0, height: 540 });
+      if (window.HSPC.FinanceBoard && typeof window.HSPC.FinanceBoard.render === "function") {
+        window.HSPC.FinanceBoard.render($("fin-trading-board"), loadCachedFinanceDashboard(), getFinanceDashboardMeta());
+      }
+    } else if (activeDivPane === "div-media") {
+      renderMediaHub();
     } else if (activeDivPane === "div-infra") {
       const monthVal = $("sleep-month-picker").value || window.HSPC.getTodayLocalStr().slice(0, 7);
       $("sleep-month-picker").value = monthVal;
@@ -3960,6 +4295,7 @@
     if (kind === "hc") return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/></svg>`;
     if (kind === "infra") return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
     if (kind === "fin") return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`;
+    if (kind === "ceo") return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
     return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/></svg>`;
   }
 
@@ -4076,63 +4412,95 @@
     if (active && irCategory === "인바디" && active.inbody) {
       const cur = active.inbody;
       const prev = prevEntry && prevEntry.inbody ? prevEntry.inbody : null;
-      const refWeight = 70.0;
-      const otherLbm = Math.max(10, refWeight - cur.muscleKg - cur.fatKg);
+      const wc = PerfCharts && typeof PerfCharts.computeInbodyWeightCheck === "function" ? PerfCharts.computeInbodyWeightCheck(cur) : null;
+      const rawWeight = Number(cur.weightKg) > 0
+        ? Number(cur.weightKg)
+        : (wc && wc.value > 0
+          ? wc.value
+          : (Number(cur.ffmKg) > 0 && Number(cur.fatKg) > 0 ? Number(cur.ffmKg) + Number(cur.fatKg) : Math.max(cur.muscleKg + cur.fatKg + 15, 1)));
+      const musKg = Number(cur.muscleKg || 0);
+      const fatKg = Number(cur.fatKg || 0);
+      const otherLbmKg = Math.max(0, rawWeight - musKg - fatKg);
+      const musPctW = Math.max(0, Math.min(100, (musKg / rawWeight) * 100));
+      const lbmPctW = Math.max(0, Math.min(100 - musPctW, (otherLbmKg / rawWeight) * 100));
+      const fatPctW = Math.max(0, 100 - musPctW - lbmPctW);
+      const prevWc = prev && PerfCharts && typeof PerfCharts.computeInbodyWeightCheck === "function" ? PerfCharts.computeInbodyWeightCheck(prev) : null;
+      const prevWeight = prev
+        ? (Number(prev.weightKg) > 0 ? Number(prev.weightKg) : (prevWc && prevWc.value > 0 ? prevWc.value : null))
+        : null;
+      const dW = prevWeight !== null ? (rawWeight - prevWeight).toFixed(1) : null;
       const dMus = prev ? (cur.muscleKg - prev.muscleKg).toFixed(2) : null;
       const dPct = prev ? (cur.fatPct - prev.fatPct).toFixed(2) : null;
       const dFat = prev ? (cur.fatKg - prev.fatKg).toFixed(2) : null;
       const cmt = active.divisionComments || {};
 
       boardHtml = `
-        <div class="ir-board">
-          <div class="ir-left-card">
-            <div class="ir-left-title">${escapeHtmlSafe(active.label)}<br/><small>(단위: kg · %)</small></div>
-            <div class="ir-donut-wrap">
-              ${renderIrDonutSvg([
-                { value: cur.muscleKg, color: "#0f172a" },
-                { value: cur.fatKg, color: "#3b82f6" },
-                { value: otherLbm, color: "#e2e8f0" }
-              ], "골격근량", cur.muscleKg.toFixed(1), "kg")}
+        <div class="ir-ib-v2">
+          <div class="ir-ib-top">
+            <div class="ir-ib-top-head">
+              <div>
+                <strong class="ir-ib-title">${escapeHtmlSafe(active.label)}</strong>
+                <span class="page-subtitle tabular" style="margin-left:8px;">측정 ${escapeHtmlSafe(cur.date)}</span>
+              </div>
+              ${wc ? `<span class="badge badge-neutral tabular">검산 ${wc.value.toFixed(1)}kg (${wc.basis})</span>` : ""}
             </div>
-            <div class="ir-kpi-list tabular">
-              <div class="ir-kpi-row">
-                <div><span>체지방률</span><strong>${cur.fatPct.toFixed(1)}%</strong></div>
-                ${dPct !== null ? `<span class="ir-delta-pill ${Number(dPct) <= 0 ? "is-good" : "is-warn"}">${Number(dPct) > 0 ? "+" : ""}${dPct}%p</span>` : ""}
+            <div class="ir-ib-kpi4 tabular">
+              <div class="ir-ib-kpi-tile">
+                <span>체중</span>
+                <strong>${rawWeight.toFixed(1)}kg</strong>
+                ${dW !== null ? `<em class="ib-delta is-flat">${Number(dW) > 0 ? "+" : ""}${dW}kg</em>` : ""}
               </div>
-              <div class="ir-kpi-row">
-                <div><span>체지방량</span><strong>${cur.fatKg.toFixed(1)}kg</strong></div>
-                ${dFat !== null ? `<span class="ir-delta-pill ${Number(dFat) <= 0 ? "is-good" : "is-warn"}">${Number(dFat) > 0 ? "+" : ""}${dFat}kg</span>` : ""}
+              <div class="ir-ib-kpi-tile">
+                <span>골격근량</span>
+                <strong>${musKg.toFixed(1)}kg</strong>
+                ${dMus !== null ? `<em class="ib-delta ${Number(dMus) >= 0 ? "is-good" : "is-warn"}">${Number(dMus) > 0 ? "+" : ""}${dMus}kg</em>` : ""}
               </div>
-              <div class="ir-kpi-row">
-                <div><span>측정 기준일</span><strong style="font-size:14px;">${escapeHtmlSafe(cur.date)}</strong></div>
+              <div class="ir-ib-kpi-tile">
+                <span>체지방량</span>
+                <strong>${fatKg.toFixed(1)}kg</strong>
+                ${dFat !== null ? `<em class="ib-delta ${Number(dFat) <= 0 ? "is-good" : "is-warn"}">${Number(dFat) > 0 ? "+" : ""}${dFat}kg</em>` : ""}
+              </div>
+              <div class="ir-ib-kpi-tile">
+                <span>체지방률</span>
+                <strong>${Number(cur.fatPct || 0).toFixed(1)}%</strong>
+                ${dPct !== null ? `<em class="ib-delta ${Number(dPct) <= 0 ? "is-good" : "is-warn"}">${Number(dPct) > 0 ? "+" : ""}${dPct}%p</em>` : ""}
+              </div>
+            </div>
+            <div class="ir-ib-comp-wrap">
+              <div class="ir-ib-comp-bar" aria-label="체성분 구성비">
+                <div class="ir-ib-seg-mus" style="width:${musPctW.toFixed(1)}%;"></div>
+                <div class="ir-ib-seg-lbm" style="width:${lbmPctW.toFixed(1)}%;"></div>
+                <div class="ir-ib-seg-fat" style="width:${fatPctW.toFixed(1)}%;"></div>
+              </div>
+              <div class="ir-ib-comp-legend tabular">
+                <span><i class="ir-ib-dot is-mus"></i>골격근 ${musKg.toFixed(1)}kg (${musPctW.toFixed(1)}%)</span>
+                <span><i class="ir-ib-dot is-lbm"></i>기타 제지방 ${otherLbmKg.toFixed(1)}kg (${lbmPctW.toFixed(1)}%)</span>
+                <span><i class="ir-ib-dot is-fat"></i>체지방 ${fatKg.toFixed(1)}kg (${fatPctW.toFixed(1)}%)</span>
               </div>
             </div>
           </div>
-          <div class="ir-right-col">
-            <div class="ir-table-head"><div>항목</div><div>측정치 (전기대비)</div><div>구성/추세</div><div>주요 내용</div></div>
-            <div class="ir-div-row">
-              <div class="ir-div-cell"><span class="ir-div-icon">${getDivIconSvg("hc")}</span><div><strong>골격근량</strong><small>Muscle</small></div></div>
-              <div class="ir-num-cell tabular"><strong>${cur.muscleKg.toFixed(1)}kg</strong>${dMus !== null ? `<small class="${Number(dMus) >= 0 ? "text-up" : "text-down"}">${Number(dMus) >= 0 ? "+" : ""}${dMus}kg</small>` : ""}</div>
-              <div class="ir-num-cell tabular"><strong>연 목표 34.0kg</strong><small>${Math.round((cur.muscleKg / 34) * 100)}%</small></div>
-              <ul class="ir-bullets"><li>${escapeHtmlSafe(cmt.hc || "W-1 저항성 트레이닝 및 단백질 섭취 추이 반영")}</li></ul>
+
+          <div class="ir-ib-mid">
+            ${PerfCharts && typeof PerfCharts.renderInbodyDetailHtml === "function"
+              ? PerfCharts.renderInbodyDetailHtml(cur, prev, { compact: false, showSegmentBars: true, highlightAnomalies: true })
+              : ""}
+          </div>
+
+          <div class="ir-ib-comments">
+            <div class="ir-ib-cmt-card">
+              <div class="ir-ib-cmt-head"><span class="ir-div-icon">${getDivIconSvg("hc")}</span><strong>2. 헬스케어</strong></div>
+              <p>${escapeHtmlSafe(cmt.hc || "W-1 저항성 트레이닝 및 단백질 섭취 추이 반영")}</p>
             </div>
-            <div class="ir-div-row">
-              <div class="ir-div-cell"><span class="ir-div-icon">${getDivIconSvg("infra")}</span><div><strong>체지방률</strong><small>Body Fat %</small></div></div>
-              <div class="ir-num-cell tabular"><strong>${cur.fatPct.toFixed(1)}%</strong>${dPct !== null ? `<small class="${Number(dPct) <= 0 ? "text-up" : "text-down"}">${Number(dPct) > 0 ? "+" : ""}${dPct}%p</small>` : ""}</div>
-              <div class="ir-num-cell tabular"><strong>연 목표 16.0%</strong><small>상반기 벌크업</small></div>
-              <ul class="ir-bullets"><li>${escapeHtmlSafe(cmt.infra || "수면 규칙성 및 잉여 칼로리 밸런스 모니터링")}</li></ul>
+            <div class="ir-ib-cmt-card">
+              <div class="ir-ib-cmt-head"><span class="ir-div-icon">${getDivIconSvg("infra")}</span><strong>5. 경영지원</strong></div>
+              <p>${escapeHtmlSafe(cmt.infra || "수면 규칙성 및 잉여 칼로리 밸런스 모니터링")}</p>
             </div>
-            <div class="ir-div-row">
-              <div class="ir-div-cell"><span class="ir-div-icon">${getDivIconSvg("fin")}</span><div><strong>CEO 총평</strong><small>Summary</small></div></div>
-              <div class="ir-num-cell tabular"><strong>${cur.fatKg.toFixed(1)}kg</strong><small>체지방량</small></div>
-              <div class="ir-num-cell tabular"><strong>${active.date}</strong><small>공시 기준</small></div>
-              <ul class="ir-bullets"><li>${escapeHtmlSafe(active.ceoComment || "체성분 핵심 지표 정례 공시 완료.")}</li></ul>
+            <div class="ir-ib-cmt-card">
+              <div class="ir-ib-cmt-head"><span class="ir-div-icon">${getDivIconSvg("ceo")}</span><strong>CEO 총평</strong></div>
+              <p>${escapeHtmlSafe(active.ceoComment || "체성분 핵심 지표 정례 공시 완료.")}</p>
             </div>
           </div>
-        </div>
-        ${PerfCharts && typeof PerfCharts.renderInbodyDetailHtml === "function"
-          ? `<details class="ir-ib-detail"><summary>21개 세부 수치 · Δ 펼치기</summary>${PerfCharts.renderInbodyDetailHtml(cur, prev, { compact: true })}</details>`
-          : ""}`;
+        </div>`;
     } else if (active && active.incomeStatement) {
       const is = active.incomeStatement;
       const pIs = prevEntry && prevEntry.incomeStatement ? prevEntry.incomeStatement : null;
@@ -5630,6 +5998,150 @@
         okDropBefore && ordBefore === "x2,x1,x3,x4" && x1After && x1After.parentId === "m2" &&
         okDropAfter && ordAfter === "x1,x3,x4,x2";
     });
+    check("44. v10.1 Phase 3: FinanceBoard null fallback 안전 렌더", () => {
+      if (!window.HSPC.FinanceBoard) return false;
+      const html = window.HSPC.FinanceBoard.buildHtml(null, { source: "cache" });
+      return typeof html === "string" && html.includes("데이터 동기화 대기");
+    });
+    check("45. v10.1 Phase 3: FinanceBoard 카드 1 safeCapKrw·현금부족·asOf KST·DCA 6회 체크리스트", () => {
+      if (!window.HSPC.FinanceBoard) return false;
+      const sample = {
+        generatedAt: "2026-12-29T05:17:36+09:00",
+        fx: { pair: "USD/KRW", rate: 1337.78, asOf: "2026-12-28" },
+        portfolio: {
+          totalAssetsKrw: 27302546, pnlKrw: -581564, returnPct: -2.71, cashCombinedKrw: 6389590, cashRatioPct: 23.4, cashStatus: "green",
+          liquidCashKrw: 1682594, idlePensionCashKrw: 4706996,
+          accounts: [{ id: "general", name: "종합", totalKrw: 5344610, cashRatioPct: 24.01, returnPct: 0.74 }],
+          dca2027H1: { executedRounds: 0, targetRounds: 6, executedKrw: 0, targetKrw: 3540000, safeCapKrw: 3113284, cashGuardPass: false, accelFlags: [{ name: "S&P500", trigger: "-5%", active: true }] }
+        }
+      };
+      const html = window.HSPC.FinanceBoard.buildHtml(sample, { source: "live" });
+      const stepsCnt = (html.match(/class="fb-dca-step /g) || []).length;
+      return html.includes("311만 원") && html.includes("현금 부족") && html.includes("2026-12-29 05:17 KST") && stepsCnt === 6;
+    });
+    check("46. v10.1 Phase 3: FinanceBoard null 레인지 바 NaN 0건 & 장중 축약 배지", () => {
+      if (!window.HSPC.FinanceBoard) return false;
+      const rb = window.HSPC.FinanceBoard.computeRangeBar({ price: 227.78, stopMa50: 205, warnMa20: null, avgPrice: null, tp1: null, tp2: null });
+      const html = window.HSPC.FinanceBoard.buildHtml({
+        generatedAt: "2026-12-29T05:17:36+09:00",
+        portfolio: { totalAssetsKrw: 1000000, cashRatioPct: 20, cashStatus: "green" },
+        watchBoard: [{ ticker: "CLS", name: "셀레스티카", currency: "USD", price: 227.78, closeStatus: "장중·미확정", stopMa50: 205, warnMa20: null, avgPrice: null, tp1: null, tp2: null }]
+      }, { source: "cache" });
+      return Number.isFinite(rb.pricePos) && !html.includes("NaN") && !html.includes("Infinity") && html.includes(">장중<") && html.includes("캐시");
+    });
+    check("47. v10.1 Phase 3: 스크리닝 최대 3슬롯·중복 제거·카드 4 기본 접힘", () => {
+      if (!window.HSPC.FinanceBoard) return false;
+      const html = window.HSPC.FinanceBoard.buildHtml({
+        generatedAt: "2026-12-29T05:17:36+09:00",
+        portfolio: { totalAssetsKrw: 1000000, cashRatioPct: 20, cashStatus: "green" },
+        screening: { asOfMonth: "2026-12", candidates: [1, 2, 3, 4, 5].map((n) => ({ ticker: `T${n}`, name: `T${n}`, rs20d: 1.2, personaScore: "3/5", entryBand: "100", invalidation: "90" })) },
+        auditSummary: { backtestPassRate: "0/3", strategies: [], recentReplays: [] }
+      }, { source: "live" });
+      const rowCnt = (html.match(/<td class="fb-cell-sym">/g) || []).length;
+      return rowCnt === 3 && !html.includes("T1 (T1)") && html.includes('<details class="fb-card fb-audit-details">') && !html.includes('<details class="fb-card fb-audit-details" open');
+    });
+    check("48. v10.1 Phase 7: 인바디 코멘트 그리드 is-inbody-mode & 인라인 grid-column 제거", () => {
+      const wrapInfra = $("rep-cmt-wrap-infra");
+      if (!wrapInfra) return false;
+      const noInlineCol = !String(wrapInfra.getAttribute("style") || "").includes("grid-column");
+      const gridEl = wrapInfra.closest(".rep-cmt-grid");
+      const prevMode = $("rep-period-type") ? $("rep-period-type").value : "주간";
+      try {
+        if ($("rep-period-type")) {
+          $("rep-period-type").value = "인바디";
+          renderAll();
+        }
+        return noInlineCol && Boolean(gridEl && gridEl.classList.contains("is-inbody-mode"));
+      } finally {
+        if ($("rep-period-type")) {
+          $("rep-period-type").value = prevMode;
+          renderAll();
+        }
+      }
+    });
+    check("49. v10.1 Phase 8: IR 인바디 21개 세부 뷰·부위별 막대·이상 신호 하이라이트", () => {
+      if (!PerfCharts || typeof PerfCharts.renderInbodyDetailHtml !== "function") return false;
+      const prev = { date: "2026-12-14", muscleKg: 32.0, fatKg: 13.0, fatPct: 19.0, segMuscleLL: 8.8, segFatTR: 6.2, whr: 0.80, visceralLevel: 5, smi: 7.9 };
+      const cur = { date: "2026-12-28", muscleKg: 31.8, fatKg: 13.6, fatPct: 20.1, ffmKg: 52.0, segMuscleLL: 8.5, segFatTR: 6.8, whr: 0.84, visceralLevel: 6, smi: 7.6 };
+      const html = PerfCharts.renderInbodyDetailHtml(cur, prev, { compact: false, showSegmentBars: true, highlightAnomalies: true });
+      return html.includes("ib-seg-track") && html.includes("is-anomaly-warn") &&
+        html.includes("하체 근육 감소") && html.includes("몸통 체지방 증가") &&
+        html.includes("복부·내장지방 상승") && html.includes("SMI 하락");
+    });
+    check("50. v10.1 Phase 9: 학습 오프라인 바 DOM 부재 & MandalaRules p2-6 무손상", () => {
+      return !$("btn-offline-blank120") && !$("btn-offline-synoptic") &&
+        Boolean(window.HSPC.MandalaRules && typeof window.HSPC.MandalaRules.evaluateAll === "function");
+    });
+    check("51. v10.1 Phase 6/12: 운동 타이머 알림음 프리셋 3종 & Keep-Alive API", () => {
+      if (!WorkoutController || typeof WorkoutController.setRestSoundPreset !== "function") return false;
+      const prev = WorkoutController.getRestSoundPreset();
+      try {
+        WorkoutController.setRestSoundPreset("chime");
+        const ok1 = WorkoutController.getRestSoundPreset() === "chime";
+        WorkoutController.setRestSoundPreset("vibe");
+        const ok2 = WorkoutController.getRestSoundPreset() === "vibe";
+        return ok1 && ok2 && Array.isArray(WorkoutController.REST_SOUND_PRESETS) &&
+          WorkoutController.REST_SOUND_PRESETS.length === 3 &&
+          typeof WorkoutController.startRestKeepAlive === "function" &&
+          typeof WorkoutController.stopRestKeepAlive === "function";
+      } finally {
+        WorkoutController.setRestSoundPreset(prev);
+      }
+    });
+    check("52. v10.1 Phase 11: 인바디 백테스트 ±150kcal·P>=135g·>=1800kcal 클램프 & 초기 보정 모드", () => {
+      const HA = window.HSPC.HcAnalytics;
+      if (!HA) return false;
+      const mock = {
+        weeklyGuidance: { healthcare: { targetKcal: 1850, targetProteinG: 120 } },
+        inbodySeries: [
+          { date: "2026-12-07", muscleKg: 32, fatKg: 13.0, ffmKg: 52 },
+          { date: "2026-12-14", muscleKg: 32, fatKg: 13.8, ffmKg: 52 }
+        ],
+        dailyRecords: [{ date: "2026-12-10", actuals: { healthcare: { kcal: 1850, proteinG: 120, volumeKg: 5000 } } }]
+      };
+      const bt = HA.computeInbodyBacktestAndCalorie(mock);
+      return bt.isInitialMode === true && bt.sampleWeeks === 1 &&
+        bt.clampedDeltaKcal >= -150 && bt.clampedDeltaKcal <= 150 &&
+        bt.recommendedKcal >= 1800 && bt.recommendedProtG >= 135;
+    });
+    check("53. v10.1 Phase 11: 전일 영양 결핍 경보 & 3대 핵심 중량 주간 누락 감지", () => {
+      const HA = window.HSPC.HcAnalytics;
+      if (!HA) return false;
+      const mock = {
+        dailyRecords: [{ date: "2026-12-28", actuals: { healthcare: { kcal: 1600, proteinG: 90, volumeKg: 6000 } } }],
+        workout: { history: [{ date: "2026-12-28", exercises: [{ name: "Barbell Squat", sets: [{ done: true, weightKg: 100, reps: 5 }] }, { name: "One Arm Lat Pull Down", sets: [{ done: true, weightKg: 35, reps: 10 }] }] }] }
+      };
+      const def = HA.computePrevDayNutritionDeficit(mock, "2026-12-29");
+      const b3 = HA.computeWeeklyBig3Missing(mock, "2026-12-29");
+      const sqDone = b3.items.find((x) => x.key === "squat")?.done;
+      const latDone = b3.items.find((x) => x.key === "latpulldown")?.done;
+      const benchDone = b3.items.find((x) => x.key === "bench")?.done;
+      return def.isDeficit === true && def.weeklyDeficitDays >= 1 && sqDone === true && latDone === false && benchDone === false;
+    });
+    check("54. v10.1 Phase 13: study.js TA 통합 트랙 매칭 & it.rubric 우선 적용", () => {
+      if (!StudyController || typeof StudyController.matchesSubjectTrack !== "function" || typeof StudyController.buildPastDbQuestions !== "function") return false;
+      const taItem = { cat: "TA", subject: "통합" };
+      const customRb = ["루브릭1", "루브릭2"];
+      const qs = StudyController.buildPastDbQuestions([{ id: "20-TA-01", topic: "테스트", rubric: customRb }]);
+      return StudyController.matchesSubjectTrack(taItem, "dyn") &&
+        StudyController.matchesSubjectTrack(taItem, "fcst") &&
+        StudyController.matchesSubjectTrack(taItem, "phys") &&
+        qs[0].rubric[0] === "루브릭1";
+    });
+    check("55. v10.1 Phase 14: 미디어 5단계 파이프라인·중립 배지·4칸 스냅샷 병합", () => {
+      const l = clone(); const r = clone();
+      l.mediaPipeline = { stage: "plan", title: "A", lastUploadDate: "", active: false, updatedAt: 10 };
+      r.mediaPipeline = { stage: "tts", title: "B", lastUploadDate: "2026-12-20", active: false, updatedAt: 20 };
+      const m = mergeStates(l, r).merged;
+      const sInfo = getMediaStatusSummary(m, "2026-12-29");
+      return m.mediaPipeline.stage === "tts" && m.mediaPipeline.title === "B" && sInfo.gapDays === 9 && sInfo.neutralBadge === "수험 보호";
+    });
+    check("56. v10.1 Phase 15: 대시보드 5대 사업부 당일 스코어카드 (null/non-null 안전)", () => {
+      const hNull = buildDashboardScorecardHtml(clone(), null);
+      const hOk = buildDashboardScorecardHtml(clone(), { portfolio: { totalAssetsKrw: 27302546, cashRatioPct: 23.4, cashStatus: "green", dca2027H1: { cashGuardPass: false } } });
+      return hNull.includes("대기") && hOk.includes("2,730만") && hOk.includes("현금 23.4%") &&
+        (hOk.match(/class="dash-sc-tile/g) || []).length === 5;
+    });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
   }
@@ -5810,6 +6322,8 @@
     $("rep-cmt-wrap-rnd").style.display = isInbody ? "none" : "block";
     $("rep-cmt-wrap-fin").style.display = isInbody ? "none" : "block";
     $("rep-cmt-wrap-media").style.display = isInbody ? "none" : "block";
+    const cmtGridEl = $("rep-cmt-wrap-infra") ? $("rep-cmt-wrap-infra").closest(".rep-cmt-grid") : null;
+    if (cmtGridEl) cmtGridEl.classList.toggle("is-inbody-mode", isInbody);
 
     $("rep-gd-section-title").textContent = isInbody ? "차기 체성분 관리 가이던스" : isMacro ? `차기 ${periodType} 전략 가이던스` : `차기 주간 가이던스 (${nextMeta.weekCode})`;
     $("rep-gd-rnd").style.display = !isInbody && !isMacro ? "block" : "none";

@@ -660,10 +660,11 @@ window.HSPC.StudyController = (function () {
     if (pastDbEnriched) return Promise.resolve(true);
     if (pastDbEnrichPromise) return pastDbEnrichPromise;
     pastDbEnrichPromise = Promise.allSettled([
-      fetch("./data/teacherPastDb.json?v=10.0.4").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))),
-      fetch("./data/level5Rubrics.json?v=10.0.4").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+      fetch("./data/rnd_bl02_teacher_exams.json?v=10.1").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))),
+      fetch("./data/level5Rubrics.json?v=10.1").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
     ]).then(([tRes, lRes]) => {
-      const tItems = tRes.status === "fulfilled" && Array.isArray(tRes.value) ? tRes.value : null;
+      const tVal = tRes.status === "fulfilled" ? tRes.value : null;
+      const tItems = Array.isArray(tVal) ? tVal : (tVal && Array.isArray(tVal.items) ? tVal.items : null);
       const lMap = lRes.status === "fulfilled" && lRes.value && typeof lRes.value === "object" ? lRes.value : null;
       if (tItems || lMap) {
         mergePastDbEnrichment(tItems, lMap);
@@ -685,7 +686,8 @@ window.HSPC.StudyController = (function () {
   function matchesSubjectTrack(item, trackId) {
     if (!trackId || trackId === "const_r1") return true;
     const maj = String(item.major || "");
-    const isAllTrack = item.cat === "TA" || item.track === "all";
+    const subj = String(item.subject || "");
+    const isAllTrack = item.cat === "TA" || subj === "TA" || subj.includes("통합") || item.track === "all";
     if (trackId === "dyn") return (isAllTrack || item.cat === "5D" || item.cat === "7D" || item.cat === "TD" || (item.cat === "9D" && maj.startsWith("기상역학")));
     if (trackId === "fcst") return (isAllTrack || item.cat === "5W" || item.cat === "7W" || item.cat === "9W" || item.cat === "TW" || maj.startsWith("일기분석"));
     if (trackId === "phys") return (isAllTrack || item.cat === "5P" || item.cat === "7P" || item.cat === "TP" || maj.startsWith("물리기상학"));
@@ -804,14 +806,14 @@ window.HSPC.StudyController = (function () {
     });
   }
 
-  function startPastDbSession(items, title, state, linkedUnit) {
+  function buildPastDbQuestions(items) {
     const defaultRubric = [
       "출제 주제의 핵심 정의 및 지배 방정식/관계식을 정확히 떠올렸는가?",
       "핵심 키워드와 물리적 인과관계를 논리적으로 전개했는가?",
       "관련 변수의 정의·단위·부호 조건을 빠짐없이 확인했는가?",
       "비교 개념 또는 적용 한계점까지 답안에 포함했는가?"
     ];
-    const qs = items.map((it) => ({
+    return (Array.isArray(items) ? items : []).map((it) => ({
       id: it.id,
       isPastDb: true,
       type: "essay",
@@ -825,6 +827,10 @@ window.HSPC.StudyController = (function () {
       points: it.points || null,
       priorityTier: it.priorityTier || ""
     }));
+  }
+
+  function startPastDbSession(items, title, state, linkedUnit) {
+    const qs = buildPastDbQuestions(items);
     session = {
       phase: "quiz",
       unit: linkedUnit || null,
@@ -968,18 +974,6 @@ window.HSPC.StudyController = (function () {
         </div>
       `);
     }
-    // v9.8: 2차 기상직 오프라인 120분 백지답안 · Synoptic_5 작도 체크로그 바
-    if (activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys") {
-      const weekAgo = addDaysStr(today, -6);
-      const wkChecks = (st.offlineChecks || []).filter((c) => c.date >= weekAgo);
-      cardsHtml.push(`
-        <div class="study-toolbar-row" style="grid-column:1 / -1;margin-bottom:4px;">
-          <span class="badge badge-neutral">오프라인 2차 수기 검증 (이번 주 ${wkChecks.length}회)</span>
-          <button type="button" class="btn btn-sm" id="btn-offline-blank120">120분 백지답안 완료 (+6단위)</button>
-          <button type="button" class="btn btn-sm" id="btn-offline-synoptic">Synoptic_5 일기도 작도 (+4단위)</button>
-        </div>
-      `);
-    }
     if (activeTrack === "dyn" && allTrackUnits.length > 4) {
       const chDefs = [
         { key: "ALL", label: `전체 (${allTrackUnits.length})` },
@@ -1055,7 +1049,7 @@ window.HSPC.StudyController = (function () {
             </div>
             <span class="tabular" style="font-size:12px;color:var(--text-muted);">${pastCntText} · +${u.unitWeight}단위</span>
           </div>
-          <h3 class="study-unit-title" style="margin-bottom:10px;">${u.title}</h3>
+          <h3 class="study-unit-title" style="margin-bottom:10px;" title="${String(u.title || "").replace(/"/g, "&quot;")}">${u.title}</h3>
           <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
             <span>${rec.nextReviewDate ? `다음 복습 ${rec.nextReviewDate.slice(5)}` : "미학습"}</span>
             <strong>최고 ${best}%</strong>
@@ -1098,40 +1092,6 @@ window.HSPC.StudyController = (function () {
     if ($("btn-study-srs-start") && dueUnits.length > 0) {
       $("btn-study-srs-start").addEventListener("click", () => {
         startUnitSession(dueUnits[0].id, hooks.getState(), "study");
-      });
-    }
-    if ($("btn-offline-blank120")) {
-      $("btn-offline-blank120").addEventListener("click", () => {
-        const rec = { id: `off-${Date.now()}`, date: today, kind: "blank120", track: activeTrack, units: 6 };
-        st.offlineChecks.push(rec);
-        if (hooks && hooks.onLessonComplete) {
-          hooks.onLessonComplete({
-            unitId: rec.id,
-            sourceStudyKey: `offline:blank120:${activeTrack}`,
-            title: `2차 120분 백지답안 수기 작성 (${trackInfo.name || activeTrack})`,
-            units: 6,
-            planMatchKeywords: ["백지답안", "조기현출", "현출", "2차"]
-          });
-        }
-        hooks.onMutate();
-        render(state);
-      });
-    }
-    if ($("btn-offline-synoptic")) {
-      $("btn-offline-synoptic").addEventListener("click", () => {
-        const rec = { id: `off-${Date.now()}`, date: today, kind: "synoptic5", track: activeTrack, units: 4 };
-        st.offlineChecks.push(rec);
-        if (hooks && hooks.onLessonComplete) {
-          hooks.onLessonComplete({
-            unitId: rec.id,
-            sourceStudyKey: `offline:synoptic5:${activeTrack}`,
-            title: `Synoptic_5 종관 일기도 작도 완료`,
-            units: 4,
-            planMatchKeywords: ["일기도", "작도", "종관"]
-          });
-        }
-        hooks.onMutate();
-        render(state);
       });
     }
     grid.querySelectorAll("[data-dyn-ch]").forEach((btn) => {
@@ -1926,5 +1886,5 @@ window.HSPC.StudyController = (function () {
     }
   }
 
-  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack };
+  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions };
 })();

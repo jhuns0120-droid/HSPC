@@ -1498,10 +1498,51 @@ window.HSPC.PerfCharts = (function () {
     return null;
   }
 
+  function detectInbodyAnomalies(cur, prev) {
+    const flags = [];
+    if (!cur || !prev) return flags;
+    const dOf = (key) => {
+      const cv = Number(cur[key]);
+      const pv = Number(prev[key]);
+      if (cur[key] === null || cur[key] === undefined || cur[key] === "" || prev[key] === null || prev[key] === undefined || prev[key] === "") return null;
+      if (!Number.isFinite(cv) || !Number.isFinite(pv)) return null;
+      return cv - pv;
+    };
+    const warnKeys = new Set();
+    const dLL = dOf("segMuscleLL");
+    const dRL = dOf("segMuscleRL");
+    if ((dLL !== null && dLL < -0.01) || (dRL !== null && dRL < -0.01)) {
+      if (dLL !== null && dLL < -0.01) warnKeys.add("segMuscleLL");
+      if (dRL !== null && dRL < -0.01) warnKeys.add("segMuscleRL");
+      flags.push({ key: "lowerMuscle", label: "하체 근육 감소", keys: ["segMuscleLL", "segMuscleRL"] });
+    }
+    const dFatTR = dOf("segFatTR");
+    if (dFatTR !== null && dFatTR > 0.01) {
+      warnKeys.add("segFatTR");
+      flags.push({ key: "trunkFat", label: "몸통 체지방 증가", keys: ["segFatTR"] });
+    }
+    const dWhr = dOf("whr");
+    const dVisc = dOf("visceralLevel");
+    if ((dWhr !== null && dWhr > 0.005) || (dVisc !== null && dVisc > 0)) {
+      if (dWhr !== null && dWhr > 0.005) warnKeys.add("whr");
+      if (dVisc !== null && dVisc > 0) warnKeys.add("visceralLevel");
+      flags.push({ key: "visceral", label: "복부·내장지방 상승", keys: ["whr", "visceralLevel"] });
+    }
+    const dSmi = dOf("smi");
+    if (dSmi !== null && dSmi < -0.01) {
+      warnKeys.add("smi");
+      flags.push({ key: "smi", label: "SMI 하락", keys: ["smi"] });
+    }
+    return { flags, warnKeys };
+  }
+
   function renderInbodyDetailHtml(cur, prev, opts) {
     if (!cur) return "";
     const showHeader = !(opts && opts.compact);
+    const showSegBars = Boolean(opts && opts.showSegmentBars);
+    const highlightAnomalies = Boolean(opts && opts.highlightAnomalies);
     const wc = computeInbodyWeightCheck(cur);
+    const anom = highlightAnomalies ? detectInbodyAnomalies(cur, prev) : { flags: [], warnKeys: new Set() };
     const fmtVal = (v, f) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)))
       ? `${Number(v).toFixed(f.dec)}${f.unit}`
       : "-";
@@ -1518,24 +1559,42 @@ window.HSPC.PerfCharts = (function () {
       return `<span class="ib-delta ${isGood ? "is-good" : "is-warn"} tabular">${sign}${d.toFixed(f.dec)}${unitTxt}</span>`;
     };
     const groupsHtml = INBODY_FIELD_GROUPS.map((g) => {
-      const cells = g.fields.map((f) => `
-        <div class="ib-detail-cell">
-          <span class="ib-detail-label">${f.label}</span>
-          <strong class="ib-detail-val tabular">${fmtVal(cur[f.key], f)}</strong>
-          ${fmtDelta(cur[f.key], prev ? prev[f.key] : null, f)}
-        </div>`).join("");
+      const isSegGroup = showSegBars && (g.title === "부위별 근육" || g.title === "부위별 체지방");
+      const segMax = isSegGroup
+        ? Math.max(0.01, ...g.fields.map((f) => Number(cur[f.key]) || 0))
+        : 0;
+      const cells = g.fields.map((f) => {
+        const isWarn = anom.warnKeys.has(f.key);
+        const barPct = isSegGroup && Number.isFinite(Number(cur[f.key])) && Number(cur[f.key]) > 0
+          ? Math.max(4, Math.min(100, (Number(cur[f.key]) / segMax) * 100))
+          : 0;
+        const barFillCls = g.title === "부위별 근육" ? "is-muscle" : "is-fat";
+        const segBarHtml = isSegGroup
+          ? `<div class="ib-seg-track"><div class="ib-seg-fill ${barFillCls} ${isWarn ? "is-warn" : ""}" style="width:${barPct.toFixed(1)}%;"></div></div>`
+          : "";
+        return `
+          <div class="ib-detail-cell ${isWarn ? "is-anomaly-warn" : ""}">
+            <span class="ib-detail-label">${f.label}</span>
+            <strong class="ib-detail-val tabular">${fmtVal(cur[f.key], f)}</strong>
+            ${fmtDelta(cur[f.key], prev ? prev[f.key] : null, f)}
+            ${segBarHtml}
+          </div>`;
+      }).join("");
       return `
         <div class="ib-detail-group">
           <div class="ib-detail-group-title">${g.title}</div>
           <div class="ib-detail-grid">${cells}</div>
         </div>`;
     }).join("");
+    const anomHtml = highlightAnomalies && anom.flags.length
+      ? `<div class="ib-anomaly-strip">${anom.flags.map((fl) => `<span class="badge badge-down">${fl.label}</span>`).join("")}</div>`
+      : "";
     const headHtml = showHeader ? `
       <div class="ib-detail-head">
         <strong>최신 세부 수치 (${cur.date || "-"}${prev && prev.date ? ` · 대비 ${prev.date}` : ""})</strong>
         ${wc ? `<span class="badge badge-neutral tabular">검산 ${wc.value.toFixed(1)}kg (${wc.basis})</span>` : ""}
       </div>` : "";
-    return `<div class="ib-detail-wrap">${headHtml}${groupsHtml}</div>`;
+    return `<div class="ib-detail-wrap">${headHtml}${anomHtml}${groupsHtml}</div>`;
   }
 
   function renderInbodyDetailTable(containerEl, inbodyList) {
@@ -1547,13 +1606,268 @@ window.HSPC.PerfCharts = (function () {
     }
     const cur = sorted[sorted.length - 1];
     const prev = sorted.length >= 2 ? sorted[sorted.length - 2] : null;
-    containerEl.innerHTML = renderInbodyDetailHtml(cur, prev, { compact: false });
+    containerEl.innerHTML = renderInbodyDetailHtml(cur, prev, { compact: false, showSegmentBars: true, highlightAnomalies: true });
   }
+
+  // ── Phase 11: Healthcare Intelligence (pure derivation, zero new appState schema) ──
+  function addDaysIso(dateStr, delta) {
+    const d = new Date(`${dateStr}T12:00:00`);
+    d.setDate(d.getDate() + delta);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function collectMergedDailyMap(state) {
+    const map = {};
+    const apply = (r) => {
+      if (!r || !r.date || !r.actuals) return;
+      map[r.date] = r;
+    };
+    (state && Array.isArray(state.dailyRecords) ? state.dailyRecords : []).forEach(apply);
+    Object.values((state && state.partialRecords) || {}).forEach((p) => {
+      if (p && p.date && !map[p.date]) apply(p);
+    });
+    if (state && state.activeDraft && state.activeDraft.date && !map[state.activeDraft.date]) {
+      const k = Number(state.activeDraft.actuals?.healthcare?.kcal || 0);
+      const pr = Number(state.activeDraft.actuals?.healthcare?.proteinG || 0);
+      const vol = Number(state.activeDraft.actuals?.healthcare?.volumeKg || 0);
+      if (k > 0 || pr > 0 || vol > 0) apply(state.activeDraft);
+    }
+    return map;
+  }
+
+  function computeInbodyBacktestAndCalorie(state) {
+    const ibSorted = ((state && Array.isArray(state.inbodySeries)) ? state.inbodySeries : [])
+      .filter((x) => x && x.date)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const dayMap = collectMergedDailyMap(state);
+    const curTargetKcal = Math.max(1800, Number(state?.weeklyGuidance?.healthcare?.targetKcal || 2600));
+    const curTargetProt = Math.max(135, Number(state?.weeklyGuidance?.healthcare?.targetProteinG || 138));
+    const estTdeeBase = 2350;
+    const pairs = [];
+
+    for (let i = 1; i < ibSorted.length; i++) {
+      const prev = ibSorted[i - 1];
+      const cur = ibSorted[i];
+      const dMs = new Date(`${cur.date}T12:00:00`) - new Date(`${prev.date}T12:00:00`);
+      const days = Math.max(1, Math.round(dMs / 86400000));
+      const inRange = Object.values(dayMap).filter((r) => r.date > prev.date && r.date <= cur.date && Number(r.actuals?.healthcare?.kcal || 0) > 0);
+      const avgKcal = inRange.length ? inRange.reduce((s, r) => s + Number(r.actuals.healthcare.kcal || 0), 0) / inRange.length : curTargetKcal;
+      const avgProt = inRange.length ? inRange.reduce((s, r) => s + Number(r.actuals.healthcare.proteinG || 0), 0) / inRange.length : curTargetProt;
+      const prevW = (computeInbodyWeightCheck(prev)?.value) || ((Number(prev.ffmKg) || 0) + (Number(prev.fatKg) || 0)) || ((Number(prev.muscleKg) || 0) + (Number(prev.fatKg) || 0) + 18);
+      const curW = (computeInbodyWeightCheck(cur)?.value) || ((Number(cur.ffmKg) || 0) + (Number(cur.fatKg) || 0)) || ((Number(cur.muscleKg) || 0) + (Number(cur.fatKg) || 0) + 18);
+      const actualDeltaKg = Number((curW - prevW).toFixed(2));
+      const actualFatDeltaKg = Number(((Number(cur.fatKg) || 0) - (Number(prev.fatKg) || 0)).toFixed(2));
+      const predDeltaKg = Number((((avgKcal - estTdeeBase) * days) / 7700).toFixed(2));
+      const absErrKg = Number(Math.abs(predDeltaKg - actualDeltaKg).toFixed(2));
+      pairs.push({
+        label: cur.date.slice(5),
+        date: cur.date,
+        days,
+        avgKcal: Math.round(avgKcal),
+        avgProt: Math.round(avgProt),
+        actualDeltaKg,
+        actualFatDeltaKg,
+        predDeltaKg,
+        absErrKg
+      });
+    }
+
+    const recentPairs = pairs.slice(-8);
+    const sampleWeeks = recentPairs.length;
+    const isInitialMode = sampleWeeks < 4;
+    const maeKg = sampleWeeks ? Number((recentPairs.reduce((s, p) => s + p.absErrKg, 0) / sampleWeeks).toFixed(2)) : null;
+
+    // Weekly calorie recommendation clamped strictly to [-150, +150], >= 1800 kcal, protein >= 135g
+    let rawDeltaKcal = 0;
+    if (sampleWeeks > 0) {
+      const last = recentPairs[recentPairs.length - 1];
+      if (last.actualFatDeltaKg > 0.35) rawDeltaKcal = -150;
+      else if (last.actualFatDeltaKg > 0.15) rawDeltaKcal = -100;
+      else if (last.actualFatDeltaKg < -0.25 && last.actualDeltaKg < -0.2) rawDeltaKcal = 150;
+      else if (last.actualDeltaKg < -0.05) rawDeltaKcal = 75;
+    }
+    const clampedDeltaKcal = Math.max(-150, Math.min(150, Math.round(rawDeltaKcal)));
+    const recommendedKcal = Math.max(1800, curTargetKcal + clampedDeltaKcal);
+    const recommendedProtG = Math.max(135, Math.round(curTargetProt));
+
+    return {
+      sampleWeeks,
+      isInitialMode,
+      maeKg,
+      pairs: recentPairs,
+      currentTargetKcal: curTargetKcal,
+      rawDeltaKcal,
+      clampedDeltaKcal,
+      recommendedKcal,
+      recommendedProtG
+    };
+  }
+
+  function computePrevDayNutritionDeficit(state, todayStr) {
+    const tStr = todayStr || (window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : new Date().toISOString().slice(0, 10));
+    const prevDate = addDaysIso(tStr, -1);
+    const dayMap = collectMergedDailyMap(state);
+    const isDeficitDay = (r) => {
+      if (!r || !r.actuals || !r.actuals.healthcare) return { tracked: false, deficit: false, kcal: 0, prot: 0 };
+      const kcal = Number(r.actuals.healthcare.kcal || 0);
+      const prot = Number(r.actuals.healthcare.proteinG || 0);
+      const workedOut = Number(r.actuals.healthcare.volumeKg || 0) > 0;
+      const tracked = kcal > 0 || prot > 0 || workedOut;
+      if (!tracked) return { tracked: false, deficit: false, kcal, prot };
+      const deficit = (kcal > 0 && kcal < 1800) || (prot < 120 && (kcal > 0 || workedOut));
+      return { tracked: true, deficit, kcal: Math.round(kcal), prot: Math.round(prot) };
+    };
+    const prevRes = isDeficitDay(dayMap[prevDate]);
+    let weeklyDeficitDays = 0;
+    let totalTrackedDays = 0;
+    for (let i = 1; i <= 7; i++) {
+      const ds = addDaysIso(tStr, -i);
+      const res = isDeficitDay(dayMap[ds]);
+      if (res.tracked) {
+        totalTrackedDays++;
+        if (res.deficit) weeklyDeficitDays++;
+      }
+    }
+    return {
+      prevDate,
+      isDeficit: prevRes.deficit,
+      trackedPrev: prevRes.tracked,
+      prevKcal: prevRes.kcal,
+      prevProteinG: prevRes.prot,
+      weeklyDeficitDays,
+      totalTrackedDays
+    };
+  }
+
+  function computeWeeklyBig3Missing(state, todayStr) {
+    const tStr = todayStr || (window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : new Date().toISOString().slice(0, 10));
+    const dObj = new Date(`${tStr}T12:00:00`);
+    const sunStart = addDaysIso(tStr, -dObj.getDay());
+    const history = (state && state.workout && Array.isArray(state.workout.history)) ? state.workout.history : [];
+    const done = { bench: false, latpulldown: false, squat: false };
+    const matchesBig3 = (exName) => {
+      const n = String(exName || "").toLowerCase().replace(/\s+/g, " ");
+      if (n.includes("bench press") || n.includes("벤치프레스") || n.includes("벤치 프레스")) {
+        if (!n.includes("incline") && !n.includes("decline") && !n.includes("dumbbell") && !n.includes("인클라인") && !n.includes("디클라인") && !n.includes("덤벨")) {
+          return "bench";
+        }
+      }
+      if ((n.includes("lat pull") && n.includes("down")) || n.includes("랫풀다운") || n.includes("랫 풀 다운")) {
+        if (!n.includes("one arm") && !n.includes("one-arm") && !n.includes("single arm") && !n.includes("원암") && !n.includes("한팔") && !n.includes("arm pull down")) {
+          return "latpulldown";
+        }
+      }
+      if (n.includes("barbell squat") || n.includes("back squat") || n.includes("바벨 스쿼트") || n.includes("바벨스쿼트") || (n.includes("스쿼트") && !n.includes("불가리안") && !n.includes("스플릿") && !n.includes("고블릿"))) {
+        if (!n.includes("bulgarian") && !n.includes("split") && !n.includes("goblet") && !n.includes("hack")) {
+          return "squat";
+        }
+      }
+      return null;
+    };
+    history.forEach((sess) => {
+      if (!sess || !sess.date || sess.date < sunStart || sess.date > tStr) return;
+      (Array.isArray(sess.exercises) ? sess.exercises : []).forEach((ex) => {
+        const key = matchesBig3(ex?.name);
+        if (!key) return;
+        const hasValidSet = (Array.isArray(ex.sets) ? ex.sets : []).some((s) => s && s.done && !s.isWarmup && String(s.setType || "").toUpperCase() !== "W");
+        if (hasValidSet) done[key] = true;
+      });
+    });
+    return {
+      weekStart: sunStart,
+      items: [
+        { key: "bench", label: "플랫 벤치", done: done.bench },
+        { key: "latpulldown", label: "양측 랫풀다운", done: done.latpulldown },
+        { key: "squat", label: "바벨 스쿼트", done: done.squat }
+      ],
+      missingCount: [done.bench, done.latpulldown, done.squat].filter((x) => !x).length
+    };
+  }
+
+  function renderMaeSvg(pairs) {
+    if (!pairs || !pairs.length) {
+      return `<div class="hc-intel-empty">표본 수집 중</div>`;
+    }
+    const w = 320;
+    const h = 86;
+    const padL = 24;
+    const padR = 12;
+    const padT = 12;
+    const padB = 20;
+    const maxErr = Math.max(0.5, ...pairs.map((p) => Number(p.absErrKg) || 0));
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const barW = Math.max(10, Math.min(28, (plotW / pairs.length) * 0.6));
+    const bars = pairs.map((p, idx) => {
+      const cx = padL + ((idx + 0.5) / pairs.length) * plotW;
+      const bh = Math.max(2, (Math.max(0, Number(p.absErrKg) || 0) / maxErr) * plotH);
+      const y = padT + plotH - bh;
+      return `
+        <rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="rgba(140,0,39,0.78)" />
+        <text x="${cx.toFixed(1)}" y="${(h - 5).toFixed(1)}" text-anchor="middle" font-size="9" fill="#64748b">${p.label}</text>`;
+    }).join("");
+    return `
+      <svg class="hc-mae-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="인바디 예측 vs 실측 오차">
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#cbd5e1" stroke-width="1" />
+        <text x="2" y="${padT + 8}" font-size="8.5" fill="#64748b">${maxErr.toFixed(1)}</text>
+        <text x="2" y="${padT + plotH}" font-size="8.5" fill="#64748b">0</text>
+        ${bars}
+      </svg>`;
+  }
+
+  function renderHcIntel(containerEl, state) {
+    if (!containerEl) return;
+    const todayStr = window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : new Date().toISOString().slice(0, 10);
+    const bt = computeInbodyBacktestAndCalorie(state);
+    const def = computePrevDayNutritionDeficit(state, todayStr);
+    const b3 = computeWeeklyBig3Missing(state, todayStr);
+    const deltaSign = bt.clampedDeltaKcal > 0 ? "+" : "";
+    containerEl.innerHTML = `
+      <div class="hc-intel-grid">
+        <div class="card hc-intel-card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <h3 class="card-title" style="font-size:14px;">인바디 예측 백테스트</h3>
+            <span class="badge ${bt.isInitialMode ? "badge-neutral" : "badge-up"} tabular">${bt.isInitialMode ? `초기 보정 모드 (표본 ${bt.sampleWeeks}주)` : `MAE ${bt.maeKg !== null ? bt.maeKg.toFixed(2) + "kg" : "-"}`}</span>
+          </div>
+          <div class="hc-intel-kpis tabular">
+            <div><span>권장 열량</span><strong>${bt.recommendedKcal.toLocaleString()} kcal</strong></div>
+            <div><span>조정 폭</span><strong>${deltaSign}${bt.clampedDeltaKcal} kcal</strong></div>
+            <div><span>단백질 하한</span><strong>${bt.recommendedProtG} g</strong></div>
+          </div>
+          ${renderMaeSvg(bt.pairs)}
+        </div>
+
+        <div class="card hc-intel-card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <h3 class="card-title" style="font-size:14px;">영양 결핍 · 3대 중량</h3>
+            <span class="badge ${def.isDeficit ? "badge-down" : "badge-neutral"} tabular">주간 결핍 ${def.weeklyDeficitDays}/7일</span>
+          </div>
+          <div class="hc-deficit-box ${def.isDeficit ? "is-alert" : ""}">
+            ${def.isDeficit
+              ? `<span class="badge badge-down">전일 영양 결핍</span><strong class="tabular">P ${def.prevProteinG}g · ${def.prevKcal.toLocaleString()}kcal</strong>`
+              : `<span class="badge badge-up">${def.trackedPrev ? "전일 양호" : "전일 미기록"}</span><strong class="tabular">${def.trackedPrev ? `P ${def.prevProteinG}g · ${def.prevKcal.toLocaleString()}kcal` : "-"}</strong>`
+            }
+          </div>
+          <div class="hc-big3-row">
+            ${b3.items.map((it) => `<span class="hc-big3-chip ${it.done ? "is-done" : "is-miss"}">${it.label} · ${it.done ? "완료" : "미수행"}</span>`).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  window.HSPC.HcAnalytics = {
+    computeInbodyBacktestAndCalorie,
+    computePrevDayNutritionDeficit,
+    computeWeeklyBig3Missing,
+    renderHcIntel
+  };
 
   return {
     INBODY_FIELD_GROUPS,
     INBODY_FIELDS,
     computeInbodyWeightCheck,
+    detectInbodyAnomalies,
     renderInbodyDetailHtml,
     renderInbodyDetailTable,
     parseWeightImportText,

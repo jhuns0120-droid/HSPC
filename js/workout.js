@@ -86,6 +86,85 @@ window.HSPC.WorkoutController = (function () {
   };
   let elapsedIntervalId = null;
   let sharedAudioCtx = null;
+  let keepAliveAudioEl = null;
+  let keepAliveOsc = null;
+  let keepAliveGain = null;
+  const REST_PRESET_KEY = "HSPC_WO_REST_PRESET_V1";
+  const REST_SOUND_PRESETS = [
+    { id: "default", label: "기본 비프" },
+    { id: "chime", label: "2연속 차임" },
+    { id: "vibe", label: "무음·진동" }
+  ];
+  // 1s silent 8kHz mono PCM WAV for iOS/Android lockscreen background timer keep-alive
+  const SILENT_WAV_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+  function getRestSoundPreset(stateOpt) {
+    try {
+      const saved = localStorage.getItem(REST_PRESET_KEY);
+      if (saved && REST_SOUND_PRESETS.some((p) => p.id === saved)) return saved;
+    } catch (_) {}
+    const wo = (stateOpt && stateOpt.workout) || (hooks && hooks.getState ? hooks.getState()?.workout : null);
+    if (wo && REST_SOUND_PRESETS.some((p) => p.id === wo.restSoundPreset)) return wo.restSoundPreset;
+    return "default";
+  }
+
+  function setRestSoundPreset(presetId, stateOpt) {
+    const valid = REST_SOUND_PRESETS.some((p) => p.id === presetId) ? presetId : "default";
+    try { localStorage.setItem(REST_PRESET_KEY, valid); } catch (_) {}
+    const st = stateOpt || (hooks && hooks.getState ? hooks.getState() : null);
+    if (st && st.workout) {
+      st.workout.restSoundPreset = valid;
+      if (hooks && hooks.onMutate) hooks.onMutate();
+    }
+    return valid;
+  }
+
+  function startRestKeepAlive() {
+    try {
+      if (!keepAliveAudioEl && typeof Audio !== "undefined") {
+        keepAliveAudioEl = new Audio(SILENT_WAV_URI);
+        keepAliveAudioEl.loop = true;
+        keepAliveAudioEl.volume = 0.001;
+        keepAliveAudioEl.setAttribute("playsinline", "");
+      }
+      if (keepAliveAudioEl && typeof keepAliveAudioEl.play === "function") {
+        const p = keepAliveAudioEl.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+    } catch (_) {}
+    try {
+      unlockAudioContext();
+      if (sharedAudioCtx && sharedAudioCtx.state === "running" && !keepAliveOsc) {
+        keepAliveOsc = sharedAudioCtx.createOscillator();
+        keepAliveGain = sharedAudioCtx.createGain();
+        keepAliveGain.gain.value = 0.0001;
+        keepAliveOsc.frequency.value = 40;
+        keepAliveOsc.connect(keepAliveGain);
+        keepAliveGain.connect(sharedAudioCtx.destination);
+        keepAliveOsc.start();
+      }
+    } catch (_) {}
+  }
+
+  function stopRestKeepAlive() {
+    try {
+      if (keepAliveAudioEl) {
+        keepAliveAudioEl.pause();
+        keepAliveAudioEl.currentTime = 0;
+      }
+    } catch (_) {}
+    try {
+      if (keepAliveOsc) {
+        keepAliveOsc.stop();
+        keepAliveOsc.disconnect();
+        keepAliveOsc = null;
+      }
+      if (keepAliveGain) {
+        keepAliveGain.disconnect();
+        keepAliveGain = null;
+      }
+    } catch (_) {}
+  }
 
   function blurActiveInput() {
     if (document.activeElement && typeof document.activeElement.blur === "function") {
@@ -429,6 +508,7 @@ window.HSPC.WorkoutController = (function () {
       if (restTimer.active && !restTimer.paused) {
         restTimer.paused = true;
         restTimer.remainingSec = Math.max(1, Math.ceil((restTimer.endAtMs - Date.now()) / 1000));
+        stopRestKeepAlive();
         cancelNtfyPush();
       }
     } else {
@@ -438,6 +518,7 @@ window.HSPC.WorkoutController = (function () {
         restTimer.lastCueSec = null;
         restTimer.endAtMs = Date.now() + restTimer.remainingSec * 1000;
         restTimer.seq += 1;
+        startRestKeepAlive();
         const topic = sanitizeNtfyTopic(wo.ntfyTopic || "");
         if (topic && restTimer.remainingSec > 0) {
           scheduleNtfyPush(topic, restTimer.remainingSec, restTimer.exerciseName, restTimer.seq);
@@ -471,49 +552,57 @@ window.HSPC.WorkoutController = (function () {
     return !wo || wo.soundEnabled !== false;
   }
 
-  // v9.8: 포그라운드 10초·3/2/1초 예비음 + 0초 본 알림음 (ho-20261223-002)
+  // v9.8 + v10.1: 포그라운드 10초·3/2/1초 예비음 + 0초 본 알림음 + 알림음 프리셋 3종
   function playRestCue(kind) {
     if (!isRestSoundEnabled()) return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
-          sharedAudioCtx = new AudioCtx();
+    const preset = getRestSoundPreset();
+    if (preset !== "vibe") {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+            sharedAudioCtx = new AudioCtx();
+          }
+          const ctx = sharedAudioCtx;
+          if (ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
+          }
+          const now = ctx.currentTime;
+          const playTone = (freq, startOff, dur, peakGain, wave) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = wave || "sine";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.001, now + startOff);
+            gain.gain.linearRampToValueAtTime(peakGain, now + startOff + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + startOff);
+            osc.stop(now + startOff + dur + 0.02);
+          };
+          if (kind === "pre10") {
+            playTone(preset === "chime" ? 587.3 : 660, 0, 0.11, 0.38);
+            playTone(preset === "chime" ? 784 : 660, 0.18, 0.11, 0.38);
+          } else if (kind === "count") {
+            playTone(preset === "chime" ? 659.2 : 784, 0, 0.11, 0.42);
+          } else if (preset === "chime") {
+            playTone(523.25, 0, 0.18, 0.55, "triangle");
+            playTone(659.25, 0.16, 0.2, 0.55, "triangle");
+            playTone(783.99, 0.34, 0.34, 0.65, "triangle");
+            playTone(1046.5, 0.68, 0.42, 0.6, "sine");
+          } else {
+            playTone(880, 0, 0.16, 0.72);
+            playTone(1318.5, 0.18, 0.32, 0.72);
+          }
         }
-        const ctx = sharedAudioCtx;
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
-        }
-        const now = ctx.currentTime;
-        const playTone = (freq, startOff, dur, peakGain) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = "sine";
-          osc.frequency.value = freq;
-          gain.gain.setValueAtTime(0.001, now + startOff);
-          gain.gain.linearRampToValueAtTime(peakGain, now + startOff + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now + startOff);
-          osc.stop(now + startOff + dur + 0.02);
-        };
-        if (kind === "pre10") {
-          playTone(660, 0, 0.11, 0.38);
-          playTone(660, 0.18, 0.11, 0.38);
-        } else if (kind === "count") {
-          playTone(784, 0, 0.11, 0.42);
-        } else {
-          playTone(880, 0, 0.16, 0.72);
-          playTone(1318.5, 0.18, 0.32, 0.72);
-        }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
     if (navigator.vibrate) {
       try {
         if (kind === "pre10") navigator.vibrate([60]);
         else if (kind === "count") navigator.vibrate([40]);
-        else navigator.vibrate([180, 80, 180]);
+        else navigator.vibrate(preset === "vibe" ? [260, 100, 260, 100, 260] : [180, 80, 180]);
       } catch (_) {}
     }
   }
@@ -537,6 +626,8 @@ window.HSPC.WorkoutController = (function () {
     restTimer.endAtMs = Date.now() + total * 1000;
 
     // v9.8: 백그라운드 ntfy는 0초 종료 1회 발송만 유지 (예비음 발송 금지)
+    // v10.1: 무음 오디오 Keep-Alive 기동 (타이머 종료/일시정지 시 즉시 해제)
+    startRestKeepAlive();
     const topic = sanitizeNtfyTopic(ntfyTopic || (hooks && hooks.getState()?.workout?.ntfyTopic) || "");
     if (topic) {
       scheduleNtfyPush(topic, total, exerciseName, seqToken);
@@ -606,6 +697,7 @@ window.HSPC.WorkoutController = (function () {
     restTimer.paused = false;
     restTimer.remainingSec = 0;
     restTimer.lastCueSec = null;
+    stopRestKeepAlive();
     cancelNtfyPush();
   }
 
@@ -760,13 +852,18 @@ window.HSPC.WorkoutController = (function () {
     `).join("");
 
     const soundOn = wo.soundEnabled !== false;
+    const activePreset = getRestSoundPreset(state);
     const settingsPanelHtml = ui.showSettings ? `
       <div class="wo-home-card wo-settings-card">
         <div class="wo-badge-row" style="margin-bottom:8px;">
-          <strong style="font-size:13.5px;color:#F8FAFC;">휴식 타이머 알림 설정</strong>
+          <strong class="wo-settings-title">휴식 타이머 알림 설정</strong>
           <button type="button" class="wo-chip-btn ${soundOn ? "is-active" : ""}" id="wo-sound-toggle">알림음 ${soundOn ? "ON" : "OFF"}</button>
         </div>
-        <div class="wo-muted" style="font-size:11.5px;margin-bottom:8px;">예비음(10·3·2·1초)은 화면 켜짐 전용 · 백그라운드 시 0초 종료 ntfy 1회 발송</div>
+        <div class="wo-sound-preset-bar" id="wo-sound-preset-bar">
+          ${REST_SOUND_PRESETS.map((p) => `<button type="button" class="wo-preset-btn ${activePreset === p.id ? "is-active" : ""}" data-wo-sound-preset="${p.id}">${p.label}</button>`).join("")}
+          <button type="button" class="wo-preset-btn" id="wo-sound-test-btn">테스트</button>
+        </div>
+        <div class="wo-muted" style="font-size:11.5px;margin:8px 0;">예비음(10·3·2·1초)은 화면 켜짐 전용 · 백그라운드 시 0초 종료 ntfy 1회 발송</div>
         <div class="wo-muted" style="font-size:11px;margin-bottom:8px;">ntfy 앱에서 구독한 개인 토픽명을 입력하세요. (예: <code>hspc-rest-myid</code>) 비워두면 포그라운드 알림음/진동만 동작합니다.</div>
         <div class="wo-ntfy-row">
           <input type="text" id="wo-ntfy-topic" class="wo-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" value="${escapeHtml(wo.ntfyTopic || "")}" placeholder="개인 ntfy 토픽명" />
@@ -1278,10 +1375,14 @@ window.HSPC.WorkoutController = (function () {
 
     const setsHtml = ex.sets.map((s, sIdx) => {
       const isCurrentRow = sIdx === nextUndoneIdx;
+      const setTypeUpper = String(s.setType || "").toUpperCase();
+      const typeChip = setTypeUpper === "TOP"
+        ? `<span class="wo-type-badge is-top">TOP</span>`
+        : (setTypeUpper === "BO" ? `<span class="wo-type-badge is-bo">BO</span>` : "");
       const setLabel = `${sIdx + 1}`;
       return `
         <div class="wo-set-row ${isCurrentRow ? "is-current-set" : ""} ${s.done ? "is-done-set" : ""}">
-          <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}</span>
+          <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}${typeChip}</span>
           <input type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="kg" />
           <input type="text" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="회" />
           <button type="button" class="wo-check-btn ${s.done ? "is-checked" : ""}" data-wo-toggle-set="${sIdx}" title="세트 완료">✓</button>
@@ -1474,6 +1575,21 @@ window.HSPC.WorkoutController = (function () {
           playRestCue("count");
         }
         render(state);
+      });
+    }
+    root.querySelectorAll("[data-wo-sound-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setRestSoundPreset(btn.dataset.woSoundPreset, state);
+        unlockAudioContext();
+        playRestCue("done");
+        render(state);
+      });
+    });
+    const soundTestBtn = $("wo-sound-test-btn");
+    if (soundTestBtn) {
+      soundTestBtn.addEventListener("click", () => {
+        unlockAudioContext();
+        playRestCue("done");
       });
     }
     const ntfySaveBtn = $("wo-ntfy-save");
@@ -2206,5 +2322,5 @@ window.HSPC.WorkoutController = (function () {
     return sets;
   }
 
-  return { init, render, propagateSameValueSets };
+  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive };
 })();
