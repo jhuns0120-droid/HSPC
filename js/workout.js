@@ -728,6 +728,83 @@ window.HSPC.WorkoutController = (function () {
     return rec;
   }
 
+  // v10.1.2: 전일/당일 수면(<6h) 또는 규칙성(<45) 경보 + 2027-01-W1 디로딩(65~70%) 스케일링
+  function findDateRecGlobal(state, dateStr) {
+    if (Array.isArray(state?.dailyRecords)) {
+      const hit = state.dailyRecords.find((r) => r && r.date === dateStr);
+      if (hit) return hit;
+    } else if (state?.dailyRecords && state.dailyRecords[dateStr]) {
+      return state.dailyRecords[dateStr];
+    }
+    if (state?.partialRecords && state.partialRecords[dateStr]) return state.partialRecords[dateStr];
+    if (state?.activeDraft && state.activeDraft.date === dateStr) return state.activeDraft;
+    return null;
+  }
+
+  function evaluateSleepVolumeGuard(state, dateStr) {
+    const targetDate = String(dateStr || getTodayStr());
+    const selRec = findDateRecGlobal(state, targetDate);
+    const prevDt = new Date(`${targetDate}T09:00:00`);
+    prevDt.setDate(prevDt.getDate() - 1);
+    const prevDate = `${prevDt.getFullYear()}-${String(prevDt.getMonth() + 1).padStart(2, "0")}-${String(prevDt.getDate()).padStart(2, "0")}`;
+    const prevRec = findDateRecGlobal(state, prevDate);
+
+    const curSleep = Number(selRec?.actuals?.infra?.totalSleepMinutes || 0);
+    const curReg = Number(selRec?.actuals?.infra?.regularityScore || 0);
+    const prevSleep = Number(prevRec?.actuals?.infra?.totalSleepMinutes || 0);
+    const prevReg = Number(prevRec?.actuals?.infra?.regularityScore || 0);
+
+    const rec3 = Array.isArray(state?.dailyRecords)
+      ? state.dailyRecords.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-3)
+      : [];
+    const avg3Reg = rec3.length ? rec3.reduce((s, r) => s + Number(r.actuals?.infra?.regularityScore || 50), 0) / rec3.length : 50;
+
+    if (prevSleep > 0 && prevSleep < 360) return { warn: true, reason: `전일 수면 ${(prevSleep / 60).toFixed(1)}h (<6h)`, factor: 0.85 };
+    if (curSleep > 0 && curSleep < 360) return { warn: true, reason: `수면 ${(curSleep / 60).toFixed(1)}h (<6h)`, factor: 0.85 };
+    if (prevReg > 0 && prevReg < 45) return { warn: true, reason: `전일 규칙성 ${Math.round(prevReg)} (<45)`, factor: 0.85 };
+    if (curReg > 0 && curReg < 45) return { warn: true, reason: `규칙성 ${Math.round(curReg)} (<45)`, factor: 0.85 };
+    if (rec3.length >= 2 && avg3Reg < 45) return { warn: true, reason: `3일 평균 규칙성 ${Math.round(avg3Reg)} (<45)`, factor: 0.85 };
+    return { warn: false, reason: "", factor: 1 };
+  }
+
+  function isDeloadWeek(dateStr) {
+    const d = String(dateStr || getTodayStr());
+    if (d >= "2027-01-03" && d <= "2027-01-09") return true;
+    const wm = window.HSPC.WEEK_META_2027;
+    if (wm && typeof wm === "object") {
+      return Object.values(wm).some((m) => m && m.workoutPhase === "deload" && d >= m.startDate && d <= m.endDate);
+    }
+    return false;
+  }
+
+  function scaleSessionWeights(sess, factor, label) {
+    if (!sess || !Array.isArray(sess.exercises)) return sess;
+    const f = Number(factor);
+    if (!Number.isFinite(f) || f <= 0) return sess;
+    sess.exercises.forEach((ex) => {
+      (ex.sets || []).forEach((s) => {
+        if (!s || s.done) return;
+        const base = s.origWeightKg !== undefined ? Number(s.origWeightKg) : Number(s.weightKg || 0);
+        if (base <= 0) return;
+        if (s.origWeightKg === undefined) s.origWeightKg = base;
+        if (Math.abs(f - 1) < 0.001) {
+          s.weightKg = base;
+          delete s.origWeightKg;
+        } else {
+          s.weightKg = Math.max(2.5, Math.round((base * f) / 2.5) * 2.5);
+        }
+      });
+    });
+    if (Math.abs(f - 1) < 0.001) {
+      delete sess.scaleFactor;
+      delete sess.scaleLabel;
+    } else {
+      sess.scaleFactor = f;
+      sess.scaleLabel = label || `${Math.round(f * 100)}%`;
+    }
+    return sess;
+  }
+
   function finishActiveSession(state) {
     const wo = ensureWorkoutState(state);
     const sess = wo.activeSession;
@@ -1016,11 +1093,10 @@ window.HSPC.WorkoutController = (function () {
     const prevProtG = Math.round(Number(prevHc?.proteinG ?? prevHc?.protein ?? 0));
     const showProtWarn = hasPrevDiet && prevProtG < 120;
 
-    // v10.0 보수적 수면 경보 (당일 <360m OR 최근 3일 평균 규칙성 <45 → 볼륨 -15% 권고)
-    const curSleepMin = Number(selRec?.actuals?.infra?.totalSleepMinutes || 0);
-    const rec3 = ((state?.dailyRecords || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-3));
-    const avg3Reg = rec3.length ? rec3.reduce((s, r) => s + Number(r.actuals?.infra?.regularityScore || 50), 0) / rec3.length : 50;
-    const showSleepWarn = (curSleepMin > 0 && curSleepMin < 360) || (rec3.length >= 2 && avg3Reg < 45);
+    // v10.1.2: 전일/당일 수면(<6h) 또는 규칙성(<45) → 볼륨 -15% 권고 배지 자동 연동
+    const sleepGuard = evaluateSleepVolumeGuard(state, ui.selectedDate);
+    const showSleepWarn = sleepGuard.warn;
+    const deloadNow = isDeloadWeek(ui.selectedDate);
 
     const renderKpiItem = (label, data, targetKg, fallbackData) => {
       if (!data.bestSet && fallbackData && fallbackData.bestSet) {
@@ -1066,7 +1142,8 @@ window.HSPC.WorkoutController = (function () {
           ${renderKpiItem("스쿼트", squatBest, 130, null)}
         </div>
         ${showProtWarn ? `<div class="wo-prot-warn">전일 단백질 ${prevProtG}g (&lt;120g)</div>` : ""}
-        ${showSleepWarn ? `<div class="wo-prot-warn is-sleep">수면 저하 · 볼륨 -15%</div>` : ""}
+        ${showSleepWarn ? `<div class="wo-prot-warn is-sleep">${escapeHtml(sleepGuard.reason)} · 볼륨 -15% 권고</div>` : ""}
+        ${deloadNow ? `<div class="wo-prot-warn is-sleep" style="background:#eff6ff;border-color:#bfdbfe;color:#1e40af;">2027-01-W1 디로딩 주간 (65~70%)</div>` : ""}
       </div>
     `;
 
@@ -1295,6 +1372,9 @@ window.HSPC.WorkoutController = (function () {
     const doneStats = computeSessionStats(sess, false);
     const displayVol = doneStats.doneSets > 0 ? doneStats.totalVol : plannedStats.totalVol;
     const parts = getUniqueBodyParts(sess.exercises);
+    const sleepGuard = evaluateSleepVolumeGuard(state, sess.date || ui.selectedDate);
+    const deloadNow = isDeloadWeek(sess.date || ui.selectedDate);
+    const curScale = Number(sess.scaleFactor || 1);
 
     return `
       <div class="wo-stage wo-has-sticky-bar">
@@ -1305,9 +1385,15 @@ window.HSPC.WorkoutController = (function () {
         </div>
 
         <div class="wo-ov-hero">
-          <div class="wo-ov-vol-label">${doneStats.doneSets > 0 ? "현재 완료 볼륨" : "예상 총 볼륨"}</div>
+          <div class="wo-ov-vol-label">${doneStats.doneSets > 0 ? "현재 완료 볼륨" : "예상 총 볼륨"}${sess.scaleLabel ? ` · ${escapeHtml(sess.scaleLabel)}` : ""}</div>
           <div class="wo-ov-vol-val tabular">${displayVol.toLocaleString()} <span>kg</span></div>
           <div class="wo-muted tabular" style="font-size:12px;margin-top:4px;">${doneStats.doneSets}/${doneStats.totalSets}세트 완료</div>
+          ${sleepGuard.warn ? `<div class="wo-prot-warn is-sleep" style="margin-top:8px;">${escapeHtml(sleepGuard.reason)} · 볼륨 -15% 권고</div>` : ""}
+          <div class="wo-scale-bar">
+            <button type="button" class="wo-scale-btn ${Math.abs(curScale - 0.675) < 0.01 ? "is-active" : (deloadNow ? "is-warn" : "")}" id="wo-btn-deload-675">디로딩 67.5%</button>
+            <button type="button" class="wo-scale-btn ${Math.abs(curScale - 0.85) < 0.01 ? "is-active" : (sleepGuard.warn ? "is-warn" : "")}" id="wo-btn-sleep-85">수면 -15%</button>
+            ${Math.abs(curScale - 1) > 0.001 ? `<button type="button" class="wo-scale-btn" id="wo-btn-scale-reset">원복</button>` : ""}
+          </div>
           <div class="wo-part-tags">
             ${parts.map((bp) => {
               const info = getBodyPartInfo(bp);
@@ -2007,6 +2093,30 @@ window.HSPC.WorkoutController = (function () {
     // Stage 4: Overview
     const ovBack = $("wo-ov-back");
     if (ovBack) ovBack.addEventListener("click", () => { ui.stage = "home"; render(state); });
+    const btnDeload = $("wo-btn-deload-675");
+    if (btnDeload && wo.activeSession) {
+      btnDeload.addEventListener("click", () => {
+        scaleSessionWeights(wo.activeSession, 0.675, "2027-01-W1 디로딩 67.5%");
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const btnSleep85 = $("wo-btn-sleep-85");
+    if (btnSleep85 && wo.activeSession) {
+      btnSleep85.addEventListener("click", () => {
+        scaleSessionWeights(wo.activeSession, 0.85, "수면 보정 -15%");
+        hooks.onMutate();
+        render(state);
+      });
+    }
+    const btnScaleReset = $("wo-btn-scale-reset");
+    if (btnScaleReset && wo.activeSession) {
+      btnScaleReset.addEventListener("click", () => {
+        scaleSessionWeights(wo.activeSession, 1, "");
+        hooks.onMutate();
+        render(state);
+      });
+    }
     const ovCancel = $("wo-ov-cancel");
     if (ovCancel) {
       ovCancel.addEventListener("click", () => {
@@ -2406,5 +2516,5 @@ window.HSPC.WorkoutController = (function () {
     return sets;
   }
 
-  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive, guardLongDuration, updateHistoryDuration };
+  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive, guardLongDuration, updateHistoryDuration, evaluateSleepVolumeGuard, isDeloadWeek, scaleSessionWeights };
 })();

@@ -19,6 +19,10 @@ window.HSPC.StudyController = (function () {
   let pastDbEnrichPromise = null;
   let pastDbEnriched = false;
   let pastDbEnrichError = false;
+  let constLatestPromise = null;
+  let constLatestLoaded = false;
+  let constLatestSource = "fallback";
+  let activePsatDrillTag = null;
   let dynChapterFilter = "ALL";
   let fcstChapterFilter = "ALL";
   let physChapterFilter = "ALL";
@@ -329,6 +333,132 @@ window.HSPC.StudyController = (function () {
     }
   }
 
+  // v10.1.2: 헌법 2026 최신판례(sn-c-latest) 정적 JSON 지연 로더 + 오프라인/실패 폴백
+  function mergeConstLatestData(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    const findTargets = () => [
+      ...(window.HSPC.STUDY_UNITS || []).filter((u) => u && u.id === "sn-c-latest"),
+      ...(window.HSPC.SUBNOTES_CONST || []).filter((u) => u && u.id === "sn-c-latest")
+    ];
+    const targets = findTargets();
+    if (!targets.length) return false;
+    let added = false;
+    const uniqueTargets = Array.from(new Set(targets));
+    uniqueTargets.forEach((unit) => {
+      if (Array.isArray(payload.cases) && unit.topics && unit.topics[0] && unit.topics[0].items && unit.topics[0].items[0]) {
+        const item = unit.topics[0].items[0];
+        item.cases = Array.isArray(item.cases) ? item.cases : [];
+        const seenC = new Set(item.cases.map((c) => c && c.id).filter(Boolean));
+        payload.cases.forEach((c) => {
+          if (c && c.id && !seenC.has(c.id)) {
+            item.cases.push(Object.assign({}, c));
+            seenC.add(c.id);
+            added = true;
+          }
+        });
+      }
+      if (Array.isArray(payload.questions)) {
+        unit.questions = Array.isArray(unit.questions) ? unit.questions : [];
+        const seenQ = new Set(unit.questions.map((q) => q && q.id).filter(Boolean));
+        payload.questions.forEach((q) => {
+          if (q && q.id && !seenQ.has(q.id)) {
+            unit.questions.push(Object.assign({}, q));
+            seenQ.add(q.id);
+            added = true;
+          }
+        });
+      }
+    });
+    return added;
+  }
+
+  function ensureConstLatestLoaded() {
+    if (constLatestLoaded) return Promise.resolve(false);
+    if (constLatestPromise) return constLatestPromise;
+    constLatestPromise = fetch("./data/constLatest2026.json?v=10.1.2")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+      .then((payload) => {
+        const changed = mergeConstLatestData(payload);
+        constLatestLoaded = true;
+        constLatestSource = "json";
+        return changed;
+      })
+      .catch(() => {
+        constLatestLoaded = false;
+        constLatestSource = "fallback";
+        constLatestPromise = null;
+        return false;
+      });
+    return constLatestPromise;
+  }
+
+  // v10.1.2: PSAT 오답태그 12종(L1~S4) 취약 TOP 3 자동 집계
+  function computePsatWeakTop3(logs) {
+    const tagDefs = Array.isArray(window.HSPC.PSAT_WRONG_TAGS) ? window.HSPC.PSAT_WRONG_TAGS : [];
+    const defMap = new Map(tagDefs.map((t) => [t.code, t]));
+    const bucket = new Map();
+    (Array.isArray(logs) ? logs : []).forEach((l) => {
+      if (!l) return;
+      const tags = (Array.isArray(l.wrongTags) && l.wrongTags.length) ? l.wrongTags : (l.tag ? [l.tag] : []);
+      const score = Number(l.score);
+      const validScore = Number.isFinite(score) ? score : null;
+      tags.forEach((rawCode) => {
+        const code = String(rawCode || "").trim().toUpperCase();
+        if (!defMap.has(code)) return;
+        if (!bucket.has(code)) bucket.set(code, { code, count: 0, scoreSum: 0, scoreCnt: 0, rounds: [] });
+        const b = bucket.get(code);
+        b.count += 1;
+        if (validScore !== null) { b.scoreSum += validScore; b.scoreCnt += 1; }
+        b.rounds.push({ date: l.date || "", round: l.round || "", score: validScore, memo: l.memo || "" });
+      });
+    });
+    return Array.from(bucket.values())
+      .map((b) => {
+        const meta = defMap.get(b.code) || { area: "", label: b.code };
+        return {
+          code: b.code,
+          area: meta.area,
+          label: meta.label,
+          count: b.count,
+          avgScore: b.scoreCnt ? Math.round(b.scoreSum / b.scoreCnt) : null,
+          rounds: b.rounds
+        };
+      })
+      .sort((a, b) => (b.count - a.count) || ((a.avgScore ?? 999) - (b.avgScore ?? 999)) || a.code.localeCompare(b.code))
+      .slice(0, 3);
+  }
+
+  function getPsatDrillChecklist(code) {
+    const prefix = String(code || "L")[0];
+    if (prefix === "D") {
+      return [
+        "표·그래프의 단위(%, 만원, 명)와 각주 조건을 먼저 밑줄 표시",
+        "정밀 나눗셈 대신 유효숫자 2~3자리·분수 대소비교 어림산 우선 적용",
+        "선지 소거 후 계산량이 가장 적은 선지 1~2개만 최종 검산"
+      ];
+    }
+    if (prefix === "S") {
+      return [
+        "법조문 본문보다 단서('다만', '이외', '하지 아니한다')와 예외 기준을 먼저 체크",
+        "규칙·경우의 수는 표로 분기 조건을 고정하고 누락 케이스 1회 교차 점검",
+        "시간 지연 문항은 2분 경과 시 가설 대입/선지 역추적으로 전환"
+      ];
+    }
+    return [
+      "지문 첫 문단 핵심 화제와 접속어('그러나', '다만', '따라서') 논리 뼈대 표기",
+      "선지 일치·불일치 판단 시 주어·범위('일부/모두')·인과 방향 역전 집중 확인",
+      "논리퀴즈는 확정 조건부터 슬롯에 배치해 모순 선지를 즉시 소거"
+    ];
+  }
+
+  function startPsatWeaknessDrill(tagCode, state) {
+    activePsatDrillTag = String(tagCode || "").toUpperCase() || null;
+    if (hooks && typeof hooks.getState === "function") {
+      renderUnitGrid(state || hooks.getState());
+    }
+    return activePsatDrillTag;
+  }
+
   // v9.8: 1차 PSAT 경량 기록 트랙 (오프라인 90 : 앱 10 · R&D 실적 및 주간 계획 연동)
   function renderPsatPanel(state, grid) {
     const st = ensureStudyState(state);
@@ -338,6 +468,66 @@ window.HSPC.StudyController = (function () {
     const avgScore = logs.length ? Math.round(logs.reduce((s, l) => s + (Number(l.score) || 0), 0) / logs.length) : 0;
     const weekAgo = addDaysStr(today, -6);
     const weekCnt = logs.filter((l) => l.date >= weekAgo).length;
+    const weakTop3 = computePsatWeakTop3(logs);
+
+    if (activePsatDrillTag) {
+      const def = (window.HSPC.PSAT_WRONG_TAGS || []).find((t) => t.code === activePsatDrillTag) || { code: activePsatDrillTag, area: "PSAT", label: activePsatDrillTag };
+      const matchedLogs = logs.filter((l) => {
+        const ts = Array.isArray(l.wrongTags) && l.wrongTags.length ? l.wrongTags : (l.tag ? [l.tag] : []);
+        return ts.includes(def.code);
+      }).slice(-5).reverse();
+      const checks = getPsatDrillChecklist(def.code);
+      grid.className = "study-pastdb-wrap";
+      grid.innerHTML = `
+        <div class="psat-drill-card" id="psat-drill-stage">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <span class="badge badge-warn study-q-code">${def.code}</span>
+              <strong style="font-size:14px;">${def.label}</strong>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-psat-drill-back" style="height:36px;">← 돌아가기</button>
+          </div>
+          <ol class="psat-drill-checks">
+            ${checks.map((c) => `<li>${c}</li>`).join("")}
+          </ol>
+          <div class="study-pastdb-list">
+            ${matchedLogs.length ? matchedLogs.map((l) => `
+              <div class="study-pastdb-row is-done">
+                <span class="badge badge-info study-q-code">${l.date}</span>
+                <strong class="study-q-code">${l.score}점</strong>
+                <div style="flex:1;min-width:0;font-size:12.5px;">${l.round || ""}${l.memo ? ` · ${l.memo}` : ""}</div>
+              </div>
+            `).join("") : `<div class="page-subtitle">해당 태그 누적 회차 없음</div>`}
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-psat-drill-done" style="height:36px;">재출제 드릴 완료 (+2단위)</button>
+          </div>
+        </div>
+      `;
+      if ($("btn-psat-drill-back")) {
+        $("btn-psat-drill-back").addEventListener("click", () => {
+          activePsatDrillTag = null;
+          renderUnitGrid(hooks.getState());
+        });
+      }
+      if ($("btn-psat-drill-done")) {
+        $("btn-psat-drill-done").addEventListener("click", () => {
+          const logId = `psat-drill-${Date.now()}`;
+          const drillRound = `약점 재출제 (${def.code})`;
+          st.psatLogs.push({ id: logId, date: today, area: def.area || "언어논리", subject: def.area || "언어논리", round: drillRound, score: avgScore || 75, minutes: 20, tag: def.code, wrongTags: [def.code], memo: "재출제 드릴 완료" });
+          if (state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
+            state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + 20;
+          }
+          if (hooks && hooks.onLessonComplete) {
+            hooks.onLessonComplete({ unitId: logId, sourceStudyKey: `psat-drill:${def.code}`, title: drillRound, units: 2, planMatchKeywords: ["PSAT", def.area || "기출", "오답"] });
+          }
+          activePsatDrillTag = null;
+          hooks.onMutate();
+          render(state);
+        });
+      }
+      return;
+    }
 
     const curWeekKey = (window.HSPC.PlanController && typeof window.HSPC.PlanController.getCurrentPlanWeekKey === "function")
       ? window.HSPC.PlanController.getCurrentPlanWeekKey(today)
@@ -391,6 +581,29 @@ window.HSPC.StudyController = (function () {
           <input type="text" id="psat-memo-in" class="field-grow" placeholder="복기 메모 (선택)" />
           <button type="button" class="btn btn-primary btn-sm" id="btn-psat-save">기록 저장 (+9단위)</button>
         </div>
+      </div>
+      <div class="psat-weak-card" id="psat-weak-top3">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="study-sec-heading" style="font-size:13.5px;margin:0;">오답태그 취약 TOP 3 (L1~S4)</div>
+          <span class="badge badge-neutral tabular">${weakTop3.length}/3</span>
+        </div>
+        ${weakTop3.length ? `
+          <div class="psat-weak-list">
+            ${weakTop3.map((it, idx) => `
+              <div class="psat-weak-row">
+                <div class="psat-weak-info">
+                  <strong class="tabular" style="color:#8c0027;">#${idx + 1}</strong>
+                  <span class="badge badge-warn study-q-code">${it.code}</span>
+                  <span>${it.label.replace(/^[LDS]\d+\s+/, "")}</span>
+                </div>
+                <div class="psat-weak-actions">
+                  <span class="badge badge-neutral">${it.count}회${it.avgScore !== null ? ` · ${it.avgScore}점` : ""}</span>
+                  <button type="button" class="btn btn-primary btn-sm" style="height:36px;" data-psat-drill-tag="${it.code}">재출제 드릴</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="page-subtitle" style="margin-top:6px;">기록 누적 시 취약 태그 TOP 3 자동 집계</div>`}
       </div>
       <div class="study-pastdb-list">
         ${logs.length ? logs.slice().reverse().map((l) => `
@@ -488,6 +701,11 @@ window.HSPC.StudyController = (function () {
         render(state);
       });
     }
+    grid.querySelectorAll("[data-psat-drill-tag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        startPsatWeaknessDrill(btn.dataset.psatDrillTag, hooks.getState());
+      });
+    });
     grid.querySelectorAll("[data-del-psat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         st.psatLogs = st.psatLogs.filter((x) => x.id !== btn.dataset.delPsat);
@@ -957,6 +1175,31 @@ window.HSPC.StudyController = (function () {
     const Remedial = window.HSPC.StudyRemedial;
 
     const cardsHtml = [];
+    // v10.1.2: 헌법 2026 최신판례(sn-c-latest) 지연 JSON 로더 + 바로가기 배너
+    if (activeTrack === "const_r1") {
+      if (!constLatestLoaded && !constLatestPromise) {
+        ensureConstLatestLoaded().then((changed) => {
+          if ((changed || constLatestSource === "json") && activeTrack === "const_r1" && !showSubjectPastDb) {
+            renderUnitGrid(hooks.getState());
+          }
+        });
+      }
+      const latestUnit = allTrackUnits.find((u) => u && u.id === "sn-c-latest");
+      if (latestUnit) {
+        const lCases = latestUnit.topics?.[0]?.items?.[0]?.cases?.length || 0;
+        const lQs = getUnitQuestions(latestUnit, state).length;
+        cardsHtml.push(`
+          <div class="const-latest-bar" id="const-latest-banner">
+            <div class="const-latest-meta">
+              <strong>4.1 2026 최신판례</strong>
+              <span class="badge badge-neutral tabular">판례 ${lCases}선 · ${lQs}문항</span>
+              <span class="badge ${constLatestSource === "json" ? "badge-up" : "badge-info"}">${constLatestSource === "json" ? "JSON" : "기본"}</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-study-const-latest" style="height:36px;">최신판례 바로 학습 →</button>
+          </div>
+        `);
+      }
+    }
     // v9.8: 적응형 D-Day 역산 SRS 우선 복습 큐 배너
     const dueUnits = allTrackUnits.filter((u) => {
       const rec = st.completedUnits[u.id];
@@ -1089,6 +1332,11 @@ window.HSPC.StudyController = (function () {
 
     grid.innerHTML = cardsHtml.join("");
 
+    if ($("btn-study-const-latest")) {
+      $("btn-study-const-latest").addEventListener("click", () => {
+        startUnitSession("sn-c-latest", hooks.getState(), "study");
+      });
+    }
     if ($("btn-study-srs-start") && dueUnits.length > 0) {
       $("btn-study-srs-start").addEventListener("click", () => {
         startUnitSession(dueUnits[0].id, hooks.getState(), "study");
@@ -1886,5 +2134,5 @@ window.HSPC.StudyController = (function () {
     }
   }
 
-  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions };
+  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions, ensureConstLatestLoaded, mergeConstLatestData, computePsatWeakTop3, startPsatWeaknessDrill };
 })();

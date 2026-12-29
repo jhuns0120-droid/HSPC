@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.1.1";
+  const APP_VERSION = "v10.1.2";
   const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
   const FIN_DASH_META_KEY = "HSPC_FINANCE_DASHBOARD_META_V1";
   const MEDIA_PIPELINE_STAGES = [
@@ -2827,6 +2827,101 @@
     });
   }
 
+  // v10.1.2: 순탄수·지방 초과(-2.25g/g) 실시간 보정기 & 2주 공복 체중 이동평균 린벌크 밴드
+  function computeHcMacroAdjust(hc, wg) {
+    const h = hc || {};
+    const g = wg || {};
+    const targetCarb = Number(g.targetCarbG || 308);
+    const targetProt = Number(g.targetProteinG || 138);
+    const targetFat = Number(g.targetFatG || 85);
+    const fatG = Number(h.fatG || 0);
+    const carbG = Number(h.carbG || 0);
+    const protG = Number(h.proteinG || 0);
+    const fatExcess = Math.max(0, Number((fatG - targetFat).toFixed(1)));
+    const carbOffset = Number((fatExcess * 2.25).toFixed(1));
+    const adjustedCarb = Number(Math.max(0, targetCarb - carbOffset).toFixed(1));
+    return {
+      targetCarb,
+      targetProt,
+      targetFat,
+      fatExcess,
+      carbOffset,
+      adjustedCarb,
+      remCarb: Number((adjustedCarb - carbG).toFixed(1)),
+      remProt: Number((targetProt - protG).toFixed(1)),
+      remFat: Number((targetFat - fatG).toFixed(1))
+    };
+  }
+  window.HSPC.computeHcMacroAdjust = computeHcMacroAdjust;
+
+  function computeLeanBulkRebalance(state) {
+    let series = [];
+    if (PerfCharts && typeof PerfCharts.buildCombinedWeightSeries === "function") {
+      series = PerfCharts.buildCombinedWeightSeries(state) || [];
+    } else if (window.HSPC.HcAnalytics && typeof window.HSPC.HcAnalytics.buildCombinedWeightSeries === "function") {
+      series = window.HSPC.HcAnalytics.buildCombinedWeightSeries(state) || [];
+    } else {
+      const m = new Map();
+      (state?.externalWeightHistory || []).forEach((w) => { if (w?.date && Number(w.weightKg) > 0) m.set(w.date, Number(w.weightKg)); });
+      (state?.dailyRecords || []).forEach((r) => { const v = Number(r?.actuals?.healthcare?.weightKg); if (r?.date && v > 0) m.set(r.date, v); });
+      Object.values(state?.partialRecords || {}).forEach((r) => { const v = Number(r?.actuals?.healthcare?.weightKg); if (r?.date && v > 0) m.set(r.date, v); });
+      if (state?.activeDraft?.date && Number(state.activeDraft.actuals?.healthcare?.weightKg) > 0) {
+        m.set(state.activeDraft.date, Number(state.activeDraft.actuals.healthcare.weightKg));
+      }
+      series = Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, weightKg]) => ({ date, weightKg }));
+    }
+    const today = window.HSPC.getTodayLocalStr();
+    const shiftStr = (dStr, delta) => {
+      const dt = new Date(`${dStr}T09:00:00`);
+      dt.setDate(dt.getDate() + delta);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    };
+    const rStart = shiftStr(today, -13);
+    const pStart = shiftStr(today, -27);
+    const pEnd = shiftStr(today, -14);
+    const recent = series.filter((x) => x.date >= rStart && x.date <= today && Number(x.value ?? x.weightKg ?? 0) > 0);
+    const prev = series.filter((x) => x.date >= pStart && x.date <= pEnd && Number(x.value ?? x.weightKg ?? 0) > 0);
+    const avg = (arr) => arr.reduce((s, x) => s + Number(x.value ?? x.weightKg ?? 0), 0) / arr.length;
+    const ma14 = recent.length ? Number(avg(recent).toFixed(2)) : null;
+    const prevMa14 = prev.length ? Number(avg(prev).toFixed(2)) : null;
+    if (recent.length >= 4 && prev.length >= 4 && ma14 !== null && prevMa14 !== null) {
+      const weeklyRateKg = Number(((ma14 - prevMa14) / 2).toFixed(2));
+      if (weeklyRateKg < 0.10) {
+        return { status: "slow", badge: "증량 둔화", action: "순탄수 +25g 권고", ma14, prevMa14, weeklyRateKg, recentCount: recent.length, prevCount: prev.length };
+      }
+      if (weeklyRateKg > 0.25) {
+        return { status: "fast", badge: "증량 과속", action: "순탄수 -25g 권고", ma14, prevMa14, weeklyRateKg, recentCount: recent.length, prevCount: prev.length };
+      }
+      return { status: "optimal", badge: "린벌크 적정", action: "현 매크로 유지", ma14, prevMa14, weeklyRateKg, recentCount: recent.length, prevCount: prev.length };
+    }
+    return { status: "collecting", badge: "2주 표본 축적", action: `최근 14일 ${recent.length}건`, ma14, prevMa14, weeklyRateKg: null, recentCount: recent.length, prevCount: prev.length };
+  }
+  window.HSPC.computeLeanBulkRebalance = computeLeanBulkRebalance;
+
+  function renderHcMacroCoach() {
+    const el = $("hc-macro-coach");
+    if (!el || !appState || !appState.activeDraft) return;
+    const adj = computeHcMacroAdjust(appState.activeDraft.actuals?.healthcare, appState.weeklyGuidance?.healthcare);
+    const lb = computeLeanBulkRebalance(appState);
+    const fmtRem = (v) => `${v >= 0 ? "+" : ""}${v}g`;
+    const lbCls = lb.status === "optimal" ? "is-ok" : lb.status === "collecting" ? "is-info" : "is-warn";
+    el.innerHTML = `
+      <div class="hc-coach-row">
+        <strong>조정 순탄수 ${adj.adjustedCarb}g</strong>
+        ${adj.fatExcess > 0 ? `<span class="hc-coach-pill is-warn">지방 +${adj.fatExcess}g → -${adj.carbOffset}g</span>` : `<span class="hc-coach-pill is-ok">지방 초과 0g</span>`}
+      </div>
+      <div class="hc-coach-chips">
+        <span class="hc-coach-pill ${adj.remCarb < -15 ? "is-warn" : ""}">탄 ${fmtRem(adj.remCarb)}</span>
+        <span class="hc-coach-pill ${adj.remProt > 18 ? "is-warn" : adj.remProt <= 0 ? "is-ok" : ""}">단 ${fmtRem(adj.remProt)}</span>
+        <span class="hc-coach-pill ${adj.fatExcess > 0 ? "is-warn" : ""}">지 ${fmtRem(adj.remFat)}</span>
+      </div>
+      <div class="hc-coach-row" style="padding-top:4px;border-top:1px dashed #cbd5e1;">
+        <span class="tabular">${lb.ma14 !== null ? `2주 MA ${lb.ma14}kg` : "2주 MA -"}${lb.weeklyRateKg !== null ? ` (${lb.weeklyRateKg >= 0 ? "+" : ""}${lb.weeklyRateKg}kg/주)` : ""}</span>
+        <span class="hc-coach-pill ${lbCls}">${lb.badge} · ${lb.action}</span>
+      </div>
+    `;
+  }
+
   function syncDraftFromInputs() {
     const d = appState.activeDraft;
     d.date = $("pm-date").value || d.date;
@@ -2871,6 +2966,7 @@
     d.actuals.media.workSummary = mediaWorked ? $("in-media-work").value : "";
 
     updateFieldStates();
+    renderHcMacroCoach();
     saveState("partialRecords");
     renderAll();
   }
@@ -2965,6 +3061,7 @@
     renderSleepPicker();
     syncAllSignButtons();
     updateFieldStates();
+    renderHcMacroCoach();
   }
 
   function getLatestInbodySummary() {
@@ -5302,7 +5399,7 @@
       <div class="fin-v10-grid">
         <div class="card">
           <div class="card-header"><h3 class="card-title">FY2026 결산 잠금</h3><span class="badge ${snap && snap.locked ? "badge-up" : "badge-neutral"}">${snap && snap.locked ? "잠금 완료" : "미잠금"}</span></div>
-          <div class="page-subtitle tabular">${snap ? `기준일 ${snap.asOfDate} · 주식 ${(Number(snap.stockPortfolioValue || 0)).toLocaleString()}원` : "2026-12-30 폐장 후 잠금하면 FY2027 수익률 기준점이 영구 고정됩니다."}</div>
+          <div class="page-subtitle tabular">${snap ? `기준일 ${snap.asOfDate} · 주식 ${(Number(snap.stockPortfolioValue || 0)).toLocaleString()}원` : "2026-12-31 미장 최종 종가 마감 후 잠금하면 FY2027 수익률 기준점이 영구 고정됩니다."}</div>
           ${!(snap && snap.locked) ? `<button type="button" class="btn btn-sm btn-primary" id="btn-lock-fy2026" style="margin-top:8px;">FY2026 결산 잠금 실행</button>` : ""}
         </div>
         <div class="card">
@@ -5346,11 +5443,11 @@
     const lockBtn = $("btn-lock-fy2026");
     if (lockBtn) {
       lockBtn.addEventListener("click", () => {
-        if (!confirm("2026-12-30 폐장 기준으로 FY2026 결산 스냅샷을 불변 잠금할까요? 잠금 후에는 덮어쓸 수 없습니다.")) return;
+        if (!confirm("2026-12-31 기준(미장 최종 종가·FY2026 회계연도 말일)으로 FY2026 결산 스냅샷을 불변 잠금할까요? 잠금 후에는 덮어쓸 수 없습니다.")) return;
         appState.fy2026ClosingSnapshot = {
           locked: true,
           lockedAt: Date.now(),
-          asOfDate: "2026-12-30",
+          asOfDate: "2026-12-31",
           stockPortfolioValue: Number(appState.financeMeta?.stockPortfolioValue || appState.company?.cashBalance || 0),
           cashBalance: Number(appState.company?.cashBalance || 0)
         };
@@ -6267,6 +6364,42 @@
       const closedSample = (appState.dailyRecords || []).filter((d) => d && d.sessionStatus === "CLOSED");
       const snapOk = closedSample.every((d) => d.market && Number.isFinite(Number(d.market.close)));
       return r.mode === "legacy_kcal" && r.dietScore > 0.6 && snapOk;
+    });
+    // v10.1.2 Smoke #64~#67
+    check("64. v10.1.2: FY2026 결산 잠금 기준일 2026-12-31 정정", () => {
+      const fnStr = renderFinanceV10Cards.toString();
+      return fnStr.includes("2026-12-31") && !fnStr.includes("2026-12-30");
+    });
+    check("65. v10.1.2: 헌법 sn-c-latest 로더 & PSAT 취약 TOP3 집계", () => {
+      if (!StudyController || typeof StudyController.ensureConstLatestLoaded !== "function" || typeof StudyController.computePsatWeakTop3 !== "function") return false;
+      const top3 = StudyController.computePsatWeakTop3([
+        { tag: "D1", score: 65 }, { tag: "D1", score: 70 }, { tag: "D1", score: 72 },
+        { tag: "L3", score: 60 }, { tag: "L3", score: 64 }, { tag: "S1", score: 78 }
+      ]);
+      const hasLatest = (window.HSPC.STUDY_UNITS || []).some((u) => u && u.id === "sn-c-latest");
+      return hasLatest && top3.length === 3 && top3[0].code === "D1" && top3[0].count === 3 && top3[1].code === "L3";
+    });
+    check("66. v10.1.2: 순탄수 보정기(-2.25g/g) & 2주 MA 린벌크 밴드 판정", () => {
+      const adj = computeHcMacroAdjust({ carbG: 250, proteinG: 140, fatG: 95 }, { targetCarbG: 308, targetProteinG: 138, targetFatG: 85 });
+      const today = window.HSPC.getTodayLocalStr();
+      const mkW = (off, kg) => {
+        const dt = new Date(`${today}T09:00:00`); dt.setDate(dt.getDate() - off);
+        return { date: `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`, weightKg: kg };
+      };
+      const mock = { externalWeightHistory: [mkW(2, 70.4), mkW(4, 70.4), mkW(6, 70.3), mkW(8, 70.3), mkW(16, 70.0), mkW(18, 70.0), mkW(20, 70.0), mkW(22, 70.0)], dailyRecords: [], partialRecords: {} };
+      const lb = computeLeanBulkRebalance(mock);
+      return adj.fatExcess === 10 && adj.carbOffset === 22.5 && adj.adjustedCarb === 285.5 && lb.status === "optimal";
+    });
+    check("67. v10.1.2: 디로딩 67.5% 원클릭 스케일/원복 & 전일 수면<6h 경보", () => {
+      if (!WorkoutController || typeof WorkoutController.scaleSessionWeights !== "function" || typeof WorkoutController.evaluateSleepVolumeGuard !== "function") return false;
+      const sess = { exercises: [{ sets: [{ weightKg: 100, reps: 5, done: false }, { weightKg: 100, reps: 5, done: true }] }] };
+      WorkoutController.scaleSessionWeights(sess, 0.675, "디로딩");
+      const scaled = sess.exercises[0].sets[0].weightKg;
+      const untouchedDone = sess.exercises[0].sets[1].weightKg;
+      WorkoutController.scaleSessionWeights(sess, 1, "");
+      const restored = sess.exercises[0].sets[0].weightKg;
+      const sg = WorkoutController.evaluateSleepVolumeGuard({ dailyRecords: [{ date: "2026-12-29", actuals: { infra: { totalSleepMinutes: 300, regularityScore: 60 } } }] }, "2026-12-30");
+      return scaled === 67.5 && untouchedDone === 100 && restored === 100 && sg.warn === true;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

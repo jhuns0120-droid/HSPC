@@ -8913,3 +8913,189 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
     grid-column: 1 / -1;
   }
 }
+
+/* v10.1.2: Macro Coach, Const Latest Banner, PSAT Weakness TOP3, Workout Scale Bar */
+.hc-macro-coach {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.hc-coach-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  font-size: 11.5px;
+  color: #334155;
+  min-width: 0;
+  word-break: keep-all;
+}
+.hc-coach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.hc-coach-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hc-coach-pill.is-warn {
+  background: #fdf2f4;
+  border-color: #f4b8c3;
+  color: #8c0027;
+}
+.hc-coach-pill.is-ok {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+.hc-coach-pill.is-info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+.const-latest-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid #e5bcc6;
+  border-radius: 10px;
+  background: #fdf2f4;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.const-latest-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: #0f172a;
+  word-break: keep-all;
+}
+.psat-weak-card {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.psat-weak-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.psat-weak-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.psat-weak-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 12.5px;
+  word-break: keep-all;
+}
+.psat-weak-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.psat-drill-card {
+  padding: 14px;
+  border: 1px solid #e5bcc6;
+  border-radius: 12px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.psat-drill-checks {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #334155;
+  word-break: keep-all;
+}
+.wo-scale-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.wo-scale-btn {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.08s ease;
+}
+.wo-scale-btn:active {
+  transform: scale(0.96);
+}
+.wo-scale-btn.is-active {
+  background: #8c0027;
+  border-color: #8c0027;
+  color: #ffffff;
+}
+.wo-scale-btn.is-warn {
+  background: #fdf2f4;
+  border-color: #d9738b;
+  color: #8c0027;
+}
+.wo-scale-btn.is-warn.is-active {
+  background: #8c0027;
+  border-color: #8c0027;
+  color: #ffffff;
+}
