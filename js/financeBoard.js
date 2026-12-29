@@ -229,7 +229,7 @@ window.HSPC.FinanceBoard = (function () {
         <div class="fb-bar-block">
           <div class="fb-bar-head">
             <span>현금 구성</span>
-            <span class="fb-num">하한 12%</span>
+            <span class="fb-num">하한 12.0%</span>
           </div>
           <div class="fb-stack-track" aria-label="통합 현금 구성 바">
             <div class="fb-stack-liquid" style="width:${liquidPct.toFixed(2)}%;"></div>
@@ -251,7 +251,7 @@ window.HSPC.FinanceBoard = (function () {
               <span class="fb-num">${execRounds}/${targetRounds}회</span>
               <span class="fb-pill ${guardPass ? "is-ok" : "is-danger"}">${guardPass ? "한도 정상" : "현금 부족"}</span>
             </div>
-            <span class="fb-num">${safeCapKrw !== null ? `안전 한도 ${fmtManWon(safeCapKrw)}` : fmtManWon(targetKrw)}</span>
+            <span class="fb-num fb-dca-head-meta">${safeCapKrw !== null && targetKrw > 0 && safeCapKrw < targetKrw ? `안전 한도 ${fmtManWon(safeCapKrw)} (유입 시 ${fmtManWon(targetKrw)})` : (safeCapKrw !== null ? `안전 한도 ${fmtManWon(safeCapKrw)}` : fmtManWon(targetKrw))}</span>
           </div>
           <div class="fb-dca-track" title="목표 ${fmtKrw(targetKrw)}${safeCapKrw !== null ? ` · 안전 한도 ${fmtKrw(safeCapKrw)}` : ""}">
             <div class="fb-dca-fill" style="width:${dcaPct.toFixed(1)}%;"></div>
@@ -265,8 +265,8 @@ window.HSPC.FinanceBoard = (function () {
 
   function buildTwoWayDetails(alertObj) {
     if (!alertObj || typeof alertObj !== "object") return "";
-    const low = alertObj.lowBand ?? alertObj.lowScenario ?? alertObj.dip ?? alertObj.bounce ?? "-";
-    const brk = alertObj.breakdown ?? alertObj.breakScenario ?? alertObj.drop ?? "-";
+    const low = alertObj.lowBand ?? alertObj.lowScenario ?? alertObj.dipBand ?? alertObj.dip ?? alertObj.bounce ?? "-";
+    const brk = alertObj.breakdown ?? alertObj.breakScenario ?? alertObj.trimRule ?? alertObj.drop ?? "-";
     const inv = alertObj.invalidation ?? alertObj.stop ?? "-";
     const exp = alertObj.validUntil ?? alertObj.expiry ?? alertObj.period ?? "-";
     return `
@@ -280,6 +280,17 @@ window.HSPC.FinanceBoard = (function () {
         </div>
       </details>`;
   }
+
+  const V3_STATUS_META = {
+    HARD_STOP_EXIT: { label: "하드스톱", cls: "is-danger" },
+    BELOW_SMA50_CASH: { label: "SMA50 하회", cls: "is-danger" },
+    WARN_SMA20_2D_TRIM50: { label: "50% 축소", cls: "is-danger" },
+    OB_HARVEST_1X: { label: "극과열 수확", cls: "is-warn" },
+    WATCH_SMA20_1D: { label: "MA20 주의", cls: "is-warn" },
+    IN_TREND_HOLD: { label: "정배열 보유", cls: "is-ok" },
+    ENTRY_GATE_OPEN: { label: "진입 가능", cls: "is-ok" },
+    GATE_CLOSED_NO_NEW_ENTRY: { label: "게이트 닫힘", cls: "is-neutral" }
+  };
 
   function buildCard2Watch(data) {
     const list = Array.isArray(data.watchBoard) ? data.watchBoard : [];
@@ -307,6 +318,10 @@ window.HSPC.FinanceBoard = (function () {
       const rightLbl = isFin(it?.tp1)
         ? `익절 ${fmtPrice(it.tp1, it.currency)}`
         : (isFin(it?.tp2) ? `익절 ${fmtPrice(it.tp2, it.currency)}` : (hasAvg ? `평단 ${fmtPrice(it.avgPrice, it.currency)}` : ""));
+
+      const v3Meta = it && it.v3Status && V3_STATUS_META[it.v3Status] ? V3_STATUS_META[it.v3Status] : null;
+      const rsiChip = isFin(it?.rsi5) ? `<span class="fb-chip fb-num">RSI5 ${Number(it.rsi5).toFixed(0)}</span>` : "";
+      const hsChip = isFin(it?.hardStopPrice) ? `<span class="fb-chip is-crimson fb-num">스톱 ${fmtPrice(it.hardStopPrice, it?.currency)}</span>` : "";
 
       return `
         <div class="fb-watch-card ${rb.isNearStop ? "is-near" : ""}">
@@ -345,6 +360,9 @@ window.HSPC.FinanceBoard = (function () {
 
           <div class="fb-watch-foot">
             <span class="fb-chip fb-num">기회 ${opp} · 방어 ${def}</span>
+            ${v3Meta ? `<span class="fb-pill ${v3Meta.cls}">${escapeHtml(v3Meta.label)}</span>` : ""}
+            ${rsiChip}
+            ${hsChip}
           </div>
           ${buildTwoWayDetails(it?.twoWayAlert)}
         </div>`;
@@ -483,34 +501,78 @@ window.HSPC.FinanceBoard = (function () {
       </details>`;
   }
 
+  function normalizeDaLine(raw, fallbackTxt) {
+    if (typeof raw === "string") {
+      return { text: raw.trim() || fallbackTxt, status: "neutral", requiresL3: false, hasAction: false };
+    }
+    if (raw && typeof raw === "object") {
+      const st = String(raw.status || "").toLowerCase();
+      return {
+        text: String(raw.text || fallbackTxt),
+        status: (st === "ok" || st === "warn" || st === "danger" || st === "neutral") ? st : null,
+        requiresL3: Boolean(raw.requiresL3),
+        hasAction: Boolean(raw.hasAction),
+        alerts: Array.isArray(raw.alerts) ? raw.alerts : null,
+        cashPct: isFin(raw.cashPct) ? Number(raw.cashPct) : null,
+        cashGuardMinPct: isFin(raw.cashGuardMinPct) ? Number(raw.cashGuardMinPct) : null
+      };
+    }
+    return { text: fallbackTxt, status: "neutral", requiresL3: false, hasAction: false };
+  }
+
   function buildDailyActionsCard(data) {
     const da = data && data.dailyActions && typeof data.dailyActions === "object" ? data.dailyActions : null;
     if (!da) return "";
-    const l1 = da.line1_execute || {};
-    const l2 = da.line2_proximity || {};
-    const l3 = da.line3_cashDca || {};
+
+    const isV3 = da.line1_core70Tactical !== undefined || da.line2_single30Swing !== undefined || da.line3_cashAndTrigger !== undefined;
+    const l1 = normalizeDaLine(isV3 ? da.line1_core70Tactical : da.line1_execute, "코어 ETF 관망");
+    const l2 = normalizeDaLine(isV3 ? da.line2_single30Swing : da.line2_proximity, "개별주 기준선 이내 관망");
+    const l3 = normalizeDaLine(isV3 ? da.line3_cashAndTrigger : da.line3_cashDca, "-");
+
     const sess = da.session === "US_CLOSE" ? "미장 마감" : (da.session === "KR_CLOSE" ? "국장 마감" : "");
-    const l1Cls = l1.hasAction ? "is-danger" : "is-ok";
-    const l2Cls = Array.isArray(l2.alerts) && l2.alerts.length ? "is-warn" : "is-neutral";
-    const l3Cls = (isFin(l3.cashPct) && isFin(l3.cashGuardMinPct) && Number(l3.cashPct) < Number(l3.cashGuardMinPct)) ? "is-danger" : "is-ok";
+    const regLabels = ["정상", "경계", "방어", "위기"];
+    const regScoreRaw = isFin(da.regimeScore) ? Number(da.regimeScore) : (isFin(data?.macro?.regimeScore) ? Number(data.macro.regimeScore) : null);
+    const regScore = regScoreRaw !== null ? Math.max(0, Math.min(3, Math.round(regScoreRaw))) : null;
+    const regLabel = String(da.regimeLabel || data?.macro?.regimeScoreLabel || (regScore !== null ? regLabels[regScore] : ""));
+    const regCls = regScore === null ? "is-neutral" : (regScore === 0 ? "is-ok" : (regScore === 1 ? "is-warn" : "is-danger"));
+
+    const fxVal = isFin(da.usdkrw) ? Number(da.usdkrw) : (isFin(data?.fx?.rate) ? Number(data.fx.rate) : null);
+    const fxCls = fxVal === null ? "is-neutral" : (fxVal >= 1385 ? "is-crimson" : (fxVal >= 1375 ? "is-warn" : (fxVal <= 1310 ? "is-ok" : "is-neutral")));
+    const fxTxt = fxVal !== null ? `USD/KRW ${fxVal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+
+    const l1Cls = l1.status ? `is-${l1.status}` : (l1.hasAction ? "is-danger" : "is-ok");
+    const l2Cls = l2.status ? `is-${l2.status}` : (l2.alerts && l2.alerts.length ? "is-warn" : "is-neutral");
+    const l3Cls = l3.status ? `is-${l3.status}` : ((l3.cashPct !== null && l3.cashGuardMinPct !== null && l3.cashPct < l3.cashGuardMinPct) ? "is-danger" : "is-ok");
+
+    const t1 = isV3 ? (l1.requiresL3 ? "L3 코어" : "70% 코어") : (l1.requiresL3 ? "L3 확인" : "실행");
+    const t2 = isV3 ? (l2.requiresL3 ? "L3 개별" : "30% 개별") : "근접";
+    const t3 = isV3 ? "현금·가드" : "현금·DCA";
+
     return `
       <div class="fb-card fb-daily-actions" id="fb-daily-actions">
         <div class="fb-da-head">
-          <span class="fb-da-title">오늘 3줄 행동 지시</span>
-          ${sess ? `<span class="fb-pill fb-badge-cache">${sess}</span>` : ""}
+          <div class="fb-da-title-wrap">
+            <span class="fb-da-title">오늘 3줄 행동 지시</span>
+            ${sess ? `<span class="fb-pill fb-badge-cache">${sess}</span>` : ""}
+          </div>
+          ${(regScore !== null || fxTxt) ? `
+          <div class="fb-da-badges fb-num">
+            ${regScore !== null ? `<span class="fb-pill ${regCls}">레짐 ${regScore}/3${regLabel ? ` ${escapeHtml(regLabel)}` : ""}</span>` : ""}
+            ${fxTxt ? `<span class="fb-pill ${fxCls}">${escapeHtml(fxTxt)}</span>` : ""}
+          </div>` : ""}
         </div>
-        <div class="fb-da-list tabular">
+        <div class="fb-da-list fb-num">
           <div class="fb-da-row ${l1Cls}">
-            <span class="fb-da-tag">${l1.requiresL3 ? "L3 확인" : "실행"}</span>
-            <span class="fb-da-txt">${escapeHtml(l1.text || "오늘 매매 없음")}</span>
+            <span class="fb-da-tag">${t1}</span>
+            <span class="fb-da-txt">${escapeHtml(l1.text)}</span>
           </div>
           <div class="fb-da-row ${l2Cls}">
-            <span class="fb-da-tag">근접</span>
-            <span class="fb-da-txt">${escapeHtml(l2.text || "근접 경보(±5%): 해당 종목 없음")}</span>
+            <span class="fb-da-tag">${t2}</span>
+            <span class="fb-da-txt">${escapeHtml(l2.text)}</span>
           </div>
           <div class="fb-da-row ${l3Cls}">
-            <span class="fb-da-tag">현금·DCA</span>
-            <span class="fb-da-txt">${escapeHtml(l3.text || "-")}</span>
+            <span class="fb-da-tag">${t3}</span>
+            <span class="fb-da-txt">${escapeHtml(l3.text)}</span>
           </div>
         </div>
       </div>`;

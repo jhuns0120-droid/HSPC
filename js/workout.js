@@ -873,6 +873,213 @@ window.HSPC.WorkoutController = (function () {
     render(state);
   }
 
+  // ── Bio-Twin 2027 (v10.2) Layer 1: 제로-포뮬러 3줄 상태 요약 카드 ──────────────
+  function collectBioTwinLogs(state) {
+    const byDate = new Map();
+    const put = (r) => {
+      if (r && typeof r === "object" && r.date) byDate.set(String(r.date), r);
+    };
+    if (Array.isArray(state?.dailyRecords)) {
+      state.dailyRecords.forEach(put);
+    } else if (state?.dailyRecords && typeof state.dailyRecords === "object") {
+      Object.values(state.dailyRecords).forEach(put);
+    }
+    if (state?.partialRecords && typeof state.partialRecords === "object") {
+      Object.values(state.partialRecords).forEach(put);
+    }
+    if (state?.activeDraft && typeof state.activeDraft === "object" && state.activeDraft.date) {
+      if (!byDate.has(String(state.activeDraft.date))) put(state.activeDraft);
+    }
+    return Array.from(byDate.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }
+
+  function buildBioTwinLayer1Summary(state, selectedDateStr) {
+    const st = state && typeof state === "object" ? state : {};
+    const wo = st.workout && typeof st.workout === "object" ? st.workout : {};
+    const targetDate = String(selectedDateStr || ui.selectedDate || getTodayStr());
+    const hcGuide = st.weeklyGuidance && typeof st.weeklyGuidance.healthcare === "object"
+      ? st.weeklyGuidance.healthcare
+      : {};
+    const rawTargetVol = Number(hcGuide.targetWeeklyVolumeKg);
+    const targetWeeklyVolumeKg = Number.isFinite(rawTargetVol) && rawTargetVol > 0 ? Math.round(rawTargetVol) : 54000;
+    const rawTargetWo = Number(hcGuide.targetWorkouts);
+    const targetWorkouts = Number.isFinite(rawTargetWo) && rawTargetWo > 0 ? Math.min(7, Math.max(1, Math.round(rawTargetWo))) : 5;
+
+    const logs = collectBioTwinLogs(st);
+    const userMeta = {
+      asOfDate: targetDate,
+      targetKcal: hcGuide.targetKcal,
+      targetProteinG: hcGuide.targetProteinG,
+      targetWeeklyVolumeKg,
+      targetWorkouts
+    };
+    const config = typeof window.HSPC.resolveBioTwinConfig === "function"
+      ? window.HSPC.resolveBioTwinConfig(logs, userMeta)
+      : { n_21: 0, recalibrationActive: false, mode: "baseline_prior_locked" };
+
+    // 일~토 주간 볼륨/횟수 집계 (이력 + 일간 기록 중 일별 최댓값으로 중복 합산 방지)
+    const dtObj = parseDateLocal(targetDate);
+    const dow = dtObj.getDay();
+    const sunObj = new Date(dtObj);
+    sunObj.setDate(dtObj.getDate() - dow);
+    const weekDates = new Set();
+    for (let i = 0; i < 7; i++) {
+      const wd = new Date(sunObj);
+      wd.setDate(sunObj.getDate() + i);
+      weekDates.add(fmtDateStr(wd));
+    }
+
+    const histVolByDate = {};
+    const histCntByDate = {};
+    (Array.isArray(wo.history) ? wo.history : []).forEach((h) => {
+      if (!h || !h.date || !weekDates.has(String(h.date))) return;
+      const dKey = String(h.date);
+      let v = Number(h.totalVolumeKg);
+      if (!Number.isFinite(v) || v < 0) {
+        v = (Array.isArray(h.exercises) ? h.exercises : []).reduce((s, ex) => s + calcExerciseVolume(ex, true), 0);
+      }
+      histVolByDate[dKey] = (histVolByDate[dKey] || 0) + Math.max(0, Math.round(v));
+      histCntByDate[dKey] = (histCntByDate[dKey] || 0) + 1;
+    });
+
+    const recVolByDate = {};
+    const recWoByDate = {};
+    logs.forEach((r) => {
+      if (!r || !r.date || !weekDates.has(String(r.date))) return;
+      const dKey = String(r.date);
+      const hc = r.actuals && r.actuals.healthcare ? r.actuals.healthcare : (r.healthcare || {});
+      const v = Number(hc.volumeKg);
+      if (Number.isFinite(v) && v > 0) recVolByDate[dKey] = Math.round(v);
+      if (hc.workedOut || (Number.isFinite(v) && v > 0)) recWoByDate[dKey] = true;
+    });
+
+    let weekVolumeKg = 0;
+    let weekWorkouts = 0;
+    weekDates.forEach((dKey) => {
+      const dayVol = Math.max(histVolByDate[dKey] || 0, recVolByDate[dKey] || 0);
+      weekVolumeKg += dayVol;
+      weekWorkouts += Math.max(histCntByDate[dKey] || 0, recWoByDate[dKey] ? 1 : 0);
+    });
+    weekVolumeKg = Math.round(weekVolumeKg);
+
+    const remainingVolKg = Math.max(0, targetWeeklyVolumeKg - weekVolumeKg);
+    const remainSessions = Math.max(0, targetWorkouts - weekWorkouts);
+    const weekPct = targetWeeklyVolumeKg > 0 ? Math.min(999, Math.round((weekVolumeKg / targetWeeklyVolumeKg) * 100)) : 0;
+
+    // 기존 안전 경보 연동
+    const sleepGuard = evaluateSleepVolumeGuard(st, targetDate);
+    const deloadNow = isDeloadWeek(targetDate);
+    const prevDt = new Date(`${targetDate}T09:00:00`);
+    prevDt.setDate(prevDt.getDate() - 1);
+    const prevDateStr = fmtDateStr(prevDt);
+    const prevRec = findDateRecGlobal(st, prevDateStr);
+    const prevHc = prevRec?.actuals?.healthcare || prevRec?.healthcare || null;
+    const prevProtRaw = Number(prevHc?.proteinG ?? prevHc?.protein ?? 0);
+    const showProtWarn = Boolean(prevHc && Number.isFinite(prevProtRaw) && prevProtRaw > 0 && prevProtRaw < 120);
+
+    const hasActiveSession = Boolean(wo.activeSession);
+    const activeName = hasActiveSession ? String(wo.activeSession.routineName || "운동") : "";
+    const hasCompletedToday = Boolean((histCntByDate[targetDate] || 0) > 0 || recWoByDate[targetDate]);
+    const isRestDay = Array.isArray(wo.restDays) && wo.restDays.includes(targetDate);
+
+    // Line 1: 현재 페이스
+    let line1Tone = "neutral";
+    let line1Text = "";
+    const expectedRatio = Math.min(1, (dow + 1) / 7);
+    if (sleepGuard.warn) {
+      line1Tone = "crimson";
+      line1Text = "피로 누적 구간 · 회복 우선 페이스";
+    } else if (deloadNow) {
+      line1Tone = "warn";
+      line1Text = "디로딩 주간 · 컨디션 점검 페이스";
+    } else if (config.n_21 === 0 && weekWorkouts === 0) {
+      line1Tone = "neutral";
+      line1Text = "최근 기록 없음 · 기본 리듬으로 시작";
+    } else if (weekVolumeKg >= targetWeeklyVolumeKg || weekWorkouts >= targetWorkouts) {
+      line1Tone = "ok";
+      line1Text = `주간 흐름 순항 중 · 이번 주 ${weekWorkouts}회 누적`;
+    } else if (targetWeeklyVolumeKg > 0 && (weekVolumeKg / targetWeeklyVolumeKg) >= expectedRatio * 0.85) {
+      line1Tone = "ok";
+      line1Text = `정상 페이스 유지 중 · 이번 주 ${weekWorkouts}회 진행`;
+    } else {
+      line1Tone = "warn";
+      line1Text = `주간 페이스 여유 필요 · 이번 주 ${weekWorkouts}회 진행`;
+    }
+
+    // Line 2: 주간 목표 대비 편차
+    let line2Tone = "neutral";
+    let line2Text = "";
+    if (weekVolumeKg >= targetWeeklyVolumeKg) {
+      line2Tone = "ok";
+      line2Text = `목표 달성 (${weekVolumeKg.toLocaleString()}kg · 초과 ${(weekVolumeKg - targetWeeklyVolumeKg).toLocaleString()}kg)`;
+    } else if (weekVolumeKg > 0) {
+      line2Tone = "neutral";
+      line2Text = `목표까지 ${remainingVolKg.toLocaleString()}kg 남음 (${weekPct}% · 잔여 ${remainSessions}회)`;
+    } else {
+      line2Tone = "neutral";
+      line2Text = `이번 주 시작 전 · 목표 ${targetWeeklyVolumeKg.toLocaleString()}kg (${targetWorkouts}회)`;
+    }
+
+    // Line 3: 오늘 권장 액션
+    let line3Tone = "neutral";
+    let line3Text = "";
+    if (deloadNow) {
+      line3Tone = "warn";
+      line3Text = "평소보다 가벼운 중량으로 관절과 컨디션 점검";
+    } else if (sleepGuard.warn) {
+      line3Tone = "crimson";
+      line3Text = "수면 회복 우선 · 오늘 운동 강도를 한 단계 낮춰 진행";
+    } else if (showProtWarn) {
+      line3Tone = "warn";
+      line3Text = "단백질 보충 우선 · 식사마다 단백질 먼저 챙기기";
+    } else if (hasActiveSession) {
+      line3Tone = "crimson";
+      line3Text = `진행 중인 ${activeName} 세션 이어서 마무리`;
+    } else if (hasCompletedToday) {
+      line3Tone = "ok";
+      line3Text = "오늘 운동 완료 · 충분한 수분과 휴식으로 회복";
+    } else if (isRestDay) {
+      line3Tone = "neutral";
+      line3Text = "휴식일 · 가벼운 스트레칭과 취침 리듬 유지";
+    } else if (remainSessions > 0 && remainingVolKg > 0) {
+      line3Tone = "crimson";
+      line3Text = `오늘 1회 완료 시 목표 궤도 안착 (권장 ${Math.round(remainingVolKg / remainSessions).toLocaleString()}kg)`;
+    } else {
+      line3Tone = "ok";
+      line3Text = "2027 1st Routine 흐름 유지 · 무리 없이 완주";
+    }
+
+    const lines = [
+      { key: "pace", label: "현재 페이스", tone: line1Tone, text: line1Text },
+      { key: "target", label: "주간 목표", tone: line2Tone, text: line2Text },
+      { key: "action", label: "오늘 액션", tone: line3Tone, text: line3Text }
+    ];
+
+    return {
+      tone: line1Tone,
+      lines,
+      config,
+      weekVolumeKg,
+      weekWorkouts,
+      targetWeeklyVolumeKg,
+      targetWorkouts
+    };
+  }
+
+  function renderBioTwinLayer1Card(state, selectedDateStr) {
+    const summary = buildBioTwinLayer1Summary(state, selectedDateStr);
+    return `
+      <section class="wo-biotwin-l1-card tabular" id="wo-biotwin-l1-card" aria-label="운동 상태 3줄 요약">
+        ${summary.lines.map((ln) => `
+          <div class="wo-bt-row">
+            <span class="wo-bt-tag is-${escapeHtml(ln.tone)}">${escapeHtml(ln.label)}</span>
+            <span class="wo-bt-text">${escapeHtml(ln.text)}</span>
+          </div>
+        `).join("")}
+      </section>
+    `;
+  }
+
   // ── STAGE 1: 운동 홈 / 주간 캘린더 ─────────────────────────────────────────
   function renderHomeStage(state) {
     const wo = ensureWorkoutState(state);
@@ -1159,6 +1366,8 @@ window.HSPC.WorkoutController = (function () {
       </div>
     `;
 
+    const bioTwinL1Html = renderBioTwinLayer1Card(state, ui.selectedDate);
+
     return `
       <div class="wo-stage">
         <div class="wo-topbar">
@@ -1172,6 +1381,7 @@ window.HSPC.WorkoutController = (function () {
         </div>
         ${settingsPanelHtml}
         <div class="wo-cal-strip">${daysHtml.join("")}</div>
+        ${bioTwinL1Html}
         ${kpi2027Html}
         <div class="wo-home-body">${centerHtml}</div>
         ${recentHtml ? `
@@ -2533,5 +2743,5 @@ window.HSPC.WorkoutController = (function () {
     return sets;
   }
 
-  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive, guardLongDuration, updateHistoryDuration, evaluateSleepVolumeGuard, isDeloadWeek, scaleSessionWeights };
+  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive, guardLongDuration, updateHistoryDuration, evaluateSleepVolumeGuard, isDeloadWeek, scaleSessionWeights, buildBioTwinLayer1Summary, renderBioTwinLayer1Card };
 })();

@@ -11,14 +11,24 @@ window.HSPC.StudyController = (function () {
   let activeTrack = "const_r1";
   let constFilterYr = "ALL";
   let constFilterTopic = "ALL";
+  let constFilterSource = "PAST";
   let constSearch = "";
   let pastFilterCat = "ALL";
   let pastFilterDiff = "ALL";
   let pastFilterM1 = false;
+  let pastFilterM2 = false;
   let pastSearch = "";
   let pastDbEnrichPromise = null;
   let pastDbEnriched = false;
   let pastDbEnrichError = false;
+  let level5M2Promise = null;
+  let level5M2Loaded = false;
+  let level5M2Error = false;
+  let level5M2Cache = null;
+  let constTrapPromise = null;
+  let constTrapLoaded = false;
+  let constTrapError = false;
+  let constTrapCache = [];
   let constLatestPromise = null;
   let constLatestLoaded = false;
   let constLatestSource = "fallback";
@@ -421,6 +431,16 @@ window.HSPC.StudyController = (function () {
     return snCLatest50Promise;
   }
 
+  function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+    const hasAbort = typeof AbortController === "function";
+    const ctrl = hasAbort ? new AbortController() : null;
+    const timer = hasAbort ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    const opts = ctrl ? { signal: ctrl.signal } : {};
+    return fetch(url, opts)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+
   function resolveQuestionById(qid, state) {
     const st = ensureStudyState(state);
     const units = [...(window.HSPC.STUDY_UNITS || []), ...(st.remedialSteps || [])];
@@ -430,6 +450,8 @@ window.HSPC.StudyController = (function () {
     }
     const cHit = (window.HSPC.CONST_PAST_DB || []).find((x) => x && x.id === qid);
     if (cHit) return Object.assign({ isConstDb: true, displayCode: formatConstCode(cHit) }, cHit);
+    const tHit = constTrapCache.find((x) => x && x.id === qid);
+    if (tHit) return Object.assign({}, tHit);
     const mHit = (window.HSPC.METEOROLOGY_PAST_DB || []).find((x) => x && x.id === qid);
     if (mHit) return Object.assign({ isPastDb: true, type: "essay", q: `[${mHit.id}] ${mHit.topic}`, answer: String(mHit.kw || "") }, mHit);
     return null;
@@ -833,40 +855,113 @@ window.HSPC.StudyController = (function () {
     });
   }
 
+  function ensureConstTrapLoaded() {
+    if (constTrapLoaded && constTrapCache.length > 0) return Promise.resolve(constTrapCache);
+    if (constTrapPromise) return constTrapPromise;
+    constTrapError = false;
+    const urls = [1, 2, 3, 4, 5].map((n) => `./data/sn_c_trap_b${n}.json?v=10.2`);
+    constTrapPromise = Promise.allSettled(urls.map((u) => fetchJsonWithTimeout(u, 8000)))
+      .then((results) => {
+        const seen = new Set();
+        const merged = [];
+        results.forEach((res) => {
+          if (res.status !== "fulfilled") return;
+          const val = res.value;
+          const arr = Array.isArray(val) ? val : (val && Array.isArray(val.items) ? val.items : []);
+          arr.forEach((it) => {
+            if (!it || !it.id || seen.has(it.id)) return;
+            seen.add(it.id);
+            merged.push({
+              id: it.id,
+              isConstTrap: true,
+              isConstDb: true,
+              type: "ox",
+              yr: "TRAP",
+              displayCode: it.id,
+              topic: it.topic || "헌법 함정 (Track A1)",
+              q: it.question || it.q || "",
+              answer: String(it.answer || "O").toUpperCase(),
+              exp: it.explanation || it.exp || ""
+            });
+          });
+        });
+        if (merged.length > 0) {
+          constTrapCache = merged;
+          constTrapLoaded = true;
+          constTrapError = false;
+        } else {
+          constTrapError = true;
+          constTrapPromise = null;
+        }
+        return constTrapCache;
+      })
+      .catch(() => {
+        constTrapError = true;
+        constTrapPromise = null;
+        return [];
+      });
+    return constTrapPromise;
+  }
+
   function renderConstDbPanel(state, grid) {
-    const db = window.HSPC.CONST_PAST_DB || [];
+    if (!constTrapLoaded && !constTrapError && !constTrapPromise) {
+      ensureConstTrapLoaded().then((arr) => {
+        if (arr && arr.length && showSubjectPastDb && activeTrack === "const_r1") {
+          renderUnitGrid(hooks.getState());
+        }
+      });
+    }
+    const pastDb = window.HSPC.CONST_PAST_DB || [];
+    const trapDb = constTrapCache || [];
     const st = ensureStudyState(state);
     const solvedSet = new Set(st.solvedConstIds || []);
     const years = ["2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026"];
     const topics = ["헌법총론", "기본권 총론", "자유권", "청구권·평등권", "사회적 기본권", "국회", "대통령·행정부", "법원·헌재", "선거·정당·지자체"];
+    const sourcePool = constFilterSource === "TRAP"
+      ? trapDb
+      : (constFilterSource === "ALL" ? [...pastDb, ...trapDb] : pastDb);
 
-    const filtered = db.filter((item) => {
-      if (constFilterYr !== "ALL" && item.yr !== constFilterYr) return false;
-      if (constFilterTopic !== "ALL" && item.topic !== constFilterTopic) return false;
+    const filtered = sourcePool.filter((item) => {
+      if (!item) return false;
+      if (constFilterSource === "PAST") {
+        if (constFilterYr !== "ALL" && item.yr !== constFilterYr) return false;
+        if (constFilterTopic !== "ALL" && item.topic !== constFilterTopic) return false;
+      } else if (constFilterSource === "ALL" && !item.isConstTrap) {
+        if (constFilterYr !== "ALL" && item.yr !== constFilterYr) return false;
+        if (constFilterTopic !== "ALL" && item.topic !== constFilterTopic) return false;
+      }
       if (constSearch) {
-        const hay = `${item.yr} ${formatConstCode(item)} ${item.topic} ${item.q} ${(item.choices || []).join(" ")} ${item.exp || ""}`.toLowerCase();
+        const code = item.displayCode || formatConstCode(item);
+        const hay = `${item.yr || ""} ${code} ${item.topic || ""} ${item.q || ""} ${(item.choices || []).join(" ")} ${item.exp || ""}`.toLowerCase();
         if (!hay.includes(constSearch.toLowerCase())) return false;
       }
       return true;
     });
     const unsolved = filtered.filter((it) => !solvedSet.has(it.id));
     const recentMocks = (st.mockLogs || []).slice(-3).reverse();
+    const isTrapOnly = constFilterSource === "TRAP";
 
     grid.className = "study-pastdb-wrap";
     grid.innerHTML = `
       <div class="study-pastdb-bar">
+        <select id="const-src-sel" style="width:auto;">
+          <option value="PAST" ${constFilterSource === "PAST" ? "selected" : ""}>5급 기출 (${pastDb.length})</option>
+          <option value="TRAP" ${constFilterSource === "TRAP" ? "selected" : ""}>헌법 함정 150 (Track A1) (${trapDb.length || 150})</option>
+          <option value="ALL" ${constFilterSource === "ALL" ? "selected" : ""}>전체 통합 (${pastDb.length + trapDb.length})</option>
+        </select>
+        ${!isTrapOnly ? `
         <select id="const-yr-sel" style="width:auto;">
-          <option value="ALL" ${constFilterYr === "ALL" ? "selected" : ""}>전체 연도 (${db.length})</option>
+          <option value="ALL" ${constFilterYr === "ALL" ? "selected" : ""}>전체 연도 (${pastDb.length})</option>
           ${years.map((y) => `<option value="${y}" ${constFilterYr === y ? "selected" : ""}>${y}년 (25문항)</option>`).join("")}
         </select>
         <select id="const-topic-sel" style="width:auto;">
           <option value="ALL" ${constFilterTopic === "ALL" ? "selected" : ""}>전체 단원</option>
           ${topics.map((tp) => {
-            const cnt = db.filter((x) => x.topic === tp).length;
+            const cnt = pastDb.filter((x) => x.topic === tp).length;
             return `<option value="${tp}" ${constFilterTopic === tp ? "selected" : ""}>${tp} (${cnt})</option>`;
           }).join("")}
-        </select>
-        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="판례·조문·주제 검색 (예: 사면, 국무총리, 재판청구권)..." />
+        </select>` : ""}
+        <input type="text" id="const-search-in" class="field-grow" value="${constSearch}" placeholder="${isTrapOnly ? "헌법 함정 검색 (예: 국회법, 가처분, 국적법)..." : "판례·조문·주제 검색 (예: 사면, 국무총리, 재판청구권)..."}" />
         <button class="btn btn-primary btn-sm" id="btn-const-mock-25" ${filtered.length ? "" : "disabled"}>25분 실전 모의 (25문항)</button>
         <button class="btn btn-sm" id="btn-const-start-25" ${filtered.length ? "" : "disabled"}>25문항 드릴</button>
         <button class="btn btn-sm" id="btn-const-start-10" ${filtered.length ? "" : "disabled"}>10문항 드릴</button>
@@ -879,16 +974,17 @@ window.HSPC.StudyController = (function () {
       ` : ""}
       <div class="page-subtitle tabular" style="margin-bottom:10px;">
         검색 결과 <strong>${filtered.length}</strong>문항 (미풀이 <strong>${unsolved.length}</strong>문항 · 완료 <strong>${filtered.length - unsolved.length}</strong>문항)
+        ${constFilterSource !== "PAST" && !constTrapLoaded && constTrapPromise ? ` · <span class="badge badge-neutral">DB 로딩 중</span>` : ""}
       </div>
       <div class="study-pastdb-list">
         ${filtered.slice(0, 25).map((it) => {
           const isDone = solvedSet.has(it.id);
-          const code = formatConstCode(it);
+          const code = it.displayCode || formatConstCode(it);
           return `
             <div class="study-pastdb-row ${isDone ? "is-done" : ""}">
               <span class="badge ${isDone ? "badge-up" : "badge-neutral"} study-q-code">${code}</span>
-              <span class="badge badge-info">${it.topic}</span>
-              <div class="study-body-serif" style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.q.replace(/^\[[^\]]+\]\s*/, "")}</div>
+              <span class="badge ${it.isConstTrap ? "badge-warn" : "badge-info"}">${it.isConstTrap ? "A1 OX" : it.topic}</span>
+              <div class="study-body-serif" style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(it.q || "").replace(/^\[[^\]]+\]\s*/, "")}</div>
               <button class="btn btn-sm" data-single-const="${it.id}">풀기</button>
             </div>`;
         }).join("")}
@@ -896,14 +992,26 @@ window.HSPC.StudyController = (function () {
       </div>
     `;
 
-    $("const-yr-sel").addEventListener("change", (e) => { constFilterYr = e.target.value; renderUnitGrid(hooks.getState()); });
-    $("const-topic-sel").addEventListener("change", (e) => { constFilterTopic = e.target.value; renderUnitGrid(hooks.getState()); });
+    $("const-src-sel").addEventListener("change", (e) => {
+      constFilterSource = e.target.value;
+      if (constFilterSource !== "PAST" && !constTrapLoaded) {
+        ensureConstTrapLoaded().finally(() => renderUnitGrid(hooks.getState()));
+      } else {
+        renderUnitGrid(hooks.getState());
+      }
+    });
+    if ($("const-yr-sel")) $("const-yr-sel").addEventListener("change", (e) => { constFilterYr = e.target.value; renderUnitGrid(hooks.getState()); });
+    if ($("const-topic-sel")) $("const-topic-sel").addEventListener("change", (e) => { constFilterTopic = e.target.value; renderUnitGrid(hooks.getState()); });
     $("const-search-in").addEventListener("input", (e) => { constSearch = e.target.value; renderUnitGrid(hooks.getState()); });
 
     const launchConst = (count, isMock25 = false) => {
       const pool = (unsolved.length >= count ? unsolved : filtered).slice(0, count);
       if (!pool.length) return;
-      const lbl = constFilterYr !== "ALL" ? `${constFilterYr}년 5급 헌법` : constFilterTopic !== "ALL" ? `헌법 [${constFilterTopic}]` : "5급 헌법 기출";
+      const lbl = constFilterSource === "TRAP"
+        ? "헌법 함정 150 (Track A1)"
+        : (constFilterSource === "ALL"
+          ? "헌법 기출·함정 통합"
+          : (constFilterYr !== "ALL" ? `${constFilterYr}년 5급 헌법` : constFilterTopic !== "ALL" ? `헌법 [${constFilterTopic}]` : "5급 헌법 기출"));
       startConstDbSession(pool, `${lbl}${isMock25 ? " 25분 실전 모의" : ""} (${pool.length}문항)`, hooks.getState(), null, { isMock25 });
     };
     $("btn-const-mock-25").addEventListener("click", () => launchConst(25, true));
@@ -911,14 +1019,18 @@ window.HSPC.StudyController = (function () {
     $("btn-const-start-10").addEventListener("click", () => launchConst(10, false));
     grid.querySelectorAll("[data-single-const]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const it = db.find((x) => x.id === btn.dataset.singleConst);
-        if (it) startConstDbSession([it], `${formatConstCode(it)} · ${it.yr}년 5급 헌법 문${it.no}`, hooks.getState(), null);
+        const id = btn.dataset.singleConst;
+        const it = pastDb.find((x) => x.id === id) || trapDb.find((x) => x.id === id);
+        if (it) {
+          const ttl = it.isConstTrap ? `${it.id} · 헌법 함정 (Track A1)` : `${formatConstCode(it)} · ${it.yr}년 5급 헌법 문${it.no}`;
+          startConstDbSession([it], ttl, hooks.getState(), null);
+        }
       });
     });
   }
 
   function startConstDbSession(items, title, state, linkedUnit, opts = {}) {
-    const yrTokens = Array.from(new Set(items.map((it) => String(it.yr || "").slice(2)).filter(Boolean)));
+    const yrTokens = Array.from(new Set(items.map((it) => (it.yr && it.yr !== "TRAP" ? String(it.yr).slice(2) : "")).filter(Boolean)));
     stopMockTimer();
     const isMock25 = Boolean(opts && opts.isMock25);
     session = {
@@ -933,7 +1045,10 @@ window.HSPC.StudyController = (function () {
       mockStartedAtMs: isMock25 ? Date.now() : 0,
       unitWeight: items.length >= 20 ? 3 : Math.max(1, Math.round((items.length / 25) * 3)),
       planMatchKeywords: linkedUnit ? (linkedUnit.planMatchKeywords || ["헌법"]) : [...yrTokens.map((y) => `${y} 헌법`), "헌법"],
-      queue: items.map((it) => Object.assign({ isConstDb: true, displayCode: formatConstCode(it), q: String(it.q || "").replace(/^\[[^\]]+\]\s*/, "") }, it)),
+      queue: items.map((it) => Object.assign({ isConstDb: true }, it, {
+        displayCode: it.displayCode || formatConstCode(it),
+        q: it.isConstTrap ? String(it.q || "") : String(it.q || "").replace(/^\[[^\]]+\]\s*/, "")
+      })),
       idx: 0,
       wrongQueue: [],
       correctCnt: 0,
@@ -964,7 +1079,13 @@ window.HSPC.StudyController = (function () {
     renderPlayer(state);
   }
 
-  function mergePastDbEnrichment(teacherItems, rubricsMap) {
+  function normalizeStringArray(val) {
+    if (Array.isArray(val)) return val.slice();
+    if (typeof val === "string" && val.trim()) return [val.trim()];
+    return [];
+  }
+
+  function mergePastDbEnrichment(teacherItems, rubricsMap, m2Map) {
     window.HSPC.METEOROLOGY_PAST_DB = Array.isArray(window.HSPC.METEOROLOGY_PAST_DB) ? window.HSPC.METEOROLOGY_PAST_DB : [];
     const db = window.HSPC.METEOROLOGY_PAST_DB;
     const byId = new Set(db.map((x) => x && x.id).filter(Boolean));
@@ -983,28 +1104,90 @@ window.HSPC.StudyController = (function () {
         if (Array.isArray(rb.rubric) && rb.rubric.length) it.rubric = rb.rubric.slice();
         if (rb.points !== undefined && rb.points !== null) it.points = rb.points;
         if (rb.priorityTier) it.priorityTier = rb.priorityTier;
-        if (Array.isArray(rb.keyFormulas)) it.keyFormulas = rb.keyFormulas.slice();
-        if (Array.isArray(rb.deductionTraps)) it.deductionTraps = rb.deductionTraps.slice();
+        const kf = normalizeStringArray(rb.keyFormulas);
+        if (kf.length) it.keyFormulas = kf;
+        const dt = normalizeStringArray(rb.deductionTraps);
+        if (dt.length) it.deductionTraps = dt;
         if (typeof rb.modelAnswerOutline === "string" && rb.modelAnswerOutline) it.modelAnswerOutline = rb.modelAnswerOutline;
         if (rb.unitId) it.unitId = rb.unitId;
       });
     }
+    if (m2Map && typeof m2Map === "object") {
+      db.forEach((it) => {
+        if (!it || !it.id) return;
+        const m2 = m2Map[it.id];
+        if (!m2) return;
+        it.isM2 = true;
+        it.m2Tier = m2.priorityTier || "M2_UPGRADED";
+        if (it.priorityTier !== "M1_TOP60") {
+          it.priorityTier = m2.priorityTier || "M2_UPGRADED";
+        }
+        if (Array.isArray(m2.rubric) && m2.rubric.length) it.rubric = m2.rubric.slice();
+        if (m2.points !== undefined && m2.points !== null) it.points = m2.points;
+        const kf = normalizeStringArray(m2.keyFormulas);
+        if (kf.length) it.keyFormulas = kf;
+        const dt = normalizeStringArray(m2.deductionTraps);
+        if (dt.length) it.deductionTraps = dt;
+        if (typeof m2.modelAnswerOutline === "string" && m2.modelAnswerOutline) it.modelAnswerOutline = m2.modelAnswerOutline;
+        if (m2.unitId) it.unitId = m2.unitId;
+        if (typeof m2.examIntent === "string" && m2.examIntent) it.examIntent = m2.examIntent;
+        const cc = normalizeStringArray(m2.causalChain);
+        if (cc.length) it.causalChain = cc;
+        const le = normalizeStringArray(m2.linkedExamIds);
+        if (le.length) it.linkedExamIds = le;
+        if (typeof m2.verifiedExamRef === "string" && m2.verifiedExamRef) it.verifiedExamRef = m2.verifiedExamRef;
+      });
+    }
     return db.length;
+  }
+
+  function ensureLevel5M2Loaded() {
+    if (level5M2Loaded && level5M2Cache) return Promise.resolve(level5M2Cache);
+    if (level5M2Promise) return level5M2Promise;
+    level5M2Error = false;
+    level5M2Promise = fetchJsonWithTimeout("./data/level5_M2_ALL165.json?v=10.2", 8000)
+      .then((payload) => {
+        if (payload && typeof payload === "object") {
+          level5M2Cache = payload;
+          level5M2Loaded = true;
+          level5M2Error = false;
+          mergePastDbEnrichment(null, null, payload);
+          return level5M2Cache;
+        }
+        level5M2Error = true;
+        level5M2Promise = null;
+        return null;
+      })
+      .catch(() => {
+        level5M2Error = true;
+        level5M2Promise = null;
+        return null;
+      });
+    return level5M2Promise;
   }
 
   function ensurePastDbEnriched() {
     if (pastDbEnriched) return Promise.resolve(true);
     if (pastDbEnrichPromise) return pastDbEnrichPromise;
     pastDbEnrichPromise = Promise.allSettled([
-      fetch("./data/rnd_bl02_teacher_exams.json?v=10.1").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))),
-      fetch("./data/level5Rubrics.json?v=10.1").then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
-    ]).then(([tRes, lRes]) => {
+      fetchJsonWithTimeout("./data/rnd_bl02_teacher_exams.json?v=10.1", 8000),
+      fetchJsonWithTimeout("./data/level5Rubrics.json?v=10.1", 8000),
+      fetchJsonWithTimeout("./data/level5_M2_ALL165.json?v=10.2", 8000)
+    ]).then(([tRes, lRes, m2Res]) => {
       const tVal = tRes.status === "fulfilled" ? tRes.value : null;
       const tItems = Array.isArray(tVal) ? tVal : (tVal && Array.isArray(tVal.items) ? tVal.items : null);
       const lMap = lRes.status === "fulfilled" && lRes.value && typeof lRes.value === "object" ? lRes.value : null;
-      if (tItems || lMap) {
-        mergePastDbEnrichment(tItems, lMap);
-        pastDbEnriched = Boolean(tItems && lMap);
+      const m2Map = m2Res.status === "fulfilled" && m2Res.value && typeof m2Res.value === "object" ? m2Res.value : null;
+      if (m2Map) {
+        level5M2Cache = m2Map;
+        level5M2Loaded = true;
+        level5M2Error = false;
+      } else {
+        level5M2Error = true;
+      }
+      if (tItems || lMap || m2Map) {
+        mergePastDbEnrichment(tItems, lMap, m2Map);
+        pastDbEnriched = Boolean(tItems && lMap && m2Map);
         pastDbEnrichError = false;
       } else {
         pastDbEnrichError = true;
@@ -1057,6 +1240,7 @@ window.HSPC.StudyController = (function () {
       }
       if (pastFilterDiff !== "ALL" && item.diff !== pastFilterDiff) return false;
       if (pastFilterM1 && item.priorityTier !== "M1_TOP60") return false;
+      if (pastFilterM2 && !item.isM2) return false;
       if (pastSearch) {
         const hay = `${item.id} ${item.topic} ${item.major} ${item.mid} ${item.kw}`.toLowerCase();
         if (!hay.includes(pastSearch.toLowerCase())) return false;
@@ -1081,6 +1265,7 @@ window.HSPC.StudyController = (function () {
           <option value="상" ${pastFilterDiff === "상" ? "selected" : ""}>난이도 상</option>
         </select>
         <button type="button" class="btn btn-sm study-m1-btn ${pastFilterM1 ? "is-active btn-primary" : ""}" id="btn-past-m1-toggle">M1 60</button>
+        <button type="button" class="btn btn-sm study-m1-btn ${pastFilterM2 ? "is-active btn-primary" : ""}" id="btn-past-m2-toggle">5급 2차 M2 165</button>
         <input type="text" id="past-search-in" class="field-grow" value="${pastSearch}" placeholder="주제·단원 검색 (예: 로스비, 준지균, 레이더, 장마)..." />
         <button class="btn btn-primary btn-sm" id="btn-past-start-10" ${filtered.length ? "" : "disabled"}>10문항 서술 드릴 →</button>
         <button class="btn btn-sm" id="btn-past-start-20" ${filtered.length ? "" : "disabled"}>20문항 드릴</button>
@@ -1093,12 +1278,14 @@ window.HSPC.StudyController = (function () {
         ${filtered.slice(0, 24).map((it) => {
           const isDone = solvedSet.has(it.id);
           const isM1 = it.priorityTier === "M1_TOP60";
+          const m2Html = it.isM2 ? `<span class="badge badge-info">M2</span>` : "";
           const ptsHtml = it.points ? `<span class="badge badge-neutral tabular">${it.points}점</span>` : "";
           const m1Html = isM1 ? `<span class="badge badge-warn">M1</span>` : "";
           return `
             <div class="study-pastdb-row ${isDone ? "is-done" : ""}">
               <span class="badge ${isDone ? "badge-up" : "badge-neutral"} study-q-code">${it.id}</span>
               ${m1Html}
+              ${m2Html}
               ${ptsHtml}
               <span class="badge badge-info">${it.diff || "-"}</span>
               <div style="flex:1;min-width:0;">
@@ -1118,6 +1305,16 @@ window.HSPC.StudyController = (function () {
       $("btn-past-m1-toggle").addEventListener("click", () => {
         pastFilterM1 = !pastFilterM1;
         renderUnitGrid(hooks.getState());
+      });
+    }
+    if ($("btn-past-m2-toggle")) {
+      $("btn-past-m2-toggle").addEventListener("click", () => {
+        pastFilterM2 = !pastFilterM2;
+        if (pastFilterM2 && !level5M2Loaded) {
+          ensureLevel5M2Loaded().finally(() => renderUnitGrid(hooks.getState()));
+        } else {
+          renderUnitGrid(hooks.getState());
+        }
       });
     }
     $("past-search-in").addEventListener("input", (e) => { pastSearch = e.target.value; renderUnitGrid(hooks.getState()); });
@@ -1160,6 +1357,10 @@ window.HSPC.StudyController = (function () {
       keyFormulas: Array.isArray(it.keyFormulas) ? it.keyFormulas : [],
       deductionTraps: Array.isArray(it.deductionTraps) ? it.deductionTraps : [],
       modelAnswerOutline: it.modelAnswerOutline || "",
+      examIntent: it.examIntent || "",
+      causalChain: Array.isArray(it.causalChain) ? it.causalChain : [],
+      verifiedExamRef: it.verifiedExamRef || "",
+      isM2: Boolean(it.isM2),
       points: it.points || null,
       priorityTier: it.priorityTier || ""
     }));
@@ -1293,9 +1494,20 @@ window.HSPC.StudyController = (function () {
     const Remedial = window.HSPC.StudyRemedial;
 
     const cardsHtml = [];
-    // Batch 4 Track 3-1 & 3-2: 「오늘의 3분 오답·최신판례 10문항」 + 2차 루브릭 <3.0 재도전 큐
-    const lowRubricItems = (activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys")
+    // Batch 4 Track 3-1 & 3-2: 「오늘의 3분 오답·최신판례 10문항」 + 2차 루브릭 <3.0 재도전 큐 + M2 165 지연 로더
+    const isMetTrack = activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys";
+    if (isMetTrack && !pastDbEnriched && !pastDbEnrichError && !pastDbEnrichPromise) {
+      ensurePastDbEnriched().then((ok) => {
+        if ((ok || level5M2Loaded) && (activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys") && !showSubjectPastDb) {
+          renderUnitGrid(hooks.getState());
+        }
+      });
+    }
+    const lowRubricItems = isMetTrack
       ? getLowRubricEssayItems(state, activeTrack)
+      : [];
+    const trackM2Items = isMetTrack
+      ? (window.HSPC.METEOROLOGY_PAST_DB || []).filter((x) => x && x.isM2 && matchesSubjectTrack(x, activeTrack))
       : [];
     const wrongCntNow = (st.wrongBank || []).length;
     cardsHtml.push(`
@@ -1305,7 +1517,8 @@ window.HSPC.StudyController = (function () {
           <span class="badge badge-neutral tabular">오답 ${Math.min(6, wrongCntNow)} + 판례 ${Math.max(4, 10 - Math.min(6, wrongCntNow))}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${(activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys") ? `<button type="button" class="btn btn-sm ${lowRubricItems.length ? "btn-energy" : ""}" id="btn-study-rubric-retry" style="height:36px;" ${lowRubricItems.length ? "" : "disabled"}>루브릭 &lt;3.0 재도전 (${lowRubricItems.length})</button>` : ""}
+          ${isMetTrack ? `<button type="button" class="btn btn-sm" id="btn-study-m2-drill" style="height:36px;">5급 2차 M2 165${trackM2Items.length ? ` (${trackM2Items.length})` : ""}</button>` : ""}
+          ${isMetTrack ? `<button type="button" class="btn btn-sm ${lowRubricItems.length ? "btn-energy" : ""}" id="btn-study-rubric-retry" style="height:36px;" ${lowRubricItems.length ? "" : "disabled"}>루브릭 &lt;3.0 재도전 (${lowRubricItems.length})</button>` : ""}
           <button type="button" class="btn btn-primary btn-sm" id="btn-study-quick10" style="height:36px;">바로 시작 →</button>
         </div>
       </div>
@@ -1315,6 +1528,13 @@ window.HSPC.StudyController = (function () {
       if (!constLatestLoaded && !constLatestPromise) {
         ensureConstLatestLoaded().then((changed) => {
           if ((changed || constLatestSource === "json") && activeTrack === "const_r1" && !showSubjectPastDb) {
+            renderUnitGrid(hooks.getState());
+          }
+        });
+      }
+      if (!constTrapLoaded && !constTrapError && !constTrapPromise) {
+        ensureConstTrapLoaded().then((arr) => {
+          if (arr && arr.length && activeTrack === "const_r1" && !showSubjectPastDb) {
             renderUnitGrid(hooks.getState());
           }
         });
@@ -1334,6 +1554,21 @@ window.HSPC.StudyController = (function () {
           </div>
         `);
       }
+      const trapTotal = constTrapCache.length || 150;
+      const solvedConstSet = new Set(st.solvedConstIds || []);
+      const trapSolved = constTrapCache.filter((x) => solvedConstSet.has(x.id)).length;
+      cardsHtml.push(`
+        <div class="const-latest-bar" id="const-trap-banner">
+          <div class="const-latest-meta">
+            <strong>헌법 함정 150 (Track A1)</strong>
+            <span class="badge badge-neutral tabular">${trapSolved}/${trapTotal}문항</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btn-study-const-trap-open" style="height:36px;">목록</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-study-const-trap-10" style="height:36px;">10문항 드릴 →</button>
+          </div>
+        </div>
+      `);
     }
     // v9.8: 적응형 D-Day 역산 SRS 우선 복습 큐 배너
     const dueUnits = allTrackUnits.filter((u) => {
@@ -1482,9 +1717,39 @@ window.HSPC.StudyController = (function () {
         startQuickQueueSession(retryQs, "2차 루브릭 <3.0 백지 재도전", hooks.getState());
       });
     }
+    if ($("btn-study-m2-drill")) {
+      $("btn-study-m2-drill").addEventListener("click", async () => {
+        await ensurePastDbEnriched();
+        const curSt = ensureStudyState(hooks.getState());
+        const solvedSet = new Set(curSt.solvedPastIds || []);
+        const poolAll = (window.HSPC.METEOROLOGY_PAST_DB || []).filter((x) => x && x.isM2 && matchesSubjectTrack(x, activeTrack));
+        if (!poolAll.length) return alert("불러온 5급 2차 M2 문항이 없습니다.");
+        const unsolved = poolAll.filter((x) => !solvedSet.has(x.id));
+        const pick = (unsolved.length ? unsolved : poolAll).slice(0, 10);
+        startPastDbSession(pick, `5급 2차 M2 165 드릴 (${pick.length}문항)`, hooks.getState(), null);
+      });
+    }
     if ($("btn-study-const-latest")) {
       $("btn-study-const-latest").addEventListener("click", () => {
         startUnitSession("sn-c-latest", hooks.getState(), "study");
+      });
+    }
+    if ($("btn-study-const-trap-open")) {
+      $("btn-study-const-trap-open").addEventListener("click", () => {
+        constFilterSource = "TRAP";
+        showSubjectPastDb = true;
+        render(hooks.getState());
+      });
+    }
+    if ($("btn-study-const-trap-10")) {
+      $("btn-study-const-trap-10").addEventListener("click", async () => {
+        const list = await ensureConstTrapLoaded();
+        if (!list.length) return alert("헌법 함정 문항을 불러오지 못했습니다.");
+        const curSt = ensureStudyState(hooks.getState());
+        const solvedSet = new Set(curSt.solvedConstIds || []);
+        const unsolved = list.filter((x) => !solvedSet.has(x.id));
+        const pick = (unsolved.length ? unsolved : list).slice(0, 10);
+        startConstDbSession(pick, `헌법 함정 150 (Track A1) ${pick.length}문항`, hooks.getState(), null);
       });
     }
     if ($("btn-study-srs-start") && dueUnits.length > 0) {
@@ -1590,6 +1855,9 @@ window.HSPC.StudyController = (function () {
     });
     (window.HSPC.CONST_PAST_DB || []).forEach((it) => {
       if (ids.has(it.id)) allQs.push(Object.assign({ isConstDb: true }, it));
+    });
+    constTrapCache.forEach((it) => {
+      if (ids.has(it.id) && !allQs.some((x) => x.id === it.id)) allQs.push(Object.assign({}, it));
     });
     (window.HSPC.METEOROLOGY_PAST_DB || []).forEach((it) => {
       if (ids.has(it.id)) {
@@ -1945,8 +2213,15 @@ window.HSPC.StudyController = (function () {
       const extFormulas = Array.isArray(cur.keyFormulas) ? cur.keyFormulas : [];
       const extTraps = Array.isArray(cur.deductionTraps) ? cur.deductionTraps : [];
       const extOutline = cur.modelAnswerOutline || "";
-      const extHtml = (extFormulas.length || extOutline || extTraps.length) ? `
+      const extIntent = cur.examIntent || "";
+      const extCausal = Array.isArray(cur.causalChain) ? cur.causalChain : [];
+      const extHtml = (extFormulas.length || extOutline || extTraps.length || extIntent || extCausal.length) ? `
         <div class="study-rubric-ext">
+          ${extIntent ? `
+            <div class="study-ext-sec">
+              <div class="study-ext-title">출제 의도</div>
+              <div class="study-ext-outline">${String(extIntent).replace(/</g, "&lt;")}</div>
+            </div>` : ""}
           ${extFormulas.length ? `
             <div class="study-ext-sec">
               <div class="study-ext-title">핵심 수식</div>
@@ -1956,6 +2231,11 @@ window.HSPC.StudyController = (function () {
             <div class="study-ext-sec">
               <div class="study-ext-title">답안 전개 골자</div>
               <div class="study-ext-outline">${String(extOutline).replace(/</g, "&lt;")}</div>
+            </div>` : ""}
+          ${extCausal.length ? `
+            <div class="study-ext-sec">
+              <div class="study-ext-title">인과 전개</div>
+              <ul class="study-trap-list">${extCausal.map((c) => `<li>${String(c).replace(/</g, "&lt;")}</li>`).join("")}</ul>
             </div>` : ""}
           ${extTraps.length ? `
             <div class="study-ext-sec">
@@ -2292,5 +2572,5 @@ window.HSPC.StudyController = (function () {
     }
   }
 
-  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions, ensureConstLatestLoaded, mergeConstLatestData, computePsatWeakTop3, startPsatWeaknessDrill, ensureSnCLatest50Loaded, buildThreeMinQuickQueue, getLowRubricEssayItems };
+  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, ensureLevel5M2Loaded, ensureConstTrapLoaded, matchesSubjectTrack, buildPastDbQuestions, ensureConstLatestLoaded, mergeConstLatestData, computePsatWeakTop3, startPsatWeaknessDrill, ensureSnCLatest50Loaded, buildThreeMinQuickQueue, getLowRubricEssayItems };
 })();

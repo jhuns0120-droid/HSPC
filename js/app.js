@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.1.3";
+  const APP_VERSION = "v10.1.4";
   const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
   const FIN_DASH_META_KEY = "HSPC_FINANCE_DASHBOARD_META_V1";
   const MEDIA_PIPELINE_STAGES = [
@@ -1920,14 +1920,22 @@
     const useKeepalive = Boolean(opts && opts.keepalive);
     if (CS && CS.isConfigured()) {
       try {
-        await CS.pushState(appState, { keepalive: useKeepalive });
+        const pushed = await CS.pushState(appState, { keepalive: useKeepalive });
+        if (pushed === false && typeof CS.hasDirtySync === "function" && CS.hasDirtySync()) {
+          safeSavePendingFlag();
+          if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
+          updateHeaderSyncDot("pending");
+          return false;
+        }
         localStorage.removeItem(PENDING_SYNC_KEY);
         if ($("sync-status-label")) $("sync-status-label").textContent = "클라우드 동기화됨";
         updateCloudUiStatus(`마지막 동기화: ${new Date().toLocaleTimeString()}`);
+        updateHeaderSyncDot();
         return true;
       } catch (_) {
         safeSavePendingFlag();
         if ($("sync-status-label")) $("sync-status-label").textContent = "오프라인 캐시 (대기 중)";
+        updateHeaderSyncDot();
         return false;
       }
     }
@@ -2402,10 +2410,12 @@
           $("sync-status-label").textContent = "클라우드 동기화됨";
           $("settings-sync-info").textContent = "GitHub Private Gist 클라우드 동기화 활성 — PC/bat 없이 5G·Wi-Fi 어디서나 실시간 공유됩니다.";
           updateCloudUiStatus(`클라우드 연결 정상 (${new Date().toLocaleTimeString()})`);
+          updateHeaderSyncDot();
           return;
         } catch (err) {
           $("sync-status-label").textContent = "오프라인 캐시 모드";
           updateCloudUiStatus(`오프라인 또는 연결 지연: ${err.message}`);
+          updateHeaderSyncDot();
           return;
         }
       }
@@ -5661,9 +5671,19 @@
     const CS = window.HSPC.CloudSync;
     const meta = (CS && typeof CS.getLastSyncMeta === "function") ? CS.getLastSyncMeta() : { status: "pending", tsMs: 0 };
     const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
-    const st = statusOverride || (!online ? "pending" : (CS && CS.isConfigured() ? meta.status : "pending"));
+    const rawSt = statusOverride || (!online ? "pending" : (CS && CS.isConfigured() ? meta.status : "pending"));
+    const st = (rawSt === "synced" || rawSt === "error") ? rawSt : "pending";
     dot.classList.toggle("is-synced", st === "synced");
-    dot.classList.toggle("is-pending", st !== "synced");
+    dot.classList.toggle("is-pending", st === "pending");
+    dot.classList.toggle("is-error", st === "error");
+    dot.dataset.syncStatus = st;
+    dot.style.background = st === "error" ? "#dc2626" : "";
+    const btn = $("btn-hdr-sync-dot");
+    if (btn) {
+      btn.title = st === "error"
+        ? "클라우드 동기화 오류 — 탭하여 재시도"
+        : (st === "synced" ? "클라우드 동기화 완료" : "클라우드 동기화 대기 — 탭하여 즉시 동기화");
+    }
     if (meta.tsMs > 0) {
       const kst = new Date(meta.tsMs + 9 * 3600 * 1000);
       tm.textContent = `${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`;
@@ -6838,6 +6858,42 @@
     });
     check("74. Batch 4 Track 3-3/3-4: 단백질 앵커 칩 & 직전 수행값 고스트 힌트 DOM", () => {
       return Boolean($("btn-hc-anchor1") && $("btn-hc-anchor2") && typeof applyProteinAnchor === "function");
+    });
+    // Batch 0-B v10.1.4 Smoke #75~#76
+    check("75. v10.1.4 연말 롤오버 72h 경계(53W/01W 일요일 키 · FY2026 12-31)", () => {
+      const m27 = WeekUtils.getWeekMetaForDate("2026-12-27");
+      const m01 = WeekUtils.getWeekMetaForDate("2027-01-01");
+      const m02 = WeekUtils.getWeekMetaForDate("2027-01-02");
+      const m03 = WeekUtils.getWeekMetaForDate("2027-01-03");
+      const wm = window.HSPC.WEEK_META_2027 || {};
+      const finFn = typeof renderFinanceV10Cards === "function" ? renderFinanceV10Cards.toString() : "";
+      return m27.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2026-12-27") === "2026-53W" &&
+        m01.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2027-01-01") === "2026-53W" &&
+        m02.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2027-01-02") === "2026-53W" &&
+        m03.startDate === "2027-01-03" && WeekUtils.toCanonicalWeekKey("2027-01-03") === "2027-01W" &&
+        wm["2026-12-W53"] && wm["2026-12-W53"].startDate === "2026-12-27" && wm["2026-12-W53"].canonicalKey === "2026-53W" &&
+        wm["2027-01-W1"] && wm["2027-01-W1"].startDate === "2027-01-03" && wm["2027-01-W1"].canonicalKey === "2027-01W" &&
+        finFn.includes("2026-12-31") && !finFn.includes("2026-12-30");
+    });
+    check("76. v10.1.4 cloudSync 3상태(synced|pending|error) 헤더 닷 연동", () => {
+      const dot = $("hdr-sync-dot");
+      const CS = window.HSPC.CloudSync;
+      if (!dot || !CS || typeof CS.getLastSyncMeta !== "function" || typeof CS.setLastSyncMeta !== "function") return false;
+      const prevMeta = CS.getLastSyncMeta();
+      try {
+        CS.setLastSyncMeta("error", 1700000000000);
+        const errSaved = CS.getLastSyncMeta().status === "error";
+        updateHeaderSyncDot("error");
+        const errDom = dot.classList.contains("is-error") && !dot.classList.contains("is-pending") && !dot.classList.contains("is-synced") && dot.dataset.syncStatus === "error";
+        updateHeaderSyncDot("synced");
+        const syncDom = dot.classList.contains("is-synced") && !dot.classList.contains("is-error") && dot.style.background === "";
+        updateHeaderSyncDot("pending");
+        const pendDom = dot.classList.contains("is-pending") && !dot.classList.contains("is-error");
+        return errSaved && errDom && syncDom && pendDom;
+      } finally {
+        CS.setLastSyncMeta(prevMeta.status, prevMeta.tsMs || Date.now());
+        updateHeaderSyncDot();
+      }
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

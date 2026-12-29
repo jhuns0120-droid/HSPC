@@ -143,6 +143,367 @@ window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, target
   };
 };
 
+// Bio-Twin 2027 (v10.2) defaults, physiological guardrails, and pure config resolver
+window.HSPC.BIO_TWIN_DEFAULTS = Object.freeze({
+  alphaNeat: 1.36,
+  thetaProtein: 0.30,
+  thetaSleep: 0.22,
+  thetaCatabolic: 0.10,
+  cForbesKg: 10.4,
+  kappaSmm: 0.56912,
+  sigmaVMuscleKg: 0.20,
+  sigmaVFatKg: 0.20,
+  maxWeeklySmmGainKg: 0.0875,
+  maxWeeklyFatLossKg: 0.75,
+  minFatPct: 10.0,
+  windowDays: 21,
+  onlineUnlockAt: 6,
+  segmental21Mode: "baseline_prior_locked"
+});
+
+window.HSPC.BIO_TWIN_BOUNDS = Object.freeze({
+  alphaNeat: Object.freeze([1.20, 1.55]),
+  thetaProtein: Object.freeze([0.05, 0.80]),
+  thetaSleep: Object.freeze([0.05, 0.60]),
+  thetaCatabolic: Object.freeze([0.02, 0.35]),
+  cForbesKg: Object.freeze([8.0, 14.0]),
+  kappaSmm: Object.freeze([0.50, 0.62]),
+  sigmaVMuscleKg: Object.freeze([0.10, 0.50]),
+  sigmaVFatKg: Object.freeze([0.10, 0.50]),
+  maxWeeklySmmGainKg: Object.freeze([0.02, 0.0875]),
+  maxWeeklyFatLossKg: Object.freeze([0.20, 0.75]),
+  minFatPct: Object.freeze([10.0, 25.0])
+});
+
+window.HSPC.resolveBioTwinConfig = function resolveBioTwinConfig(logs, userMeta) {
+  const DEFAULTS = window.HSPC.BIO_TWIN_DEFAULTS;
+  const BOUNDS = window.HSPC.BIO_TWIN_BOUNDS;
+
+  const toFiniteNum = (v) => {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const safeDiv = (num, den, fallback) => {
+    if (!Number.isFinite(num) || !Number.isFinite(den) || Math.abs(den) < 1e-9) return fallback;
+    return num / den;
+  };
+  const clampParam = (val, bounds, fallback) => {
+    if (!Number.isFinite(val)) return fallback;
+    return Math.min(bounds[1], Math.max(bounds[0], val));
+  };
+  const round5 = (v) => Number(Number(v).toFixed(5));
+  const parseIsoDay = (str) => {
+    if (typeof str !== "string") return null;
+    const trimmed = str.trim();
+    const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const ms = Date.UTC(y, mo - 1, d);
+    const dt = new Date(ms);
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+    return Math.floor(ms / 86400000);
+  };
+  const formatIsoDay = (dayNum) => {
+    const dt = new Date(dayNum * 86400000);
+    const y = dt.getUTCFullYear();
+    const mo = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(dt.getUTCDate()).padStart(2, "0");
+    return `${y}-${mo}-${d}`;
+  };
+
+  // Defense 1: missing/invalid inputs
+  const rawList = Array.isArray(logs)
+    ? logs
+    : (logs && typeof logs === "object" && Array.isArray(logs.dailyRecords) ? logs.dailyRecords : []);
+  const meta = userMeta && typeof userMeta === "object" && !Array.isArray(userMeta) ? userMeta : {};
+
+  // Defense 2: safe positive targets to prevent divide-by-zero
+  const rawTargetKcal = toFiniteNum(meta.targetKcal);
+  const rawTargetProt = toFiniteNum(meta.targetProteinG);
+  const rawTargetVol = toFiniteNum(meta.targetWeeklyVolumeKg);
+  const rawTargetWo = toFiniteNum(meta.targetWorkouts);
+  const targetKcal = clampParam(rawTargetKcal !== null && rawTargetKcal > 0 ? rawTargetKcal : NaN, [1500, 4500], 2550);
+  const targetProteinG = clampParam(rawTargetProt !== null && rawTargetProt > 0 ? rawTargetProt : NaN, [80, 260], 138);
+  const targetWeeklyVolumeKg = clampParam(rawTargetVol !== null && rawTargetVol > 0 ? rawTargetVol : NaN, [5000, 150000], 54000);
+  const targetWorkouts = Math.round(clampParam(rawTargetWo !== null && rawTargetWo > 0 ? rawTargetWo : NaN, [1, 7], 5));
+
+  // Defense 4: field sanitization helper
+  const sanitizeRecord = (r, dayNum) => {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    const hc = r.actuals && typeof r.actuals.healthcare === "object" && r.actuals.healthcare ? r.actuals.healthcare : {};
+    const inf = r.actuals && typeof r.actuals.infra === "object" && r.actuals.infra ? r.actuals.infra : {};
+    const ib = hc.inbodyW1 && typeof hc.inbodyW1 === "object" ? hc.inbodyW1 : {};
+
+    const wRaw = toFiniteNum(hc.weightKg !== undefined ? hc.weightKg : r.weightKg);
+    const weightKg = wRaw !== null && wRaw >= 25 && wRaw <= 250 ? wRaw : null;
+
+    const kRaw = toFiniteNum(hc.kcal !== undefined ? hc.kcal : r.kcal);
+    const kcal = kRaw !== null && kRaw >= 200 && kRaw <= 12000 ? kRaw : null;
+
+    const pRaw = toFiniteNum(hc.proteinG !== undefined ? hc.proteinG : r.proteinG);
+    const proteinG = pRaw !== null && pRaw >= 0 && pRaw <= 500 ? pRaw : null;
+
+    const vCandidate = hc.volumeKg !== undefined ? hc.volumeKg : (r.volumeKg !== undefined ? r.volumeKg : r.totalVolumeKg);
+    const vRaw = toFiniteNum(vCandidate);
+    const volumeKg = vRaw !== null && vRaw >= 0 && vRaw <= 500000 ? vRaw : null;
+
+    const smRaw = toFiniteNum(inf.totalSleepMinutes !== undefined ? inf.totalSleepMinutes : r.totalSleepMinutes);
+    const shRaw = smRaw !== null ? safeDiv(smRaw, 60, null) : toFiniteNum(r.sleepHours);
+    const sleepHours = shRaw !== null && shRaw >= 0.5 && shRaw <= 18 ? shRaw : null;
+
+    const regRaw = toFiniteNum(inf.regularityScore !== undefined ? inf.regularityScore : r.regularityScore);
+    const regularityScore = regRaw !== null && regRaw >= 0 && regRaw <= 100 ? regRaw : null;
+
+    const musRaw = toFiniteNum(r.muscleKg !== undefined ? r.muscleKg : ib.muscleKg);
+    const muscleKg = musRaw !== null && musRaw >= 10 && musRaw <= 90 ? musRaw : null;
+
+    const ffmRaw = toFiniteNum(r.ffmKg);
+    const ffmKg = ffmRaw !== null && ffmRaw >= 20 && ffmRaw <= 150 ? ffmRaw : null;
+
+    const smiRaw = toFiniteNum(r.smi);
+    const smi = smiRaw !== null && smiRaw >= 3 && smiRaw <= 18 ? smiRaw : null;
+
+    const sfRaw = toFiniteNum(r.segFatTR);
+    const segFatTR = sfRaw !== null && sfRaw >= 0.5 && sfRaw <= 60 ? sfRaw : null;
+
+    const isValid =
+      weightKg !== null ||
+      (kcal !== null && proteinG !== null) ||
+      (volumeKg !== null && volumeKg > 0) ||
+      (smi !== null && segFatTR !== null && ffmKg !== null);
+    if (!isValid) return null;
+
+    return {
+      dayNum,
+      date: dayNum !== null ? formatIsoDay(dayNum) : null,
+      weightKg,
+      kcal,
+      proteinG,
+      volumeKg,
+      sleepHours,
+      regularityScore,
+      muscleKg,
+      ffmKg,
+      smi,
+      segFatTR
+    };
+  };
+
+  // Defense 3: 21-day rolling window and duplicate-date deduplication
+  const hasAnyDateProp = rawList.some((r) => r && typeof r === "object" && Object.prototype.hasOwnProperty.call(r, "date"));
+  let asOfDay = parseIsoDay(meta.asOfDate || meta.referenceDate || meta.targetDate);
+  if (asOfDay === null && hasAnyDateProp) {
+    let maxDay = -Infinity;
+    for (let i = 0; i < rawList.length; i++) {
+      const r = rawList[i];
+      if (!r || typeof r !== "object") continue;
+      const dn = parseIsoDay(r.date);
+      if (dn !== null && dn > maxDay) maxDay = dn;
+    }
+    if (Number.isFinite(maxDay)) asOfDay = maxDay;
+  }
+  if (asOfDay === null) {
+    const todayStr = window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : new Date().toISOString().slice(0, 10);
+    asOfDay = parseIsoDay(todayStr);
+    if (asOfDay === null) asOfDay = Math.floor(Date.now() / 86400000);
+  }
+  const asOfDate = formatIsoDay(asOfDay);
+
+  let validSamples = [];
+  if (hasAnyDateProp) {
+    const byDate = new Map();
+    for (let i = 0; i < rawList.length; i++) {
+      const r = rawList[i];
+      if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+      const dn = parseIsoDay(r.date);
+      if (dn === null) continue;
+      const age = asOfDay - dn;
+      if (age < 0 || age >= DEFAULTS.windowDays) continue;
+      const clean = sanitizeRecord(r, dn);
+      if (!clean) continue;
+      byDate.set(clean.date, clean);
+    }
+    validSamples = Array.from(byDate.values()).sort((a, b) => a.dayNum - b.dayNum);
+  } else {
+    const cleaned = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const clean = sanitizeRecord(rawList[i], null);
+      if (clean) cleaned.push(clean);
+    }
+    validSamples = cleaned.slice(-DEFAULTS.windowDays);
+  }
+
+  const avgOf = (arr) => (arr.length ? safeDiv(arr.reduce((s, v) => s + v, 0), arr.length, null) : null);
+  const weightEntries = validSamples.filter((s) => s.weightKg !== null);
+  const kcalVals = validSamples.map((s) => s.kcal).filter((v) => v !== null);
+  const protVals = validSamples.map((s) => s.proteinG).filter((v) => v !== null);
+  const sleepVals = validSamples.map((s) => s.sleepHours).filter((v) => v !== null);
+  const regVals = validSamples.map((s) => s.regularityScore).filter((v) => v !== null);
+  const volVals = validSamples.map((s) => s.volumeKg).filter((v) => v !== null && v > 0);
+  const kappaVals = validSamples
+    .filter((s) => s.muscleKg !== null && s.ffmKg !== null && s.ffmKg > 0)
+    .map((s) => safeDiv(s.muscleKg, s.ffmKg, null))
+    .filter((v) => v !== null && Number.isFinite(v));
+
+  const avgKcal = avgOf(kcalVals);
+  const avgProteinG = avgOf(protVals);
+  const avgSleepHours = avgOf(sleepVals);
+  const avgRegularity = avgOf(regVals);
+  const totalVolumeKg = volVals.reduce((s, v) => s + v, 0);
+  const workoutDays = volVals.length;
+  const lowProteinDays = validSamples.filter((s) => s.proteinG !== null && s.proteinG < 120).length;
+  const lowSleepDays = validSamples.filter((s) => s.sleepHours !== null && s.sleepHours < 6).length;
+
+  let weightTrendPerWeekKg = 0;
+  if (weightEntries.length >= 2) {
+    const firstW = weightEntries[0];
+    const lastW = weightEntries[weightEntries.length - 1];
+    const spanDays = (firstW.dayNum !== null && lastW.dayNum !== null)
+      ? lastW.dayNum - firstW.dayNum
+      : weightEntries.length - 1;
+    if (spanDays >= 1) {
+      weightTrendPerWeekKg = clampParam(safeDiv((lastW.weightKg - firstW.weightKg) * 7, spanDays, 0), [-1.5, 1.5], 0);
+    }
+  }
+
+  // Defense 5 & 6: threshold gate (n_21 >= 6) + extreme value clamping
+  const n_21 = validSamples.length;
+  const recalibrationActive = n_21 >= DEFAULTS.onlineUnlockAt;
+  const mode = recalibrationActive ? "online_recalibration_active" : "baseline_prior_locked";
+
+  let rawCoefs = {
+    alphaNeat: DEFAULTS.alphaNeat,
+    thetaProtein: DEFAULTS.thetaProtein,
+    thetaSleep: DEFAULTS.thetaSleep,
+    thetaCatabolic: DEFAULTS.thetaCatabolic,
+    cForbesKg: DEFAULTS.cForbesKg,
+    kappaSmm: DEFAULTS.kappaSmm,
+    sigmaVMuscleKg: DEFAULTS.sigmaVMuscleKg,
+    sigmaVFatKg: DEFAULTS.sigmaVFatKg,
+    maxWeeklySmmGainKg: DEFAULTS.maxWeeklySmmGainKg,
+    maxWeeklyFatLossKg: DEFAULTS.maxWeeklyFatLossKg,
+    minFatPct: DEFAULTS.minFatPct
+  };
+
+  if (recalibrationActive) {
+    const blend = clampParam(safeDiv(n_21 - 5, 16, 0.0625), [0.0625, 1], 0.0625);
+    const rep = meta.calibrationReport && typeof meta.calibrationReport === "object" ? meta.calibrationReport : {};
+    const repConst = rep.modelsJsPatchContract && typeof rep.modelsJsPatchContract.constants === "object"
+      ? rep.modelsJsPatchContract.constants
+      : {};
+    const repT1 = rep.tier1_longTerm && typeof rep.tier1_longTerm === "object" ? rep.tier1_longTerm : {};
+
+    const expectedDelta = avgKcal !== null ? safeDiv((avgKcal - targetKcal) * 7, 7700, 0) : 0;
+    const repAlpha = toFiniteNum(repConst.alphaNeat);
+    const alphaTarget = repAlpha !== null
+      ? clampParam(repAlpha, BOUNDS.alphaNeat, DEFAULTS.alphaNeat)
+      : DEFAULTS.alphaNeat + clampParam((expectedDelta - weightTrendPerWeekKg) * 0.25, [-0.16, 0.19], 0);
+    const alphaNeat = clampParam(DEFAULTS.alphaNeat + blend * (alphaTarget - DEFAULTS.alphaNeat), BOUNDS.alphaNeat, DEFAULTS.alphaNeat);
+
+    const protRatio = safeDiv(avgProteinG !== null ? avgProteinG : targetProteinG, targetProteinG, 1);
+    const protBase = clampParam(toFiniteNum(repConst.thetaProtein), BOUNDS.thetaProtein, DEFAULTS.thetaProtein);
+    const thetaProtein = clampParam(protBase + blend * clampParam((protRatio - 1) * 0.18, [-0.12, 0.15], 0), BOUNDS.thetaProtein, DEFAULTS.thetaProtein);
+
+    const sleepRatio = safeDiv(avgSleepHours !== null ? avgSleepHours : 7.5, 7.5, 1);
+    const sleepBase = clampParam(toFiniteNum(repConst.thetaSleep), BOUNDS.thetaSleep, DEFAULTS.thetaSleep);
+    const thetaSleep = clampParam(sleepBase + blend * clampParam((1 - sleepRatio) * 0.18, [-0.08, 0.16], 0), BOUNDS.thetaSleep, DEFAULTS.thetaSleep);
+
+    const catRatio = safeDiv(lowProteinDays + lowSleepDays, Math.max(1, n_21), 0);
+    const catBase = clampParam(toFiniteNum(repConst.thetaCatabolic), BOUNDS.thetaCatabolic, DEFAULTS.thetaCatabolic);
+    const thetaCatabolic = clampParam(catBase + blend * clampParam(catRatio * 0.12, [0, 0.15], 0), BOUNDS.thetaCatabolic, DEFAULTS.thetaCatabolic);
+
+    const cForbesAnchor = clampParam(toFiniteNum(repConst.cForbesKg), BOUNDS.cForbesKg, DEFAULTS.cForbesKg);
+    const cForbesKg = clampParam(DEFAULTS.cForbesKg + blend * (cForbesAnchor - DEFAULTS.cForbesKg), BOUNDS.cForbesKg, DEFAULTS.cForbesKg);
+
+    const kappaPrior = clampParam(toFiniteNum(repConst.kappaSmm), BOUNDS.kappaSmm, DEFAULTS.kappaSmm);
+    const kappaEmpirical = kappaVals.length ? avgOf(kappaVals) : kappaPrior;
+    const kappaSmm = clampParam(DEFAULTS.kappaSmm + blend * ((kappaEmpirical !== null ? kappaEmpirical : kappaPrior) - DEFAULTS.kappaSmm), BOUNDS.kappaSmm, DEFAULTS.kappaSmm);
+
+    const sigMusRaw = toFiniteNum(repT1.sigma_v_muscle_kg);
+    const sigFatRaw = toFiniteNum(repT1.sigma_v_fat_kg);
+    const sigmaVMuscleKg = clampParam(sigMusRaw !== null ? sigMusRaw : DEFAULTS.sigmaVMuscleKg - 0.03 * blend, BOUNDS.sigmaVMuscleKg, DEFAULTS.sigmaVMuscleKg);
+    const sigmaVFatKg = clampParam(sigFatRaw !== null ? sigFatRaw : DEFAULTS.sigmaVFatKg - 0.03 * blend, BOUNDS.sigmaVFatKg, DEFAULTS.sigmaVFatKg);
+
+    const maxWeeklySmmGainKg = clampParam(toFiniteNum(repConst.maxWeeklySmmGainKg), BOUNDS.maxWeeklySmmGainKg, DEFAULTS.maxWeeklySmmGainKg);
+    const maxWeeklyFatLossKg = clampParam(toFiniteNum(repConst.maxWeeklyFatLossKg), BOUNDS.maxWeeklyFatLossKg, DEFAULTS.maxWeeklyFatLossKg);
+    const minFatPct = Math.max(10.0, clampParam(toFiniteNum(repConst.minFatPct), BOUNDS.minFatPct, DEFAULTS.minFatPct));
+
+    rawCoefs = {
+      alphaNeat,
+      thetaProtein,
+      thetaSleep,
+      thetaCatabolic,
+      cForbesKg,
+      kappaSmm,
+      sigmaVMuscleKg,
+      sigmaVFatKg,
+      maxWeeklySmmGainKg,
+      maxWeeklyFatLossKg,
+      minFatPct
+    };
+  }
+
+  const coefficients = Object.freeze({
+    alphaNeat: round5(rawCoefs.alphaNeat),
+    thetaProtein: round5(rawCoefs.thetaProtein),
+    thetaSleep: round5(rawCoefs.thetaSleep),
+    thetaCatabolic: round5(rawCoefs.thetaCatabolic),
+    cForbesKg: round5(rawCoefs.cForbesKg),
+    kappaSmm: round5(rawCoefs.kappaSmm),
+    sigmaVMuscleKg: round5(rawCoefs.sigmaVMuscleKg),
+    sigmaVFatKg: round5(rawCoefs.sigmaVFatKg),
+    maxWeeklySmmGainKg: round5(Math.min(0.0875, rawCoefs.maxWeeklySmmGainKg)),
+    maxWeeklyFatLossKg: round5(Math.min(0.75, rawCoefs.maxWeeklyFatLossKg)),
+    minFatPct: round5(Math.max(10.0, rawCoefs.minFatPct))
+  });
+
+  const rollingStats = Object.freeze({
+    asOfDate,
+    windowDays: DEFAULTS.windowDays,
+    avgKcal: avgKcal !== null ? Math.round(avgKcal) : null,
+    avgProteinG: avgProteinG !== null ? round5(avgProteinG) : null,
+    avgSleepHours: avgSleepHours !== null ? Number(avgSleepHours.toFixed(2)) : null,
+    avgRegularity: avgRegularity !== null ? Math.round(avgRegularity) : null,
+    workoutDays,
+    totalVolumeKg: Math.round(totalVolumeKg),
+    lowProteinDays,
+    lowSleepDays,
+    weightCount: weightEntries.length,
+    weightTrendPerWeekKg: Number(weightTrendPerWeekKg.toFixed(3)),
+    targetKcal: Math.round(targetKcal),
+    targetProteinG: Math.round(targetProteinG),
+    targetWeeklyVolumeKg: Math.round(targetWeeklyVolumeKg),
+    targetWorkouts
+  });
+
+  return Object.freeze({
+    n_21,
+    n21: n_21,
+    windowDays: DEFAULTS.windowDays,
+    onlineUnlockAt: DEFAULTS.onlineUnlockAt,
+    recalibrationActive,
+    onlineRecalibration: recalibrationActive,
+    mode,
+    segmental21Mode: mode,
+    alphaNeat: coefficients.alphaNeat,
+    thetaProtein: coefficients.thetaProtein,
+    thetaSleep: coefficients.thetaSleep,
+    thetaCatabolic: coefficients.thetaCatabolic,
+    cForbesKg: coefficients.cForbesKg,
+    kappaSmm: coefficients.kappaSmm,
+    sigmaVMuscleKg: coefficients.sigmaVMuscleKg,
+    sigmaVFatKg: coefficients.sigmaVFatKg,
+    maxWeeklySmmGainKg: coefficients.maxWeeklySmmGainKg,
+    maxWeeklyFatLossKg: coefficients.maxWeeklyFatLossKg,
+    minFatPct: coefficients.minFatPct,
+    coefficients,
+    rollingStats
+  });
+};
+
 window.HSPC.safeStorageSet = function safeStorageSet(key, valStr, onPrune) {
   try {
     localStorage.setItem(key, valStr);

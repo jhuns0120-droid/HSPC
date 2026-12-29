@@ -365,8 +365,12 @@ window.HSPC.MandalaRules = (function () {
     out["p2-0"] = mk("p2-0", Math.min(1, dynDone / 15) * 60 + dynSrs.ratio * 40, "역학 15단원 60% + SRS 건강도 40%", `${dynDone}/15단원 · SRS ${Math.round(dynSrs.ratio * 100)}%`, "15단원 · SRS 80%+", "기상역학 단권화 회독 및 복습 유지", "study.progress / srs", itemById.get("p2-0"));
 
     const fcstDone = countUnitsCompleted(st.progress, "sn-fcst-");
-    const synCount = st.mockLogs.filter((m) => m && String(m.type || m.label || "").includes("Synoptic")).length;
-    out["p2-1"] = mk("p2-1", Math.min(1, fcstDone / 21) * 60 + Math.min(1, synCount / 10) * 40, "일기분석 21단원 60% + Synoptic_5 40%", `${fcstDone}/21단원 · 작도 ${synCount}/10회`, "21단원 · 10회", "일기분석 21단원 및 일기도 작도 훈련", "study.progress / mockLogs", itemById.get("p2-1"));
+    const allSolvedMet = Array.from(new Set([...(Array.isArray(state?.study?.solvedPastIds) ? state.study.solvedPastIds : []), ...st.solvedMetIds]));
+    const rubScoresMap = (state && state.study && state.study.essayRubricScores && typeof state.study.essayRubricScores === "object") ? state.study.essayRubricScores : {};
+    const w5Solved = allSolvedMet.filter((id) => /-5W-/i.test(String(id))).length;
+    const w5RubVals = Object.entries(rubScoresMap).filter(([k, v]) => /-5W-/i.test(String(k)) && v && Number.isFinite(Number(v.score))).map(([, v]) => Number(v.score));
+    const w5RubAvg = w5RubVals.length ? (w5RubVals.reduce((s, x) => s + x, 0) / w5RubVals.length) : 0;
+    out["p2-1"] = mk("p2-1", Math.min(1, fcstDone / 21) * 60 + Math.min(1, w5Solved / 60) * 25 + Math.min(1, w5RubAvg / 3.0) * 15, "일기분석 21단원 60% + M2 5W(60문항) 25% + 루브릭3.0 15%", `${fcstDone}/21단원 · 5W ${w5Solved}/60${w5RubVals.length ? ` · 루브릭 ${w5RubAvg.toFixed(1)}` : ""}`, "21단원 · 5W 60문항 · 3.0+", "일기분석 21단원 및 level5_M2 5W(60문항) 풀이·루브릭 진척", "study.progress / solvedPastIds / essayRubricScores", itemById.get("p2-1"));
 
     const physDone = countUnitsCompleted(st.progress, "sn-phys-");
     const physSrs = getSrsHealth(st.srs, "sn-phys-");
@@ -379,10 +383,13 @@ window.HSPC.MandalaRules = (function () {
 
     const met7 = st.solvedMetIds.filter((id) => String(id).includes("-7-")).length;
     const met9 = st.solvedMetIds.filter((id) => String(id).includes("-9-")).length;
-    const metT = st.solvedMetIds.filter((id) => String(id).includes("-t-")).length;
+    const metT = allSolvedMet.filter((id) => /-(TD|TW|TP|TA|T)-/i.test(String(id))).length;
+    const tRubVals = Object.entries(rubScoresMap).filter(([k, v]) => /-(TD|TW|TP|TA|T)-/i.test(String(k)) && v && Number.isFinite(Number(v.score))).map(([, v]) => Number(v.score));
+    const tRubAvg = tRubVals.length ? (tRubVals.reduce((s, x) => s + x, 0) / tRubVals.length) : 0;
+    const tTarget = Math.ceil(157 * 0.8);
     out["p2-4"] = mk("p2-4", (met7 / (555 * 0.9)) * 100, "7급 소거문항 / (555×0.9)", `${met7}/555문항`, "≥90% (500문항+)", "7급 기상직 기출 소거율", "study.solvedMetIds", itemById.get("p2-4"));
     out["p2-5"] = mk("p2-5", (met9 / (680 * 0.7)) * 100, "9급 취약드릴 / (680×0.7)", `${met9}/680문항`, "≥70% (476문항+)", "9급 기상직 기출 풀이율", "study.solvedMetIds", itemById.get("p2-5"));
-    out["p2-6"] = mk("p2-6", metT > 0 ? Math.min(100, (metT / 80) * 100) : 0, "임용 TD/TW/TP 80% + 루브릭 3.0", metT > 0 ? `${metT}문항 완료` : "DB 적재 대기 (2월 말 예정)", "≥80% · 루브릭 3.0", "임용 기출 분석 (2월 말 DB 적재 후 자동 활성화)", "study.solvedMetIds", itemById.get("p2-6"));
+    out["p2-6"] = mk("p2-6", Math.min(1, metT / tTarget) * 75 + Math.min(1, tRubAvg / 3.0) * 25, "임용 157문항(80%) 75% + 루브릭 3.0 25%", `${metT}/157문항${tRubVals.length ? ` · 루브릭 ${tRubAvg.toFixed(1)}` : ""}`, `${tTarget}/157문항(80%) · 3.0+`, "임용 대기과학 157문항(TD·TW·TP·TA) 실측 풀이 및 루브릭", "study.solvedPastIds / essayRubricScores", itemById.get("p2-6"));
 
     const allSrs = getSrsHealth(st.srs, "");
     const overdueBonus = allSrs.total > 0 && allSrs.overdue14 === 0 ? 50 : Math.max(0, 50 - allSrs.overdue14 * 5);
