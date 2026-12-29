@@ -22,6 +22,8 @@ window.HSPC.StudyController = (function () {
   let constLatestPromise = null;
   let constLatestLoaded = false;
   let constLatestSource = "fallback";
+  let snCLatest50Promise = null;
+  let snCLatest50Cache = [];
   let activePsatDrillTag = null;
   let dynChapterFilter = "ALL";
   let fcstChapterFilter = "ALL";
@@ -120,6 +122,7 @@ window.HSPC.StudyController = (function () {
     state.study.psatLogs = Array.isArray(state.study.psatLogs) ? state.study.psatLogs : [];
     state.study.mockLogs = Array.isArray(state.study.mockLogs) ? state.study.mockLogs : [];
     state.study.offlineChecks = Array.isArray(state.study.offlineChecks) ? state.study.offlineChecks : [];
+    state.study.essayRubricScores = (state.study.essayRubricScores && typeof state.study.essayRubricScores === "object") ? state.study.essayRubricScores : {};
     const today = window.HSPC.getTodayLocalStr();
     if (state.study.lastStudyDate && state.study.lastStudyDate !== today) {
       state.study.todayXp = 0;
@@ -390,6 +393,121 @@ window.HSPC.StudyController = (function () {
         return false;
       });
     return constLatestPromise;
+  }
+
+  // Batch 4 Track 3-1: sn_c_latest.json (50문항) 로더 + 「오늘의 3분 오답·최신판례 10문항」 큐
+  function ensureSnCLatest50Loaded() {
+    if (snCLatest50Cache.length > 0) return Promise.resolve(snCLatest50Cache);
+    if (snCLatest50Promise) return snCLatest50Promise;
+    snCLatest50Promise = fetch("./data/sn_c_latest.json?v=10.1.3")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+      .then((arr) => {
+        if (Array.isArray(arr) && arr.length) {
+          snCLatest50Cache = arr.map((it) => ({
+            id: it.id,
+            type: "ox",
+            topic: it.topic || "2026 최신판례",
+            q: it.question || it.q || "",
+            answer: it.answer || "O",
+            exp: it.explanation || it.exp || ""
+          }));
+        }
+        return snCLatest50Cache;
+      })
+      .catch(() => {
+        snCLatest50Promise = null;
+        return [];
+      });
+    return snCLatest50Promise;
+  }
+
+  function resolveQuestionById(qid, state) {
+    const st = ensureStudyState(state);
+    const units = [...(window.HSPC.STUDY_UNITS || []), ...(st.remedialSteps || [])];
+    for (const u of units) {
+      const hit = getUnitQuestions(u, state).find((q) => q && q.id === qid);
+      if (hit) return Object.assign({}, hit);
+    }
+    const cHit = (window.HSPC.CONST_PAST_DB || []).find((x) => x && x.id === qid);
+    if (cHit) return Object.assign({ isConstDb: true, displayCode: formatConstCode(cHit) }, cHit);
+    const mHit = (window.HSPC.METEOROLOGY_PAST_DB || []).find((x) => x && x.id === qid);
+    if (mHit) return Object.assign({ isPastDb: true, type: "essay", q: `[${mHit.id}] ${mHit.topic}`, answer: String(mHit.kw || "") }, mHit);
+    return null;
+  }
+
+  function buildThreeMinQuickQueue(state, latest50List) {
+    const st = ensureStudyState(state);
+    const wrongIds = Array.isArray(st.wrongBank) ? st.wrongBank.slice().reverse() : [];
+    const picked = [];
+    const seen = new Set();
+    for (const wid of wrongIds) {
+      if (picked.length >= 6) break;
+      const q = resolveQuestionById(wid, state);
+      if (q && !seen.has(q.id)) {
+        picked.push(q);
+        seen.add(q.id);
+      }
+    }
+    const fallbackLatest = (() => {
+      if (Array.isArray(latest50List) && latest50List.length) return latest50List;
+      if (snCLatest50Cache.length) return snCLatest50Cache;
+      const u = (window.HSPC.STUDY_UNITS || []).find((x) => x && x.id === "sn-c-latest");
+      return u ? getUnitQuestions(u, state) : [];
+    })();
+    for (const lq of fallbackLatest) {
+      if (picked.length >= 10) break;
+      if (lq && lq.id && !seen.has(lq.id)) {
+        picked.push(Object.assign({}, lq));
+        seen.add(lq.id);
+      }
+    }
+    return picked.slice(0, 10);
+  }
+
+  function getLowRubricEssayItems(state, trackId) {
+    const st = ensureStudyState(state);
+    const scores = st.essayRubricScores || {};
+    const out = [];
+    Object.entries(scores).forEach(([id, info]) => {
+      if (!info || Number(info.score) >= 3) return;
+      if (trackId && info.track && info.track !== trackId) return;
+      const mHit = (window.HSPC.METEOROLOGY_PAST_DB || []).find((x) => x && x.id === id);
+      if (mHit) {
+        out.push(buildPastDbQuestions([mHit])[0]);
+        return;
+      }
+      const q = resolveQuestionById(id, state);
+      if (q) out.push(q);
+    });
+    return out;
+  }
+
+  function startQuickQueueSession(items, title, state) {
+    if (!Array.isArray(items) || !items.length) return;
+    stopMockTimer();
+    session = {
+      phase: "quiz",
+      unit: null,
+      clozeMode: false,
+      unitId: "__quick10__",
+      title,
+      unitWeight: Math.max(1, Math.round(items.length / 5)),
+      planMatchKeywords: ["헌법", "오답", "최신판례"],
+      queue: items.map((q) => Object.assign({}, q)),
+      idx: 0,
+      wrongQueue: [],
+      inWrongPass: false,
+      correctCnt: 0,
+      totalFirstPass: items.length,
+      combo: 0,
+      answered: false,
+      lastCorrect: false,
+      revealRecall: false,
+      essayDraft: "",
+      showNoteRef: false,
+      showNotesDrawer: false
+    };
+    renderPlayer(state);
   }
 
   // v10.1.2: PSAT 오답태그 12종(L1~S4) 취약 TOP 3 자동 집계
@@ -1175,6 +1293,23 @@ window.HSPC.StudyController = (function () {
     const Remedial = window.HSPC.StudyRemedial;
 
     const cardsHtml = [];
+    // Batch 4 Track 3-1 & 3-2: 「오늘의 3분 오답·최신판례 10문항」 + 2차 루브릭 <3.0 재도전 큐
+    const lowRubricItems = (activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys")
+      ? getLowRubricEssayItems(state, activeTrack)
+      : [];
+    const wrongCntNow = (st.wrongBank || []).length;
+    cardsHtml.push(`
+      <div class="study-quick10-bar" id="study-quick10-bar">
+        <div class="const-latest-meta">
+          <strong>3분 오답·최신판례 10문항</strong>
+          <span class="badge badge-neutral tabular">오답 ${Math.min(6, wrongCntNow)} + 판례 ${Math.max(4, 10 - Math.min(6, wrongCntNow))}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${(activeTrack === "dyn" || activeTrack === "fcst" || activeTrack === "phys") ? `<button type="button" class="btn btn-sm ${lowRubricItems.length ? "btn-energy" : ""}" id="btn-study-rubric-retry" style="height:36px;" ${lowRubricItems.length ? "" : "disabled"}>루브릭 &lt;3.0 재도전 (${lowRubricItems.length})</button>` : ""}
+          <button type="button" class="btn btn-primary btn-sm" id="btn-study-quick10" style="height:36px;">바로 시작 →</button>
+        </div>
+      </div>
+    `);
     // v10.1.2: 헌법 2026 최신판례(sn-c-latest) 지연 JSON 로더 + 바로가기 배너
     if (activeTrack === "const_r1") {
       if (!constLatestLoaded && !constLatestPromise) {
@@ -1332,6 +1467,21 @@ window.HSPC.StudyController = (function () {
 
     grid.innerHTML = cardsHtml.join("");
 
+    if ($("btn-study-quick10")) {
+      $("btn-study-quick10").addEventListener("click", async () => {
+        const list50 = await ensureSnCLatest50Loaded();
+        const queue = buildThreeMinQuickQueue(hooks.getState(), list50);
+        if (!queue.length) return alert("출제할 문항이 없습니다.");
+        startQuickQueueSession(queue, "3분 오답·최신판례 10문항", hooks.getState());
+      });
+    }
+    if ($("btn-study-rubric-retry")) {
+      $("btn-study-rubric-retry").addEventListener("click", () => {
+        const retryQs = getLowRubricEssayItems(hooks.getState(), activeTrack);
+        if (!retryQs.length) return alert("루브릭 3.0 미만 재도전 대기 문항이 없습니다.");
+        startQuickQueueSession(retryQs, "2차 루브릭 <3.0 백지 재도전", hooks.getState());
+      });
+    }
     if ($("btn-study-const-latest")) {
       $("btn-study-const-latest").addEventListener("click", () => {
         startUnitSession("sn-c-latest", hooks.getState(), "study");
@@ -1937,6 +2087,14 @@ window.HSPC.StudyController = (function () {
             const chks = Array.from(body.querySelectorAll(".study-rubric-chk"));
             const checkedCnt = chks.filter((c) => c.checked).length;
             session.diagnostics.rubricScores.push(checkedCnt);
+            const curStRub = ensureStudyState(state);
+            curStRub.essayRubricScores = curStRub.essayRubricScores || {};
+            curStRub.essayRubricScores[cur.id] = {
+              score: checkedCnt,
+              date: window.HSPC.getTodayLocalStr(),
+              track: activeTrack,
+              title: String(cur.topic || cur.q || cur.id).slice(0, 40)
+            };
             chks.forEach((c) => {
               if (!c.checked && c.parentElement) {
                 missedRubrics.push(c.parentElement.textContent.trim());
@@ -2134,5 +2292,5 @@ window.HSPC.StudyController = (function () {
     }
   }
 
-  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions, ensureConstLatestLoaded, mergeConstLatestData, computePsatWeakTop3, startPsatWeaknessDrill };
+  return { init, render, ensurePastDbEnriched, mergePastDbEnrichment, matchesSubjectTrack, buildPastDbQuestions, ensureConstLatestLoaded, mergeConstLatestData, computePsatWeakTop3, startPsatWeaknessDrill, ensureSnCLatest50Loaded, buildThreeMinQuickQueue, getLowRubricEssayItems };
 })();

@@ -483,6 +483,39 @@ window.HSPC.FinanceBoard = (function () {
       </details>`;
   }
 
+  function buildDailyActionsCard(data) {
+    const da = data && data.dailyActions && typeof data.dailyActions === "object" ? data.dailyActions : null;
+    if (!da) return "";
+    const l1 = da.line1_execute || {};
+    const l2 = da.line2_proximity || {};
+    const l3 = da.line3_cashDca || {};
+    const sess = da.session === "US_CLOSE" ? "미장 마감" : (da.session === "KR_CLOSE" ? "국장 마감" : "");
+    const l1Cls = l1.hasAction ? "is-danger" : "is-ok";
+    const l2Cls = Array.isArray(l2.alerts) && l2.alerts.length ? "is-warn" : "is-neutral";
+    const l3Cls = (isFin(l3.cashPct) && isFin(l3.cashGuardMinPct) && Number(l3.cashPct) < Number(l3.cashGuardMinPct)) ? "is-danger" : "is-ok";
+    return `
+      <div class="fb-card fb-daily-actions" id="fb-daily-actions">
+        <div class="fb-da-head">
+          <span class="fb-da-title">오늘 3줄 행동 지시</span>
+          ${sess ? `<span class="fb-pill fb-badge-cache">${sess}</span>` : ""}
+        </div>
+        <div class="fb-da-list tabular">
+          <div class="fb-da-row ${l1Cls}">
+            <span class="fb-da-tag">${l1.requiresL3 ? "L3 확인" : "실행"}</span>
+            <span class="fb-da-txt">${escapeHtml(l1.text || "오늘 매매 없음")}</span>
+          </div>
+          <div class="fb-da-row ${l2Cls}">
+            <span class="fb-da-tag">근접</span>
+            <span class="fb-da-txt">${escapeHtml(l2.text || "근접 경보(±5%): 해당 종목 없음")}</span>
+          </div>
+          <div class="fb-da-row ${l3Cls}">
+            <span class="fb-da-tag">현금·DCA</span>
+            <span class="fb-da-txt">${escapeHtml(l3.text || "-")}</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
   function buildHtml(data, meta) {
     if (!data || typeof data !== "object" || Array.isArray(data) || !data.portfolio) {
       return `
@@ -498,6 +531,7 @@ window.HSPC.FinanceBoard = (function () {
           ${renderMetaBadge(meta)}
         </div>
       </div>
+      ${buildDailyActionsCard(data)}
       ${buildCard1Portfolio(data)}
       ${buildCard2Watch(data)}
       ${buildCard3MacroScreen(data)}
@@ -513,6 +547,7 @@ window.HSPC.FinanceBoard = (function () {
   return {
     render,
     buildHtml,
+    buildDailyActionsCard,
     computeRangeBar
   };
 })();

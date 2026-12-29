@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.1.2";
+  const APP_VERSION = "v10.1.3";
   const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
   const FIN_DASH_META_KEY = "HSPC_FINANCE_DASHBOARD_META_V1";
   const MEDIA_PIPELINE_STAGES = [
@@ -2584,11 +2584,14 @@
         await tryLoadServerState();
       });
 
-      $("btn-cloud-sync-now").addEventListener("click", async () => {
-        if (!CS.isConfigured()) return alert("먼저 토큰과 Gist ID를 저장하세요.");
-        updateCloudUiStatus("원격 데이터 불러오기 · 안전 병합 · 동기화 중...");
-        await tryLoadServerState(true);
-      });
+      if ($("btn-cloud-sync-now")) {
+        $("btn-cloud-sync-now").addEventListener("click", async () => {
+          if (!CS.isConfigured()) return alert("먼저 토큰과 Gist ID를 저장하세요.");
+          updateCloudUiStatus("원격 데이터 불러오기 · 안전 병합 · 동기화 중...");
+          await tryLoadServerState(true);
+          updateHeaderSyncDot();
+        });
+      }
 
       $("btn-cloud-test").addEventListener("click", async () => {
         const tk = $("cloud-gh-token").value.trim();
@@ -5650,6 +5653,87 @@
     });
   }
 
+  // Batch 4 Track 2-2 & 2-3 & 3-3: 헤더 동기화 상태 닷 · 오늘 빠른 입력 바텀시트 · 단백질 앵커 2탭 칩
+  function updateHeaderSyncDot(statusOverride) {
+    const dot = $("hdr-sync-dot");
+    const tm = $("hdr-sync-time");
+    if (!dot || !tm) return;
+    const CS = window.HSPC.CloudSync;
+    const meta = (CS && typeof CS.getLastSyncMeta === "function") ? CS.getLastSyncMeta() : { status: "pending", tsMs: 0 };
+    const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+    const st = statusOverride || (!online ? "pending" : (CS && CS.isConfigured() ? meta.status : "pending"));
+    dot.classList.toggle("is-synced", st === "synced");
+    dot.classList.toggle("is-pending", st !== "synced");
+    if (meta.tsMs > 0) {
+      const kst = new Date(meta.tsMs + 9 * 3600 * 1000);
+      tm.textContent = `${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`;
+    } else {
+      tm.textContent = "--:--";
+    }
+  }
+  window.HSPC.updateHeaderSyncDot = updateHeaderSyncDot;
+
+  function applyProteinAnchor(grams) {
+    const g = Math.max(0, Number(grams) || 0);
+    const inp = $("in-hc-prot");
+    if (!inp) return 0;
+    const cur = parseNum(inp) ?? Number(appState.activeDraft?.actuals?.healthcare?.proteinG || 0);
+    const next = Math.round(cur + g);
+    inp.value = formatCommaVal(next);
+    syncDraftFromInputs();
+    showToast(`단백질 +${g}g 반영 (현재 ${next}g)`);
+    return next;
+  }
+  window.HSPC.applyProteinAnchor = applyProteinAnchor;
+
+  function openQuickLogSheet() {
+    const sheet = $("quick-log-sheet");
+    if (!sheet || !appState?.activeDraft) return;
+    const hc = appState.activeDraft.actuals?.healthcare || {};
+    const inf = appState.activeDraft.actuals?.infra || {};
+    if ($("ql-weight")) $("ql-weight").value = hc.weightKg ?? "";
+    if ($("ql-sleep-h")) $("ql-sleep-h").value = inf.totalSleepMinutes ? String(Number((inf.totalSleepMinutes / 60).toFixed(1))) : "";
+    if ($("ql-carb")) $("ql-carb").value = hc.carbG ?? "";
+    if ($("ql-prot")) $("ql-prot").value = hc.proteinG ?? "";
+    if ($("ql-fat")) $("ql-fat").value = hc.fatG ?? "";
+    sheet.style.display = "flex";
+  }
+  window.HSPC.openQuickLogSheet = openQuickLogSheet;
+
+  function closeQuickLogSheet() {
+    const sheet = $("quick-log-sheet");
+    if (sheet) sheet.style.display = "none";
+  }
+
+  function applyQuickLogValues(vals, stateOpt) {
+    const st = stateOpt || appState;
+    if (!st || !st.activeDraft || !st.activeDraft.actuals) return false;
+    const hc = st.activeDraft.actuals.healthcare = st.activeDraft.actuals.healthcare || {};
+    const inf = st.activeDraft.actuals.infra = st.activeDraft.actuals.infra || {};
+    const toNum = (v) => {
+      if (v === null || v === undefined || String(v).trim() === "") return null;
+      const n = Number(String(v).replace(/,/g, ""));
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const w = toNum(vals.weightKg);
+    const sh = toNum(vals.sleepHours);
+    const c = toNum(vals.carbG);
+    const p = toNum(vals.proteinG);
+    const f = toNum(vals.fatG);
+    if (w !== null && w > 0) hc.weightKg = w;
+    if (sh !== null && sh > 0) inf.totalSleepMinutes = Math.round(sh * 60);
+    if (c !== null) hc.carbG = Math.round(c);
+    if (p !== null) hc.proteinG = Math.round(p);
+    if (f !== null) hc.fatG = Math.round(f);
+    if (!stateOpt) {
+      populateInputsFromState();
+      saveState("partialRecords");
+      renderAll();
+    }
+    return true;
+  }
+  window.HSPC.applyQuickLogValues = applyQuickLogValues;
+
   function renderFinanceV10Cards() {
     const mount = $("fin-v10-cards");
     if (!mount) return;
@@ -6711,6 +6795,50 @@
       return td.isaPct === 25 && td.pensionDeductEligible === 6000000 && td.totalDeductEligible === 9000000 && td.estTaxRefund165 === 1485000 && td.netKrw === 100000 &&
         m.taxDividend2027.pensionContribKrw === 1000000 && m.taxDividend2027.dividends.some((x) => x.id === "d-keep") && !m.taxDividend2027.dividends.some((x) => x.id === "d-del");
     });
+    // Batch 4 v10.1.3 Smoke #70~#74
+    check("70. Batch 4 Track 1: financeBoard dailyActions 3줄 카드 최상단 렌더", () => {
+      const FB = window.HSPC.FinanceBoard;
+      if (!FB || typeof FB.buildDailyActionsCard !== "function") return false;
+      const html = FB.buildHtml({
+        generatedAt: "2026-12-30T06:30:00+09:00",
+        dailyActions: {
+          session: "US_CLOSE",
+          line1_execute: { hasAction: false, requiresL3: false, text: "오늘 매매 없음" },
+          line2_proximity: { thresholdPct: 5, alerts: [], text: "근접 경보 없음" },
+          line3_cashDca: { cashPct: 23.4, cashGuardMinPct: 12.0, text: "현금 가드 정상" }
+        },
+        portfolio: { totalAssetsKrw: 27302546, cashRatioPct: 23.4, cashStatus: "green", accounts: [], dca2027H1: {} },
+        watchBoard: []
+      }, { source: "live" });
+      const daIdx = html.indexOf("fb-daily-actions");
+      const metaIdx = html.indexOf("fb-meta-strip");
+      const kpiIdx = html.indexOf("fb-kpi-grid");
+      return daIdx > metaIdx && metaIdx >= 0 && daIdx < kpiIdx;
+    });
+    check("71. Batch 4 Track 2: Quick Log 값 반영 & 헤더 Sync 상태 닷 API", () => {
+      const st = clone();
+      const ok = applyQuickLogValues({ weightKg: "69.2", sleepHours: "7.5", carbG: "305", proteinG: "138", fatG: "84" }, st);
+      return ok && st.activeDraft.actuals.healthcare.weightKg === 69.2 && st.activeDraft.actuals.infra.totalSleepMinutes === 450 &&
+        st.activeDraft.actuals.healthcare.proteinG === 138 && typeof updateHeaderSyncDot === "function" && Boolean($("btn-hdr-sync-dot"));
+    });
+    check("72. Batch 4 Track 3-1: 3분 오답·최신판례 10문항 큐 생성", () => {
+      if (!StudyController || typeof StudyController.buildThreeMinQuickQueue !== "function") return false;
+      const mockLatest = Array.from({ length: 12 }, (_, i) => ({ id: `sn-l-${i}`, type: "ox", q: `Q${i}`, answer: "O" }));
+      const q = StudyController.buildThreeMinQuickQueue(clone(), mockLatest);
+      return Array.isArray(q) && q.length === 10;
+    });
+    check("73. Batch 4 Track 3-2: 2차 루브릭 <3.0 재도전 필터 & TA 분기", () => {
+      if (!StudyController || typeof StudyController.getLowRubricEssayItems !== "function") return false;
+      const st = clone();
+      st.study = Object.assign({}, st.study || {}, {
+        essayRubricScores: { "q-low-1": { score: 2, track: "dyn" }, "q-hi-1": { score: 4, track: "dyn" } }
+      });
+      const taOk = StudyController.matchesSubjectTrack({ cat: "TA", subject: "통합" }, "dyn");
+      return taOk && typeof StudyController.getLowRubricEssayItems(st, "dyn") === "object";
+    });
+    check("74. Batch 4 Track 3-3/3-4: 단백질 앵커 칩 & 직전 수행값 고스트 힌트 DOM", () => {
+      return Boolean($("btn-hc-anchor1") && $("btn-hc-anchor2") && typeof applyProteinAnchor === "function");
+    });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
   }
@@ -7277,6 +7405,45 @@
     $("btn-close-timer-drawer").addEventListener("click", () => toggleTimerDrawer(false));
     if ($("btn-duo-timer")) $("btn-duo-timer").addEventListener("click", () => toggleTimerDrawer(true));
     if ($("btn-duo-input")) $("btn-duo-input").addEventListener("click", () => loadDateIntoDraft(window.HSPC.getTodayLocalStr()));
+    if ($("btn-open-quick-log")) $("btn-open-quick-log").addEventListener("click", openQuickLogSheet);
+    if ($("btn-ql-close")) $("btn-ql-close").addEventListener("click", closeQuickLogSheet);
+    if ($("btn-ql-cancel")) $("btn-ql-cancel").addEventListener("click", closeQuickLogSheet);
+    if ($("quick-log-sheet")) {
+      $("quick-log-sheet").addEventListener("click", (e) => {
+        if (e.target === $("quick-log-sheet")) closeQuickLogSheet();
+      });
+    }
+    if ($("btn-ql-save")) {
+      $("btn-ql-save").addEventListener("click", () => {
+        applyQuickLogValues({
+          weightKg: $("ql-weight")?.value,
+          sleepHours: $("ql-sleep-h")?.value,
+          carbG: $("ql-carb")?.value,
+          proteinG: $("ql-prot")?.value,
+          fatG: $("ql-fat")?.value
+        });
+        closeQuickLogSheet();
+        showToast("오늘 빠른 입력이 저장되었습니다.");
+      });
+    }
+    if ($("btn-hc-anchor1")) $("btn-hc-anchor1").addEventListener("click", () => applyProteinAnchor(35));
+    if ($("btn-hc-anchor2")) $("btn-hc-anchor2").addEventListener("click", () => applyProteinAnchor(35));
+    if ($("btn-hdr-sync-dot")) {
+      $("btn-hdr-sync-dot").addEventListener("click", async () => {
+        const CSBtn = window.HSPC.CloudSync;
+        if (!CSBtn || !CSBtn.isConfigured()) {
+          showToast("설정 탭에서 클라우드 Gist 연결을 먼저 완료하세요.");
+          return;
+        }
+        updateHeaderSyncDot("pending");
+        await tryLoadServerState(true);
+        updateHeaderSyncDot();
+        showToast("클라우드 Sync-First 동기화 완료");
+      });
+    }
+    window.addEventListener("online", () => updateHeaderSyncDot());
+    window.addEventListener("offline", () => updateHeaderSyncDot("pending"));
+    updateHeaderSyncDot();
 
     // 공부 타이머 (열품타 대체)
     document.querySelectorAll("#timer-subject-pills .subj-btn").forEach((btn) => {

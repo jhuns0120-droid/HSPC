@@ -13,7 +13,35 @@ window.HSPC.CloudSync = (function () {
   const HANDOFFS_FILENAME = "handoffs.json";
   const AGENT_COLUMNS_FILENAME = "agent_columns.json";
   const FINANCE_DASHBOARD_FILENAME = "finance_dashboard.json";
+  const SYNC_META_KEY = "HSPC_SYNC_DOT_META_V1";
   const API_BASE = "https://api.github.com/gists";
+
+  function getLastSyncMeta() {
+    try {
+      const raw = localStorage.getItem(SYNC_META_KEY);
+      if (!raw) return { status: "pending", tsMs: 0 };
+      const parsed = JSON.parse(raw);
+      return {
+        status: parsed?.status === "synced" ? "synced" : "pending",
+        tsMs: Number(parsed?.tsMs || 0)
+      };
+    } catch (_) {
+      return { status: "pending", tsMs: 0 };
+    }
+  }
+
+  function setLastSyncMeta(status, tsMs) {
+    const meta = {
+      status: status === "synced" ? "synced" : "pending",
+      tsMs: Number(tsMs || Date.now())
+    };
+    try {
+      const serialized = JSON.stringify(meta);
+      if (window.HSPC && window.HSPC.safeStorageSet) window.HSPC.safeStorageSet(SYNC_META_KEY, serialized);
+      else localStorage.setItem(SYNC_META_KEY, serialized);
+    } catch (_) {}
+    return meta;
+  }
 
   function loadConfig() {
     try {
@@ -106,8 +134,12 @@ window.HSPC.CloudSync = (function () {
       headers: authHeaders(token),
       cache: "no-store"
     });
-    if (!res.ok) throw new Error(`클라우드 불러오기 실패 (HTTP ${res.status})`);
+    if (!res.ok) {
+      setLastSyncMeta("error", Date.now());
+      throw new Error(`클라우드 불러오기 실패 (HTTP ${res.status})`);
+    }
     const data = await res.json();
+    setLastSyncMeta("synced", Date.now());
     const files = data?.files || {};
     const [state, approvals, agentStatus, handoffs, rawColumns, rawFinDash] = await Promise.all([
       readGistFileJson(files, GIST_FILENAME),
@@ -155,7 +187,11 @@ window.HSPC.CloudSync = (function () {
     };
     if (opts && opts.keepalive && byteLen < 60000) fetchOpts.keepalive = true;
     const res = await fetch(`${API_BASE}/${encodeURIComponent(gistId)}`, fetchOpts);
-    if (!res.ok) throw new Error(`클라우드 저장 실패 (HTTP ${res.status})`);
+    if (!res.ok) {
+      setLastSyncMeta("error", Date.now());
+      throw new Error(`클라우드 저장 실패 (HTTP ${res.status})`);
+    }
+    setLastSyncMeta("synced", Date.now());
     return true;
   }
 
@@ -258,6 +294,8 @@ window.HSPC.CloudSync = (function () {
     saveConfig,
     clearConfig,
     isConfigured,
+    getLastSyncMeta,
+    setLastSyncMeta,
     createPrivateGist,
     pullBundle,
     pullState,

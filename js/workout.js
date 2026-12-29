@@ -422,6 +422,8 @@ window.HSPC.WorkoutController = (function () {
         return {
           setType: t.setType || "N",
           targetReps: t.targetReps || "",
+          prevWeightKg: prevSet ? Number(prevSet.weightKg) || 0 : 0,
+          prevReps: prevSet ? Number(prevSet.reps) || 0 : 0,
           weightKg: prevSet ? Number(prevSet.weightKg) || 0 : (Number(t.weightKg) || 0),
           reps: prevSet ? Number(prevSet.reps) || 0 : (Number(t.reps) || 0),
           done: false
@@ -1506,6 +1508,7 @@ window.HSPC.WorkoutController = (function () {
       return `<button type="button" class="wo-seg-bar-item ${idx === ui.activeExIdx ? "is-current" : ""} ${done ? "is-done" : ""}" data-wo-sel-ex="${idx}" title="${idx + 1}. ${escapeHtml(item.name)}"></button>`;
     }).join("");
 
+    const histFallback = getLastExerciseRecord(wo, ex.name);
     const setsHtml = ex.sets.map((s, sIdx) => {
       const isCurrentRow = sIdx === nextUndoneIdx;
       const setTypeUpper = String(s.setType || "").toUpperCase();
@@ -1513,11 +1516,15 @@ window.HSPC.WorkoutController = (function () {
         ? `<span class="wo-type-badge is-top">TOP</span>`
         : (setTypeUpper === "BO" ? `<span class="wo-type-badge is-bo">BO</span>` : "");
       const setLabel = `${sIdx + 1}`;
+      const fbSet = histFallback && histFallback.sets && histFallback.sets[sIdx] ? histFallback.sets[sIdx] : null;
+      const prevW = Number(s.prevWeightKg || (fbSet ? fbSet.weightKg : 0) || 0);
+      const prevR = Number(s.prevReps || (fbSet ? fbSet.reps : 0) || 0);
+      const ghostTxt = (prevW > 0 && prevR > 0) ? `${prevW}×${prevR}` : "";
       return `
         <div class="wo-set-row ${isCurrentRow ? "is-current-set" : ""} ${s.done ? "is-done-set" : ""}">
-          <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}${typeChip}</span>
-          <input type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="kg" />
-          <input type="text" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="회" />
+          <span class="wo-set-col-idx tabular" title="${escapeHtml(s.targetReps || "")}">${setLabel}${typeChip}${ghostTxt ? `<small class="wo-ghost-prev">${ghostTxt}</small>` : ""}</span>
+          <input type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-kg="${sIdx}" value="${s.weightKg || ""}" placeholder="${prevW > 0 ? String(prevW) : "kg"}" />
+          <input type="text" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" data-1p-ignore="true" class="wo-set-input wo-num-input tabular" data-wo-reps="${sIdx}" value="${s.reps || ""}" placeholder="${prevR > 0 ? String(prevR) : "회"}" />
           <button type="button" class="wo-check-btn ${s.done ? "is-checked" : ""}" data-wo-toggle-set="${sIdx}" title="세트 완료">✓</button>
           <button type="button" class="wo-trash-btn" data-wo-del-set="${sIdx}" title="세트 삭제">🗑</button>
         </div>

@@ -9216,3 +9216,191 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
     order: 3;
   }
 }
+
+/* Batch 4 v10.1.3: dailyActions, Header Sync Dot, Quick Log Sheet, Protein Anchors, Workout Ghost Hint, Study Quick10 */
+.fb-daily-actions {
+  border-color: #e5bcc6;
+  background: #fdfafb;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.fb-da-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.fb-da-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.fb-da-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fb-da-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+  word-break: keep-all;
+}
+.fb-da-row.is-ok { border-color: #a7f3d0; background: #f0fdf7; }
+.fb-da-row.is-warn { border-color: #fde68a; background: #fffbeb; }
+.fb-da-row.is-danger { border-color: #f4b8c3; background: #fdf2f4; }
+.fb-da-tag {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e2e8f0;
+  color: #0f172a;
+  white-space: nowrap;
+}
+.fb-da-row.is-ok .fb-da-tag { background: #065f46; color: #ffffff; }
+.fb-da-row.is-warn .fb-da-tag { background: #b45309; color: #ffffff; }
+.fb-da-row.is-danger .fb-da-tag { background: #8c0027; color: #ffffff; }
+.fb-da-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #1e293b;
+}
+.sync-dot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s ease;
+}
+.sync-dot-btn:active { transform: scale(0.96); }
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+.sync-dot.is-synced { background: #10b981; }
+.sync-dot.is-pending { background: #f59e0b; }
+.ql-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.ql-sheet {
+  width: 100%;
+  max-width: 480px;
+  background: #ffffff;
+  border-radius: 16px 16px 0 0;
+  padding: 12px 16px 20px;
+  box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.16);
+  box-sizing: border-box;
+}
+.ql-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  margin: 0 auto 10px;
+}
+.ql-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 15px;
+  color: #0f172a;
+}
+.ql-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ql-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  min-width: 0;
+}
+.ql-grid input {
+  height: 40px;
+  width: 100%;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+.ql-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.hc-anchor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.hc-anchor-chip {
+  flex: 1 1 130px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #e5bcc6;
+  background: #fdf2f4;
+  color: #8c0027;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s ease;
+}
+.hc-anchor-chip:active { transform: scale(0.96); }
+.wo-ghost-prev {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.1;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.study-quick10-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  box-sizing: border-box;
+  min-width: 0;
+}
