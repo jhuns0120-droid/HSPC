@@ -270,7 +270,17 @@ window.HSPC.WorkoutController = (function () {
 
   function ensureWorkoutState(state) {
     if (!state.workout || !Array.isArray(state.workout.routines) || !state.workout.routines.length) {
-      state.workout = window.HSPC.createDefaultWorkoutState();
+      const prev = state.workout && typeof state.workout === "object" ? state.workout : null;
+      const def = window.HSPC.createDefaultWorkoutState();
+      if (prev) {
+        if (Array.isArray(prev.history) && prev.history.length) def.history = prev.history;
+        if (Array.isArray(prev.restDays) && prev.restDays.length) def.restDays = prev.restDays;
+        if (typeof prev.syncSameValueSets === "boolean") def.syncSameValueSets = prev.syncSameValueSets;
+        if (Number.isFinite(Number(prev.syncSameValueSetsUpdatedAt))) def.syncSameValueSetsUpdatedAt = Number(prev.syncSameValueSetsUpdatedAt);
+        if (typeof prev.ntfyTopic === "string") def.ntfyTopic = prev.ntfyTopic;
+        if (typeof prev.restSoundPreset === "string") def.restSoundPreset = prev.restSoundPreset;
+      }
+      state.workout = def;
     }
     if (!Array.isArray(state.workout.history)) state.workout.history = [];
     if (!Array.isArray(state.workout.restDays)) state.workout.restDays = [];

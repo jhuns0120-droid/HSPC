@@ -718,15 +718,26 @@
     if (!parsed.financeMeta || typeof parsed.financeMeta !== "object") {
       parsed.financeMeta = { availableCashKrw: 0, idleCashKrw: 0, stockPortfolioValue: 0, usdKrwRef: 1380, rewardSpentByMonth: {} };
     }
+    parsed.taxDividend2027 = Object.assign(
+      { isaLimitType: "general", isaNonTaxUsedKrw: 0, pensionContribKrw: 0, irpContribKrw: 0, dividends: [], updatedAt: 0 },
+      parsed.taxDividend2027 && typeof parsed.taxDividend2027 === "object" ? parsed.taxDividend2027 : {}
+    );
+    if (!Array.isArray(parsed.taxDividend2027.dividends)) parsed.taxDividend2027.dividends = [];
     parsed.deletedIds = parsed.deletedIds && typeof parsed.deletedIds === "object" ? parsed.deletedIds : {};
     if (!parsed.deletedIds.carryOverTray || typeof parsed.deletedIds.carryOverTray !== "object") {
       parsed.deletedIds.carryOverTray = {};
+    }
+    if (!parsed.deletedIds.dividends || typeof parsed.deletedIds.dividends !== "object") {
+      parsed.deletedIds.dividends = {};
     }
 
     parsed.plans = parsed.plans || {};
     if (!parsed.plans["2027"] && seed.plans && seed.plans["2027"]) {
       parsed.plans["2027"] = seed.plans["2027"];
-      parsed.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 10;
+      parsed.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
+      parsed.migrations.v20261219_planMasterV7 = true;
+      parsed.migrations.v20261226_planMasterV10 = true;
+      parsed.migrations.v20261230_planMasterV11 = true;
     } else if (parsed.plans["2027"] && window.HSPC.create2027MasterCascade) {
       const p27 = parsed.plans["2027"];
       const targetVer = window.HSPC.PLAN_MASTER_VERSION || 11;
@@ -1289,7 +1300,7 @@
   }
 
   const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "orchestration", "intraday", "settings"];
-  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals", "carryOverTray"];
+  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals", "carryOverTray", "dividends"];
   const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
   const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
   const reportKeyFn = (r) => (r && (r.id || `${r.periodType}|${r.periodKey}|${r.date}`)) || "";
@@ -1399,7 +1410,7 @@
 
     // 삭제 툼스톤 병합 + 90일 경과 항목 자동 GC
     const nowGcMs = Date.now();
-    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {}, carryOverTray: {} };
+    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {}, carryOverTray: {}, dividends: {} };
     TOMBSTONE_BUCKETS.forEach((bucket) => {
       const lMap = (localState.deletedIds && typeof localState.deletedIds[bucket] === "object") ? localState.deletedIds[bucket] : {};
       const rMap = (remoteState.deletedIds && typeof remoteState.deletedIds[bucket] === "object") ? remoteState.deletedIds[bucket] : {};
@@ -1720,6 +1731,42 @@
     pickSec("dailyRecords", "monthlyEarningsHistory");
     pickSec("settings", "consensusHistory");
     pickSec("orchestration", "orchestration");
+
+    // v10.2 preview: taxDividend2027 스칼라 LWW + dividends 배열 ID 합집합(updatedAt LWW & tombstone 제외)
+    const lTd = localState.taxDividend2027 && typeof localState.taxDividend2027 === "object" ? localState.taxDividend2027 : {};
+    const rTd = remoteState.taxDividend2027 && typeof remoteState.taxDividend2027 === "object" ? remoteState.taxDividend2027 : {};
+    const lTdTs = Number(lTd.updatedAt || 0);
+    const rTdTs = Number(rTd.updatedAt || 0);
+    const tdWin = rTdTs >= lTdTs ? rTd : lTd;
+    if (lTdTs > rTdTs) needPush = true;
+    const divTomb = mergedDeleted.dividends || {};
+    const divMap = new Map();
+    const putDiv = (arr) => {
+      (Array.isArray(arr) ? arr : []).forEach((it) => {
+        if (!it || !it.id) return;
+        const id = String(it.id);
+        if (divTomb[id]) return;
+        const prev = divMap.get(id);
+        const curTs = Number(it.updatedAt || 0);
+        const prevTs = prev ? Number(prev.updatedAt || 0) : -1;
+        if (!prev || curTs > prevTs) {
+          divMap.set(id, JSON.parse(JSON.stringify(it)));
+        }
+      });
+    };
+    putDiv(rTd.dividends);
+    putDiv(lTd.dividends);
+    if ((lTd.dividends || []).some((it) => it && it.id && !divTomb[String(it.id)] && !(rTd.dividends || []).some((x) => x && x.id === it.id))) {
+      needPush = true;
+    }
+    merged.taxDividend2027 = {
+      isaLimitType: tdWin.isaLimitType === "seomin" ? "seomin" : "general",
+      isaNonTaxUsedKrw: Math.max(0, Number(tdWin.isaNonTaxUsedKrw || 0)),
+      pensionContribKrw: Math.max(0, Number(tdWin.pensionContribKrw || 0)),
+      irpContribKrw: Math.max(0, Number(tdWin.irpContribKrw || 0)),
+      dividends: Array.from(divMap.values()).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.updatedAt || 0) - Number(a.updatedAt || 0)),
+      updatedAt: Math.max(lTdTs, rTdTs)
+    };
 
     merged.deletedIds = mergedDeleted;
     merged.sectionUpdatedAt = secOut;
@@ -3960,6 +4007,7 @@
       if (window.HSPC.FinanceBoard && typeof window.HSPC.FinanceBoard.render === "function") {
         window.HSPC.FinanceBoard.render($("fin-trading-board"), loadCachedFinanceDashboard(), getFinanceDashboardMeta());
       }
+      renderNetZeroTaxHub();
     } else if (activeDivPane === "div-media") {
       renderMediaHub();
     } else if (activeDivPane === "div-infra") {
@@ -5377,6 +5425,231 @@
   }
 
   // v10.0 자산관리 4대 카드 (fy2026ClosingSnapshot 잠금 · 현금 12.0% 가드레일 · DCA 이중 판정 · Net-Zero 4행)
+  // v10.2 preview: Net-Zero 월간 현금흐름 집계 + 2027 세제·배당 트래커 (기존 hspc-state.json 무손실)
+  let showTaxLimitEditor = false;
+  function computeNetZeroMonthlySeries(state) {
+    const recs = Array.isArray(state?.dailyRecords) ? state.dailyRecords.slice() : [];
+    const draft = state?.activeDraft;
+    if (draft && draft.date && !recs.some((r) => r && r.date === draft.date)) {
+      const f = draft.actuals?.finance || {};
+      if (f.income !== null && f.income !== undefined || f.expense !== null && f.expense !== undefined) {
+        recs.push(draft);
+      }
+    }
+    const byYm = new Map();
+    recs.forEach((r) => {
+      if (!r || !r.date) return;
+      const ym = String(r.date).slice(0, 7);
+      if (!byYm.has(ym)) {
+        byYm.set(ym, { ym, income: 0, variableExpense: 0, fixedExpense: 0, depositExcluded: 0, days: 0 });
+      }
+      const b = byYm.get(ym);
+      const fin = r.actuals?.finance || {};
+      b.income += Number(fin.income || 0);
+      b.variableExpense += Math.max(0, Number(fin.expense || 0));
+      b.fixedExpense += Math.max(0, Number(fin.fixedExpense || 0));
+      b.depositExcluded += Number(fin.depositDeltaExcluded || 0);
+      b.days += 1;
+    });
+    const months = Array.from(byYm.values())
+      .map((m) => {
+        const netCashflow = Math.round(m.income - m.variableExpense);
+        return { ...m, income: Math.round(m.income), variableExpense: Math.round(m.variableExpense), fixedExpense: Math.round(m.fixedExpense), depositExcluded: Math.round(m.depositExcluded), netCashflow, pass: netCashflow >= 0 };
+      })
+      .sort((a, b) => b.ym.localeCompare(a.ym));
+    const passCount = months.filter((m) => m.pass).length;
+    const annualNetKrw = months.reduce((s, m) => s + m.netCashflow, 0);
+    return { months, passCount, totalMonths: months.length, annualNetKrw, targetPassMonths: 11 };
+  }
+  window.HSPC.computeNetZeroMonthlySeries = computeNetZeroMonthlySeries;
+
+  function computeTaxDividendSummary(state) {
+    const td = state?.taxDividend2027 && typeof state.taxDividend2027 === "object" ? state.taxDividend2027 : {};
+    const isaLimitType = td.isaLimitType === "seomin" ? "seomin" : "general";
+    const isaLimitKrw = isaLimitType === "seomin" ? 4000000 : 2000000;
+    const isaUsedKrw = Math.max(0, Number(td.isaNonTaxUsedKrw || 0));
+    const isaPct = Math.min(100, Math.round((isaUsedKrw / isaLimitKrw) * 100));
+    const isaRemainKrw = Math.max(0, isaLimitKrw - isaUsedKrw);
+
+    const pensionContribKrw = Math.max(0, Number(td.pensionContribKrw || 0));
+    const irpContribKrw = Math.max(0, Number(td.irpContribKrw || 0));
+    const pensionDeductEligible = Math.min(6000000, pensionContribKrw);
+    const totalDeductEligible = Math.min(9000000, pensionDeductEligible + irpContribKrw);
+    const estTaxRefund132 = Math.round(totalDeductEligible * 0.132);
+    const estTaxRefund165 = Math.round(totalDeductEligible * 0.165);
+
+    const divs = Array.isArray(td.dividends) ? td.dividends : [];
+    let grossKrw = 0;
+    let taxKrw = 0;
+    const byAccount = { general: 0, isa: 0, pension_savings: 0, irp: 0 };
+    divs.forEach((d) => {
+      if (!d) return;
+      const g = Math.max(0, Number(d.grossKrw || 0));
+      const t = Math.max(0, Number(d.taxKrw || 0));
+      grossKrw += g;
+      taxKrw += t;
+      const accKey = byAccount[d.account] !== undefined ? d.account : "general";
+      byAccount[accKey] += Math.max(0, g - t);
+    });
+    return {
+      isaLimitType, isaLimitKrw, isaUsedKrw, isaPct, isaRemainKrw,
+      pensionContribKrw, pensionDeductEligible, irpContribKrw,
+      totalDeductEligible, estTaxRefund132, estTaxRefund165,
+      grossKrw: Math.round(grossKrw), taxKrw: Math.round(taxKrw), netKrw: Math.round(grossKrw - taxKrw),
+      count: divs.length, byAccount, dividends: divs
+    };
+  }
+  window.HSPC.computeTaxDividendSummary = computeTaxDividendSummary;
+
+  function renderNetZeroTaxHub() {
+    const mount = $("fin-netzero-tax-hub");
+    if (!mount) return;
+    const nz = computeNetZeroMonthlySeries(appState);
+    const tx = computeTaxDividendSummary(appState);
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const fmtW = (n) => `${n < 0 ? "-" : ""}${Math.abs(Math.round(n)).toLocaleString()}원`;
+    const fmtM = (n) => `${(Math.round(n) / 10000).toFixed(0)}만`;
+    const accLabel = { general: "종합", isa: "ISA", pension_savings: "연금저축", irp: "IRP" };
+
+    mount.innerHTML = `
+      <div class="nz-tax-grid">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">월간 Net-Zero 현금흐름 집계</h3>
+            <span class="badge ${nz.passCount >= nz.totalMonths && nz.totalMonths > 0 ? "badge-up" : "badge-neutral"} tabular">흑자 ${nz.passCount}/${nz.totalMonths} · 목표 ${nz.targetPassMonths}/12</span>
+          </div>
+          <div class="page-subtitle tabular" style="margin-bottom:8px;">
+            누적 순현금흐름 <strong class="${nz.annualNetKrw >= 0 ? "text-up" : "text-down"}">${nz.annualNetKrw >= 0 ? "+" : ""}${fmtW(nz.annualNetKrw)}</strong>
+          </div>
+          <div class="nz-month-list tabular">
+            ${nz.months.length ? nz.months.map((m) => `
+              <div class="nz-month-row">
+                <span class="nz-m-ym">${m.ym}</span>
+                <span class="nz-m-detail">수입 ${fmtW(m.income)} · 지출 ${fmtW(m.variableExpense)}</span>
+                <strong class="${m.pass ? "text-up" : "text-down"}">${m.netCashflow >= 0 ? "+" : ""}${fmtW(m.netCashflow)}</strong>
+                <span class="badge ${m.pass ? "badge-up" : "badge-down"}">${m.pass ? "흑자" : "적자"}</span>
+              </div>
+            `).join("") : `<div class="page-subtitle">월간 기록 없음</div>`}
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">2027 세제·배당 트래커</h3>
+            <button type="button" class="pt-mini-btn" id="btn-tax-limit-toggle">${showTaxLimitEditor ? "닫기" : "한도 입력"}</button>
+          </div>
+          <div class="tax-prog-wrap tabular">
+            <div class="tax-prog-row">
+              <span>ISA 비과세 (${tx.isaLimitType === "seomin" ? "서민형" : "일반형"})</span>
+              <strong>${fmtM(tx.isaUsedKrw)} / ${fmtM(tx.isaLimitKrw)} (${tx.isaPct}%)</strong>
+            </div>
+            <div class="tax-prog-bar"><div class="tax-prog-fill" style="width:${tx.isaPct}%;"></div></div>
+            <div class="tax-prog-row">
+              <span>연금저축 세액공제</span>
+              <strong>${fmtM(tx.pensionDeductEligible)} / 600만 (${Math.min(100, Math.round((tx.pensionDeductEligible / 6000000) * 100))}%)</strong>
+            </div>
+            <div class="tax-prog-bar"><div class="tax-prog-fill" style="width:${Math.min(100, Math.round((tx.pensionDeductEligible / 6000000) * 100))}%;"></div></div>
+            <div class="tax-prog-row">
+              <span>연금+IRP 합산 공제</span>
+              <strong>${fmtM(tx.totalDeductEligible)} / 900만</strong>
+            </div>
+            <div class="tax-prog-bar"><div class="tax-prog-fill is-crimson" style="width:${Math.min(100, Math.round((tx.totalDeductEligible / 9000000) * 100))}%;"></div></div>
+            <div class="page-subtitle" style="margin-top:4px;">예상 환급: 13.2% <strong>${fmtW(tx.estTaxRefund132)}</strong> · 16.5% <strong>${fmtW(tx.estTaxRefund165)}</strong></div>
+          </div>
+          ${showTaxLimitEditor ? `
+            <div class="tax-form-grid" style="margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+              <label>ISA 유형<select id="tx-isa-type"><option value="general" ${tx.isaLimitType === "general" ? "selected" : ""}>일반형 200만</option><option value="seomin" ${tx.isaLimitType === "seomin" ? "selected" : ""}>서민형 400만</option></select></label>
+              <label>ISA 비과세 사용(원)<input type="number" id="tx-isa-used" min="0" value="${tx.isaUsedKrw}" /></label>
+              <label>연금저축 납입(원)<input type="number" id="tx-pension-amt" min="0" value="${tx.pensionContribKrw}" /></label>
+              <label>IRP 납입(원)<input type="number" id="tx-irp-amt" min="0" value="${tx.irpContribKrw}" /></label>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-tax-limit-save" style="grid-column:1 / -1;height:36px;">한도 저장</button>
+            </div>
+          ` : ""}
+          <div style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0;">
+            <div class="tax-prog-row tabular" style="margin-bottom:6px;">
+              <span>배당·이자 합계 (${tx.count}건)</span>
+              <strong>세후 ${fmtW(tx.netKrw)} <small style="color:#64748b;">(세전 ${fmtW(tx.grossKrw)})</small></strong>
+            </div>
+            <div class="tax-div-add-row">
+              <input type="date" id="tx-div-date" value="${todayStr}" />
+              <select id="tx-div-acc">
+                <option value="general">종합</option>
+                <option value="isa">ISA</option>
+                <option value="pension_savings">연금저축</option>
+                <option value="irp">IRP</option>
+              </select>
+              <input type="text" id="tx-div-name" placeholder="종목명" />
+              <input type="number" id="tx-div-gross" min="0" placeholder="세전(원)" />
+              <input type="number" id="tx-div-tax" min="0" placeholder="세금(원)" value="0" />
+              <button type="button" class="btn btn-primary btn-sm" id="btn-tx-div-add" style="height:36px;">추가</button>
+            </div>
+            ${tx.dividends.length ? `
+              <div class="nz-month-list tabular" style="margin-top:6px;">
+                ${tx.dividends.slice(0, 8).map((d) => `
+                  <div class="nz-month-row">
+                    <span class="nz-m-ym">${String(d.date || "").slice(5)}</span>
+                    <span class="badge badge-neutral">${accLabel[d.account] || "종합"}</span>
+                    <span class="nz-m-detail">${escapeHtmlSafe(d.name || "")}</span>
+                    <strong>${fmtW(Math.max(0, Number(d.grossKrw || 0) - Number(d.taxKrw || 0)))}</strong>
+                    <button type="button" class="pt-mini-btn" data-del-div="${d.id}">삭제</button>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+          </div>
+        </div>
+      </div>`;
+
+    if ($("btn-tax-limit-toggle")) {
+      $("btn-tax-limit-toggle").addEventListener("click", () => {
+        showTaxLimitEditor = !showTaxLimitEditor;
+        renderNetZeroTaxHub();
+      });
+    }
+    if ($("btn-tax-limit-save")) {
+      $("btn-tax-limit-save").addEventListener("click", () => {
+        appState.taxDividend2027 = appState.taxDividend2027 || { dividends: [] };
+        appState.taxDividend2027.isaLimitType = $("tx-isa-type")?.value === "seomin" ? "seomin" : "general";
+        appState.taxDividend2027.isaNonTaxUsedKrw = Math.max(0, Number($("tx-isa-used")?.value) || 0);
+        appState.taxDividend2027.pensionContribKrw = Math.max(0, Number($("tx-pension-amt")?.value) || 0);
+        appState.taxDividend2027.irpContribKrw = Math.max(0, Number($("tx-irp-amt")?.value) || 0);
+        appState.taxDividend2027.updatedAt = Date.now();
+        showTaxLimitEditor = false;
+        saveState(["settings"]);
+        renderNetZeroTaxHub();
+      });
+    }
+    if ($("btn-tx-div-add")) {
+      $("btn-tx-div-add").addEventListener("click", () => {
+        const dt = ($("tx-div-date")?.value || todayStr).slice(0, 10);
+        const acc = $("tx-div-acc")?.value || "general";
+        const name = ($("tx-div-name")?.value || "").trim();
+        const gross = Math.max(0, Number($("tx-div-gross")?.value) || 0);
+        const tax = Math.max(0, Number($("tx-div-tax")?.value) || 0);
+        if (!name || gross <= 0) {
+          showToast("종목명과 세전 금액을 입력하세요.");
+          return;
+        }
+        appState.taxDividend2027 = appState.taxDividend2027 || { isaLimitType: "general", isaNonTaxUsedKrw: 0, pensionContribKrw: 0, irpContribKrw: 0, dividends: [], updatedAt: 0 };
+        appState.taxDividend2027.dividends = Array.isArray(appState.taxDividend2027.dividends) ? appState.taxDividend2027.dividends : [];
+        appState.taxDividend2027.dividends.unshift({ id: `div-${Date.now()}`, date: dt, account: acc, name, grossKrw: gross, taxKrw: tax, updatedAt: Date.now() });
+        appState.taxDividend2027.updatedAt = Date.now();
+        saveState(["settings"]);
+        renderNetZeroTaxHub();
+      });
+    }
+    mount.querySelectorAll("[data-del-div]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.delDiv;
+        if (!id) return;
+        recordDeletedId(appState, "dividends", id);
+        appState.taxDividend2027.dividends = (appState.taxDividend2027.dividends || []).filter((d) => d && d.id !== id);
+        appState.taxDividend2027.updatedAt = Date.now();
+        saveState(["settings"]);
+        renderNetZeroTaxHub();
+      });
+    });
+  }
+
   function renderFinanceV10Cards() {
     const mount = $("fin-v10-cards");
     if (!mount) return;
@@ -5637,6 +5910,8 @@
     });
     check("20. 레거시 꼬리표 부팅 자동 스트립", () => {
       const st = clone();
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true });
+      st.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
       st.plans["2027"].cascade.weeks["2026-12-W52"].push({ id: "tmp-strip", pillarId: 1, div: "rnd", text: "테스트 (\uC774\uC6D4)", done: false });
       const norm = normalizeState(st);
       const found = (norm.plans["2027"].cascade.weeks["2026-12-W52"] || []).find((x) => x.id === "tmp-strip");
@@ -5767,6 +6042,8 @@
     });
     check("26. Case 2-A: W53 중복 제거 및 비-R&D estPages 0건", () => {
       const st = clone();
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true });
+      st.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [
         { id: "w2653-3", pillarId: 1, div: "rnd", text: "18 헌법", done: false },
         { id: "w2652-4", pillarId: 1, div: "rnd", text: "18 헌법", done: true }
@@ -5911,6 +6188,8 @@
       const m1 = mergeStates(l, r).merged;
       const ok1 = m1.workout.syncSameValueSets === false && m1.workout.syncSameValueSetsUpdatedAt === 2000;
       const l2 = clone(); const r2 = clone();
+      l2.workout = Object.assign({}, l2.workout || {});
+      r2.workout = Object.assign({}, r2.workout || {});
       delete l2.workout.syncSameValueSets; delete l2.workout.syncSameValueSetsUpdatedAt;
       delete r2.workout.syncSameValueSets; delete r2.workout.syncSameValueSetsUpdatedAt;
       const m2 = mergeStates(l2, r2).merged;
@@ -6400,6 +6679,37 @@
       const restored = sess.exercises[0].sets[0].weightKg;
       const sg = WorkoutController.evaluateSleepVolumeGuard({ dailyRecords: [{ date: "2026-12-29", actuals: { infra: { totalSleepMinutes: 300, regularityScore: 60 } } }] }, "2026-12-30");
       return scaled === 67.5 && untouchedDone === 100 && restored === 100 && sg.warn === true;
+    });
+    // v10.2 preview Smoke #68~#69
+    check("68. v10.2 선행: computeNetZeroMonthlySeries 월간 집계·흑자 카운트", () => {
+      const nz = computeNetZeroMonthlySeries({
+        dailyRecords: [
+          { date: "2027-01-05", actuals: { finance: { income: 500000, expense: 200000, fixedExpense: 100000, depositDeltaExcluded: 300000 } } },
+          { date: "2027-01-10", actuals: { finance: { income: 0, expense: 100000 } } },
+          { date: "2027-02-03", actuals: { finance: { income: 100000, expense: 250000 } } }
+        ]
+      });
+      const jan = nz.months.find((m) => m.ym === "2027-01");
+      const feb = nz.months.find((m) => m.ym === "2027-02");
+      return nz.totalMonths === 2 && nz.passCount === 1 && jan.netCashflow === 200000 && jan.depositExcluded === 300000 && feb.netCashflow === -150000 && nz.annualNetKrw === 50000;
+    });
+    check("69. v10.2 선행: computeTaxDividendSummary 한도·환급 & mergeStates 무손실", () => {
+      const td = computeTaxDividendSummary({
+        taxDividend2027: {
+          isaLimitType: "general",
+          isaNonTaxUsedKrw: 500000,
+          pensionContribKrw: 6500000,
+          irpContribKrw: 3500000,
+          dividends: [{ id: "d1", date: "2027-01-15", account: "isa", name: "삼성전자", grossKrw: 100000, taxKrw: 0, updatedAt: 100 }]
+        }
+      });
+      const l = clone(); const r = clone();
+      l.taxDividend2027 = { isaLimitType: "general", isaNonTaxUsedKrw: 100000, pensionContribKrw: 1000000, irpContribKrw: 0, dividends: [{ id: "d-keep", date: "2027-01-10", account: "general", name: "GOOGL", grossKrw: 20000, taxKrw: 3000, updatedAt: 200 }], updatedAt: 200 };
+      r.taxDividend2027 = { isaLimitType: "seomin", isaNonTaxUsedKrw: 200000, pensionContribKrw: 2000000, irpContribKrw: 0, dividends: [{ id: "d-del", date: "2027-01-09", account: "isa", name: "X", grossKrw: 10000, taxKrw: 0, updatedAt: 100 }], updatedAt: 100 };
+      l.deletedIds = Object.assign({}, l.deletedIds, { dividends: { "d-del": Date.now() } });
+      const m = mergeStates(l, r).merged;
+      return td.isaPct === 25 && td.pensionDeductEligible === 6000000 && td.totalDeductEligible === 9000000 && td.estTaxRefund165 === 1485000 && td.netKrw === 100000 &&
+        m.taxDividend2027.pensionContribKrw === 1000000 && m.taxDividend2027.dividends.some((x) => x.id === "d-keep") && !m.taxDividend2027.dividends.some((x) => x.id === "d-del");
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };
