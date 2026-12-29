@@ -29,6 +29,7 @@ window.HSPC.WorkoutController = (function () {
     activeExIdx: 0,
     summaryRecordId: null,
     summaryEditMode: false,
+    summaryDurationEdit: false,
     showSettings: false,
     directDraft: []
   };
@@ -701,6 +702,32 @@ window.HSPC.WorkoutController = (function () {
     cancelNtfyPush();
   }
 
+  function guardLongDuration(durationSec, promptFn) {
+    const sec = Math.max(60, Math.floor(Number(durationSec) || 60));
+    if (sec <= 10800) return sec;
+    const mins = Math.round(sec / 60);
+    const ask = typeof promptFn === "function" ? promptFn : (typeof window !== "undefined" && typeof window.prompt === "function" ? window.prompt.bind(window) : null);
+    if (!ask) return sec;
+    const raw = ask(`측정된 운동 시간이 ${mins}분(3시간 초과)입니다. 실제 운동 시간(분)을 확인·수정할까요?`, String(mins));
+    if (raw === null || raw === undefined || String(raw).trim() === "") return sec;
+    const parsed = Math.round(Number(raw));
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 600) {
+      return parsed * 60;
+    }
+    return sec;
+  }
+
+  function updateHistoryDuration(state, recId, minutes) {
+    const wo = ensureWorkoutState(state);
+    const mins = Math.round(Number(minutes));
+    if (!Number.isFinite(mins) || mins < 1 || mins > 600) return null;
+    const rec = wo.history.find((h) => h && h.id === recId);
+    if (!rec) return null;
+    rec.durationSec = mins * 60;
+    rec.updatedAt = Date.now();
+    return rec;
+  }
+
   function finishActiveSession(state) {
     const wo = ensureWorkoutState(state);
     const sess = wo.activeSession;
@@ -712,13 +739,14 @@ window.HSPC.WorkoutController = (function () {
     stopRestTimer();
     stopElapsedTicker();
 
-    const durationSec = Math.max(60, Math.floor(getElapsedMs(sess) / 1000));
+    const durationSec = guardLongDuration(Math.max(60, Math.floor(getElapsedMs(sess) / 1000)));
     const finished = {
       id: sess.id,
       date: sess.date || getTodayStr(),
       routineId: sess.routineId,
       routineName: sess.routineName,
       durationSec,
+      updatedAt: Date.now(),
       totalVolumeKg: stats.totalVol,
       upperVolumeKg: stats.upperVol,
       doneSets: stats.doneSets,
@@ -745,6 +773,7 @@ window.HSPC.WorkoutController = (function () {
     wo.activeSession = null;
     ui.summaryRecordId = finished.id;
     ui.summaryEditMode = false;
+    ui.summaryDurationEdit = false;
     ui.stage = "summary";
 
     if (hooks && hooks.onWorkoutComplete) {
@@ -997,9 +1026,13 @@ window.HSPC.WorkoutController = (function () {
       if (!data.bestSet && fallbackData && fallbackData.bestSet) {
         return `
           <div class="wo-kpi-item">
-            <span>${label}</span>
-            <div class="wo-kpi-main"><strong>-</strong></div>
-            <small class="wo-kpi-meta">원암 ${escapeHtml(fallbackData.bestSet)} · 양측 미기록</small>
+            <div class="wo-kpi-left">
+              <span class="wo-kpi-name">${label}</span>
+              <small class="wo-kpi-meta">원암 ${escapeHtml(fallbackData.bestSet)} · 양측 미기록</small>
+            </div>
+            <div class="wo-kpi-right">
+              <div class="wo-kpi-main tabular"><strong>-</strong></div>
+            </div>
           </div>
         `;
       }
@@ -1007,12 +1040,16 @@ window.HSPC.WorkoutController = (function () {
       const mainPct = calcPct(data.bestWeightKg || 0, targetKg);
       return `
         <div class="wo-kpi-item">
-          <span>${label}${subTag}</span>
-          <div class="wo-kpi-main">
-            <strong>${data.bestSet || "-"}</strong>
-            ${data.bestWeightKg > 0 ? `<span class="wo-kpi-pct">${mainPct}%</span>` : ""}
+          <div class="wo-kpi-left">
+            <span class="wo-kpi-name">${label}${subTag}</span>
+            <small class="wo-kpi-meta">목표 ${targetKg}kg${data.est1rm > 0 ? ` · 추정 1RM ${data.est1rm}kg` : ""}</small>
           </div>
-          <small class="wo-kpi-meta">목표 ${targetKg}kg${data.est1rm > 0 ? ` · 추정 1RM ${data.est1rm}kg` : ""}</small>
+          <div class="wo-kpi-right">
+            <div class="wo-kpi-main tabular">
+              <strong>${data.bestSet || "-"}</strong>
+              ${data.bestWeightKg > 0 ? `<span class="wo-kpi-pct">${mainPct}%</span>` : ""}
+            </div>
+          </div>
         </div>
       `;
     };
@@ -1514,7 +1551,18 @@ window.HSPC.WorkoutController = (function () {
             : `<h2 class="wo-summary-title">${escapeHtml(rec.routineName)}</h2>`
           }
           <div class="wo-sum-kpi-grid tabular" style="grid-template-columns:repeat(3,1fr);">
-            <div class="wo-sum-kpi"><span>운동 시간</span><strong>${fmtDurationText(rec.durationSec)}</strong></div>
+            <div class="wo-sum-kpi">
+              <span>운동 시간</span>
+              ${(ui.summaryDurationEdit || ui.summaryEditMode)
+                ? `<div class="wo-dur-edit-row">
+                     <input type="number" id="wo-sum-duration-min" class="wo-input wo-dur-in tabular" min="1" max="600" inputmode="numeric" value="${Math.max(1, Math.round((rec.durationSec || 60) / 60))}" />
+                     <button type="button" class="wo-btn wo-btn-primary wo-dur-save-btn" id="wo-sum-duration-save">저장</button>
+                   </div>`
+                : `<button type="button" class="wo-sum-kpi-btn" id="wo-sum-edit-duration" title="탭하여 운동 시간(분) 수정">
+                     <strong>${fmtDurationText(rec.durationSec)}</strong><span class="wo-edit-ico">✎</span>
+                   </button>`
+              }
+            </div>
             <div class="wo-sum-kpi"><span>운동 개수</span><strong>${exList.length}종목</strong></div>
             <div class="wo-sum-kpi"><span>전체 볼륨</span><strong>${(rec.totalVolumeKg || 0).toLocaleString()} kg</strong></div>
           </div>
@@ -1659,6 +1707,7 @@ window.HSPC.WorkoutController = (function () {
       btn.addEventListener("click", () => {
         ui.summaryRecordId = btn.dataset.woOpenSummary;
         ui.summaryEditMode = false;
+        ui.summaryDurationEdit = false;
         ui.stage = "summary";
         render(state);
       });
@@ -2216,8 +2265,39 @@ window.HSPC.WorkoutController = (function () {
     // Stage 6: Summary
     const sumHome = $("wo-sum-home");
     const sumDone = $("wo-btn-sum-done");
-    if (sumHome) sumHome.addEventListener("click", () => { ui.stage = "home"; render(state); });
-    if (sumDone) sumDone.addEventListener("click", () => { ui.stage = "home"; render(state); });
+    if (sumHome) sumHome.addEventListener("click", () => { ui.summaryDurationEdit = false; ui.summaryEditMode = false; ui.stage = "home"; render(state); });
+    if (sumDone) sumDone.addEventListener("click", () => { ui.summaryDurationEdit = false; ui.summaryEditMode = false; ui.stage = "home"; render(state); });
+    const sumEditDurBtn = $("wo-sum-edit-duration");
+    if (sumEditDurBtn) {
+      sumEditDurBtn.addEventListener("click", () => {
+        ui.summaryDurationEdit = true;
+        render(state);
+        const inp = $("wo-sum-duration-min");
+        if (inp) { inp.focus(); inp.select(); }
+      });
+    }
+    const saveDurationAction = () => {
+      const rec = wo.history.find((h) => h.id === ui.summaryRecordId) || wo.history[wo.history.length - 1];
+      const inp = $("wo-sum-duration-min");
+      if (!rec || !inp) return;
+      const updated = updateHistoryDuration(state, rec.id, inp.value);
+      if (!updated) {
+        alert("운동 시간은 1~600분 사이의 정수로 입력하세요.");
+        return;
+      }
+      ui.summaryDurationEdit = false;
+      hooks.onMutate();
+      render(state);
+    };
+    const sumDurSaveBtn = $("wo-sum-duration-save");
+    if (sumDurSaveBtn) sumDurSaveBtn.addEventListener("click", saveDurationAction);
+    const sumDurInp = $("wo-sum-duration-min");
+    if (sumDurInp) {
+      sumDurInp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); saveDurationAction(); }
+        if (e.key === "Escape") { ui.summaryDurationEdit = false; render(state); }
+      });
+    }
     const sumEdit = $("wo-sum-toggle-edit");
     if (sumEdit) {
       sumEdit.addEventListener("click", () => {
@@ -2225,6 +2305,10 @@ window.HSPC.WorkoutController = (function () {
         if (ui.summaryEditMode && rec) {
           const nameEl = $("wo-sum-edit-name");
           if (nameEl && nameEl.value.trim()) rec.routineName = nameEl.value.trim();
+          const dInp = $("wo-sum-duration-min");
+          if (dInp) updateHistoryDuration(state, rec.id, dInp.value);
+          rec.updatedAt = Date.now();
+          ui.summaryDurationEdit = false;
           hooks.onMutate();
         }
         ui.summaryEditMode = !ui.summaryEditMode;
@@ -2322,5 +2406,5 @@ window.HSPC.WorkoutController = (function () {
     return sets;
   }
 
-  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive };
+  return { init, render, propagateSameValueSets, getRestSoundPreset, setRestSoundPreset, REST_SOUND_PRESETS, startRestKeepAlive, stopRestKeepAlive, guardLongDuration, updateHistoryDuration };
 })();

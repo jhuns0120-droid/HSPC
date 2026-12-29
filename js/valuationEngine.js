@@ -234,6 +234,57 @@ window.HSPC.Engine = (function () {
     };
   }
 
+  // v10.1.1 Phase 4 (전방 전용): 순탄수(Net Carbs)·단백질·지방 그램 수 최우선 dietScore
+  // - carbG/fatG 입력 시 총열량(hc.kcal) 초과 페널티 제거 (미입력 구버전만 kcal fallback)
+  // - 지방 초과 시 초과분 * 2.25g만큼 목표 순탄수 동적 차감 (9/4 에너지 균형)
+  // - 단백질 소폭 초과 무페널티 (미달 시만 감점, <120g 결핍 추가 감점)
+  function computeDietScore(hc, hcGuidance, isPreview) {
+    const g = hcGuidance || {};
+    const h = hc || {};
+    const targetKcal = Number(g.targetKcal || 2553);
+    const targetCarbG = Number(g.targetCarbG || 308);
+    const targetProteinG = Number(g.targetProteinG || 138);
+    const targetFatG = Number(g.targetFatG || 85);
+
+    if (isPreview && h.kcal == null && h.proteinG == null && h.carbG == null && h.fatG == null) {
+      return { dietScore: 0, effectiveTargetCarb: targetCarbG, carbScore: 0, proteinScore: 0, fatScore: 0, mode: "preview" };
+    }
+
+    const hasMacroInput = (h.carbG !== null && h.carbG !== undefined && h.carbG !== "") ||
+      (h.fatG !== null && h.fatG !== undefined && h.fatG !== "");
+
+    if (!hasMacroInput) {
+      const kcalErr = targetKcal > 0 ? Math.abs((Number(h.kcal) || 0) - targetKcal) / targetKcal : 0;
+      const proteinRatio = targetProteinG > 0 ? clamp((Number(h.proteinG) || 0) / targetProteinG, 0, 1.3) : 1;
+      const dietScore = clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
+      return { dietScore, effectiveTargetCarb: targetCarbG, carbScore: 0, proteinScore: clamp(proteinRatio, 0, 1), fatScore: 0, mode: "legacy_kcal" };
+    }
+
+    const fatG = Number(h.fatG || 0);
+    const carbG = Number(h.carbG || 0);
+    const proteinG = Number(h.proteinG || 0);
+    const fatExcess = Math.max(0, fatG - targetFatG);
+    const effectiveTargetCarb = Number(Math.max(0, targetCarbG - fatExcess * 2.25).toFixed(2));
+    const carbErr = effectiveTargetCarb > 0
+      ? Math.abs(carbG - effectiveTargetCarb) / effectiveTargetCarb
+      : (carbG > 0 ? 0.5 : 0);
+    const fatUnderErr = (targetFatG > 0 && fatG < targetFatG * 0.75)
+      ? (targetFatG * 0.75 - fatG) / targetFatG
+      : 0;
+    const carbScore = clamp(1 - carbErr * 1.6, -1, 1);
+    let proteinScore = proteinG >= targetProteinG
+      ? 1
+      : clamp(1 - ((targetProteinG - proteinG) / Math.max(1, targetProteinG)) * 2.2, -1, 1);
+    if (proteinG < 120) proteinScore = clamp(proteinScore - 0.25, -1, 1);
+    const fatScore = clamp(1 - fatUnderErr * 1.5 - (fatExcess > targetFatG * 0.35 ? 0.3 : 0), -1, 1);
+
+    let dietScore = clamp(carbScore * 0.45 + proteinScore * 0.40 + fatScore * 0.15, -1, 1);
+    if (h.kcal !== null && h.kcal !== undefined && h.kcal !== "" && Number(h.kcal) > 0 && Number(h.kcal) < 1800) {
+      dietScore = Math.min(dietScore, -0.35);
+    }
+    return { dietScore, effectiveTargetCarb, fatExcess, carbScore, proteinScore, fatScore, mode: "net_carb" };
+  }
+
   // 2. 5대 사업부 일일 스코어링 (isPreview=true 시 아직 미입력(null)인 항목은 낙제 대신 중립 0점 처리)
   function scoreDivisions(actuals, weeklyGuidance, opts = {}) {
     const isPreview = Boolean(opts && opts.isPreview);
@@ -263,15 +314,10 @@ window.HSPC.Engine = (function () {
       if (studyMin >= 480) rndScore = clamp(rndScore + 0.2, -1, 1);
     }
 
-    const targetKcal = weeklyGuidance.healthcare.targetKcal || 2553;
-    const targetProtein = weeklyGuidance.healthcare.targetProteinG || 138;
     const dailyVolTargetBase = (weeklyGuidance.healthcare.targetWeeklyVolumeKg || 55000) / 5;
     const dailyVolTarget = opts.isDeloadWeek ? dailyVolTargetBase * 0.675 : dailyVolTargetBase;
-    const kcalErr = targetKcal > 0 ? Math.abs((hc.kcal || 0) - targetKcal) / targetKcal : 0;
-    const proteinRatio = targetProtein > 0 ? clamp((hc.proteinG || 0) / targetProtein, 0, 1.3) : 1;
-    const dietScore = (isPreview && hc.kcal == null && hc.proteinG == null)
-      ? 0
-      : clamp((1 - kcalErr * 1.5) * 0.5 + (proteinRatio - 0.75) * 0.8, -1, 1);
+    const dietRes = computeDietScore(hc, weeklyGuidance.healthcare, isPreview);
+    const dietScore = dietRes.dietScore;
 
     let workoutScore = 0;
     if (opts.isFullRestWeek || (hc.routineName && (hc.routineName.includes("완전휴식") || hc.routineName.includes("휴식")))) {
@@ -893,6 +939,7 @@ window.HSPC.Engine = (function () {
     evaluateFridayConsensus,
     evaluateImplicitConsensus,
     computeIntegratedCashGuard,
+    computeDietScore,
     scoreDivisions,
     simulateDailyMarket,
     computeWeeklyFinancials
