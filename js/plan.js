@@ -129,18 +129,21 @@ window.HSPC.PlanController = (function () {
         }
       }
       if (!cur) return null;
-      const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
-      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 체중 ${cur.toFixed(1)}kg / 목표 ${item.targetVal}kg` };
+      const startW = (window.HSPC.MandalaRules && window.HSPC.MandalaRules.BODY_BASELINES?.weightStart) || 68.6;
+      const pct = Math.max(0, Math.min(100, Math.round(((cur - startW) / (item.targetVal - startW)) * 100)));
+      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 체중 ${cur.toFixed(1)}kg (기준 ${startW}→${item.targetVal}kg, 구간 ${pct}%)` };
     }
     if (item.liveKey === "muscle" && latestIb) {
       const cur = latestIb.muscleKg;
-      const pct = Math.min(100, Math.round((cur / item.targetVal) * 100));
-      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 골격근량 ${cur.toFixed(1)}kg / 목표 ${item.targetVal}kg` };
+      const startM = (window.HSPC.MandalaRules && window.HSPC.MandalaRules.BODY_BASELINES?.muscleStart) || 31.6;
+      const pct = Math.max(0, Math.min(100, Math.round(((cur - startM) / (item.targetVal - startM)) * 100)));
+      return { label: `${cur.toFixed(1)}/${item.targetVal}kg`, pct, detail: `최근 골격근량 ${cur.toFixed(1)}kg (기준 ${startM}→${item.targetVal}kg, 구간 ${pct}%)` };
     }
     if (item.liveKey === "fatPct" && latestIb) {
       const cur = latestIb.fatPct;
-      const pct = cur <= item.targetVal ? 100 : Math.max(0, Math.round(((25 - cur) / (25 - item.targetVal)) * 100));
-      return { label: `${cur.toFixed(1)}%→${item.targetVal}%`, pct, detail: `최근 체지방률 ${cur.toFixed(1)}% → 목표 ${item.targetVal}%` };
+      const startF = (window.HSPC.MandalaRules && window.HSPC.MandalaRules.BODY_BASELINES?.fatStart) || 20.2;
+      const pct = cur <= item.targetVal ? 100 : Math.max(0, Math.min(100, Math.round(((startF - cur) / (startF - item.targetVal)) * 100)));
+      return { label: `${cur.toFixed(1)}%→${item.targetVal}%`, pct, detail: `최근 체지방률 ${cur.toFixed(1)}% (기준 ${startF}%→${item.targetVal}%, 구간 ${pct}%)` };
     }
     return null;
   }
@@ -272,8 +275,11 @@ window.HSPC.PlanController = (function () {
             const displayHtml = parenMatch
               ? `<span>${parenMatch[1]}</span><span class="manda-paren">${parenMatch[2]}</span>`
               : `<span>${rawText}</span>`;
+            const isPreStart = Boolean(ruleRes && ruleRes.actualText === "2027 시작 전" && prog === 0);
             const subTag = isNa
               ? `<span class="manda-live-tag">N/A</span>`
+              : isPreStart
+              ? `<span class="manda-live-tag">시작 전</span>`
               : (live ? `<span class="manda-live-tag tabular">${live.label}</span>` : `<span class="manda-live-tag tabular">${prog}%</span>`);
             innerCells[r][c] = `
               <div class="manda-cell ${heatCls} ${isDim ? "is-dimmed" : ""} ${isSel ? "is-selected" : ""}" data-pid="${p.id}" data-idx="${idx}" title="${window.HSPC.escapeHtml ? window.HSPC.escapeHtml((ruleRes && ruleRes.formula) || item.memo || item.text) : (item.memo || item.text)}">
@@ -292,11 +298,36 @@ window.HSPC.PlanController = (function () {
 
     grid.querySelectorAll(".manda-cell[data-pid]").forEach((el) => {
       el.addEventListener("click", () => {
-        selectedCell = { pillarId: parseInt(el.dataset.pid, 10), itemIdx: parseInt(el.dataset.idx, 10) };
-        openCellEditor(state);
+        const pid = parseInt(el.dataset.pid, 10);
+        const idx = parseInt(el.dataset.idx, 10);
+        selectedCell = { pillarId: pid, itemIdx: idx };
         renderMandalart(state);
+        openMandalaPopover(pid, idx, state, el);
       });
     });
+  }
+
+  function overlayDeps() {
+    return {
+      DIVS,
+      getPlan,
+      getState: () => (hooks && hooks.getState ? hooks.getState() : null),
+      openCellEditor,
+      setSelectedCell: (c) => { selectedCell = c; },
+      getNodeEstPages,
+      getTaskDoneUnits,
+      getActiveWeekKey: () => `${activeM}-${activeW}`,
+      onMutate: () => { if (hooks && typeof hooks.onMutate === "function") hooks.onMutate(); },
+      render
+    };
+  }
+
+  function closeMandalaPopover() {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.closeMandalaPopover() : undefined;
+  }
+
+  function openMandalaPopover(pillarId, itemIdx, state, _anchorEl) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.openMandalaPopover(pillarId, itemIdx, state, overlayDeps()) : null;
   }
 
   function openCellEditor(state) {
@@ -361,22 +392,39 @@ window.HSPC.PlanController = (function () {
       .join("");
   }
 
-  function syncWeekDropdown() {
+  function getWeekOptionsForMonth(monthKey, plan) {
+    const mk = String(monthKey || "");
+    const prefix = `${mk}-`;
+    const keySet = new Set();
+    const meta = (window.HSPC && window.HSPC.WEEK_META_2027) || {};
+    Object.keys(meta).forEach((k) => {
+      if (k.startsWith(prefix)) keySet.add(k);
+    });
+    if (keySet.size === 0 && plan && plan.cascade && plan.cascade.weeks) {
+      Object.keys(plan.cascade.weeks).forEach((k) => {
+        if (k.startsWith(prefix)) keySet.add(k);
+      });
+    }
+    const opts = Array.from(keySet)
+      .map((k) => {
+        const m = k.match(/-(W(\d+))$/);
+        if (!m) return null;
+        const num = parseInt(m[2], 10);
+        return { val: m[1], num, label: `${num}주차` };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.num - b.num);
+    if (opts.length > 0) return opts;
+    return mk === "2026-12"
+      ? [{ val: "W51", num: 51, label: "51주차" }, { val: "W52", num: 52, label: "52주차" }, { val: "W53", num: 53, label: "53주차" }]
+      : [{ val: "W1", num: 1, label: "1주차" }, { val: "W2", num: 2, label: "2주차" }, { val: "W3", num: 3, label: "3주차" }, { val: "W4", num: 4, label: "4주차" }];
+  }
+
+  function syncWeekDropdown(state) {
     const sel = $("plan-w-select");
     if (!sel) return;
-    const opts = activeM === "2026-12"
-      ? [
-          { val: "W51", label: "51주차" },
-          { val: "W52", label: "52주차" },
-          { val: "W53", label: "53주차" }
-        ]
-      : [
-          { val: "W1", label: "1주차" },
-          { val: "W2", label: "2주차" },
-          { val: "W3", label: "3주차" },
-          { val: "W4", label: "4주차" },
-          { val: "W5", label: "5주차" }
-        ];
+    const plan = state ? getPlan(state) : (hooks && hooks.getState ? getPlan(hooks.getState()) : null);
+    const opts = getWeekOptionsForMonth(activeM, plan);
     if (!opts.some((o) => o.val === activeW)) {
       activeW = opts[0].val;
     }
@@ -409,12 +457,13 @@ window.HSPC.PlanController = (function () {
     return wKey === "2026-12-W51" || wKey === "2026-12-W52";
   }
 
-  function isWeekLocked(wKey) {
-    return isWeekFrozenKey(wKey) && !unlockedFrozenWeeks.has(wKey);
+  function isWeekLocked(_wKey) {
+    // v10.2.6: <= 2026-12-30 동결 가드는 자동 덮어쓰기(마스터 보충·병합·자동진행)만 차단; UI 직접 편집은 즉시 허용
+    return false;
   }
 
-  function isNodeLocked(node, wKey) {
-    return (isWeekFrozenKey(wKey) || Boolean(node && node.frozen === true)) && !unlockedFrozenWeeks.has(wKey);
+  function isNodeLocked(_node, _wKey) {
+    return false;
   }
 
   function setFreezeUnlock(wKey, unlocked) {
@@ -425,9 +474,8 @@ window.HSPC.PlanController = (function () {
   }
 
   function notifyFreezeBlocked() {
-    const msg = "확정(동결) 기록입니다. 수정하려면 '잠금 해제'를 먼저 눌러주세요.";
+    const msg = "마스터 자동 덮어쓰기 보호 항목입니다. 직접 수정은 가능합니다.";
     if (window.HSPC && typeof window.HSPC.showToast === "function") window.HSPC.showToast(msg);
-    else alert(msg);
   }
 
   function renderWeekSummaryBar(barId, anchorEl, state, wKey, wList) {
@@ -441,22 +489,13 @@ window.HSPC.PlanController = (function () {
     }
     const wKpi = computeWeekUnitKpi(wList);
     const hasFreeze = isWeekFrozenKey(wKey) || (wList || []).some((x) => x && x.frozen === true);
-    const isUnlocked = unlockedFrozenWeeks.has(wKey);
     bar.innerHTML = `
       <span class="plan-week-summary-text">${wKpi.summaryLine}</span>
       ${hasFreeze ? `
         <span class="plan-week-summary-actions">
-          <span class="plan-freeze-badge ${isUnlocked ? "is-unlocked" : ""}">${isUnlocked ? "잠금 해제됨" : "확정(동결)"}</span>
-          <button type="button" class="pt-mini-btn plan-unlock-btn" data-freeze-toggle="${wKey}">${isUnlocked ? "다시 잠금" : "잠금 해제"}</button>
+          <span class="plan-freeze-badge" title="마스터 자동 덮어쓰기 보호 (직접 수정 가능)">기록 보호</span>
         </span>` : ""}
     `;
-    const tBtn = bar.querySelector("[data-freeze-toggle]");
-    if (tBtn) {
-      tBtn.addEventListener("click", () => {
-        setFreezeUnlock(wKey, !unlockedFrozenWeeks.has(wKey));
-        render(state);
-      });
-    }
   }
 
   function toggleNodeTier(state, wKey, nodeId, opts) {
@@ -529,13 +568,14 @@ window.HSPC.PlanController = (function () {
   function getTaskDoneUnits(task) {
     if (!task) return 0;
     const est = getNodeEstPages(task);
+    if (est <= 0) return 0;
     if (hasDailyLogs(task)) {
       const sum = Object.values(task.dailyLogs).reduce((s, v) => s + Math.max(0, Math.round(Number(v) || 0)), 0);
-      return est > 0 ? Math.min(est, sum) : sum;
+      return Math.min(est, sum);
     }
     if (task.done) return est;
     const du = Math.max(0, Math.round(Number(task.doneUnits) || 0));
-    return est > 0 ? Math.min(est, du) : du;
+    return Math.min(est, du);
   }
 
   function getTaskRemainingUnits(task) {
@@ -661,7 +701,10 @@ window.HSPC.PlanController = (function () {
     const reqList = list.filter((w) => getNodeTier(w) === "required");
     const optList = list.filter((w) => getNodeTier(w) === "optional");
     const totalU = reqList.reduce((s, w) => s + getNodeEstPages(w), 0);
-    const doneU = reqList.reduce((s, w) => s + getTaskDoneUnits(w), 0);
+    const doneU = reqList.reduce((s, w) => {
+      const ep = getNodeEstPages(w);
+      return s + (ep > 0 ? Math.min(ep, getTaskDoneUnits(w)) : 0);
+    }, 0);
     const doneCnt = reqList.filter((w) => w.done).length;
     const optCnt = optList.length;
     const optTotalU = optList.reduce((s, w) => s + getNodeEstPages(w), 0);
@@ -886,12 +929,12 @@ window.HSPC.PlanController = (function () {
       <div class="pt-node pt-div-${pm.div} ${extraClass} ${isDone ? "is-done" : ""} ${isFrozenFlag ? "is-frozen" : ""} ${isSrc ? "is-link-source" : ""} ${isTargetCol ? "is-link-target" : ""}" ${posStyle} draggable="${isLocked ? "false" : "true"}" data-node-id="${node.id}" data-level="${level}">
         ${!hidePillarTag ? `
         <div class="pt-node-top">
-          <span class="pt-pillar-tag"><span class="pt-div-dot" style="background:${divInfo.color};"></span>${pm.label}${isFrozenFlag ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
+          <span class="pt-pillar-tag"><span class="pt-div-dot" style="background:${divInfo.color};"></span>${pm.label}${isFrozenFlag ? ` <span class="plan-freeze-badge is-xs">기록 보호</span>` : ""}${node.borrowedFromWeek ? ` <span class="plan-borrow-badge">${String(node.borrowedFromWeek).replace(/^(\d{4})-(\d{2})-W(\d+)$/, "$2/$3W")} 당겨옴</span>` : ""}</span>
           <span style="display:inline-flex;align-items:center;gap:2px;">
             ${hasChildren ? `<button class="plan-task-del" data-act="collapse" data-level="${level}" data-id="${node.id}" title="${isCollapsed ? "펼치기" : "접기"}">${isCollapsed ? "▸" : "▾"}</button>` : ""}
             <button class="plan-task-del" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제" ${isLocked ? "disabled" : ""}>×</button>
           </span>
-        </div>` : `${isFrozenFlag ? `<span class="plan-freeze-badge is-xs" style="position:absolute;top:5px;right:24px;">확정(동결)</span>` : ""}<button class="plan-task-del" style="position:absolute;top:6px;right:6px;" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제" ${isLocked ? "disabled" : ""}>×</button>`}
+        </div>` : `${isFrozenFlag ? `<span class="plan-freeze-badge is-xs" style="position:absolute;top:5px;right:24px;">기록 보호</span>` : ""}<button class="plan-task-del" style="position:absolute;top:6px;right:6px;" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제" ${isLocked ? "disabled" : ""}>×</button>`}
         <div class="pt-node-body">
           <input type="checkbox" ${node.done ? "checked" : ""} ${isLocked ? "disabled" : ""} data-act="toggle" data-level="${level}" data-id="${node.id}" style="width:auto;margin-top:3px;" />
           <span>${node.text}</span>
@@ -912,7 +955,8 @@ window.HSPC.PlanController = (function () {
         })() : ""}
         <div class="pt-node-actions">
           ${met.hasKpi ? `<button class="pt-mini-btn" data-act="kpi-inc" data-level="${level}" data-id="${node.id}" ${isLocked ? "disabled" : ""}>+1</button>` : ""}
-          ${level === "W" && !isLocked ? `<button class="pt-mini-btn plan-tier-btn ${tier === "optional" ? "is-opt" : "is-req"}" data-act="toggle-tier" data-level="W" data-id="${node.id}">${tier === "optional" ? "선택→필수" : "필수→선택"}</button>` : ""}
+          ${level === "W" && node.borrowedFromWeek && !node.done ? `<button type="button" class="pt-mini-btn plan-return-btn" data-return-borrow="${node.id}" data-return-wk="${wKey}">원래 자리로</button>` : ""}
+          ${level === "W" && !isLocked && !node.borrowedFromWeek ? `<button class="pt-mini-btn plan-tier-btn ${tier === "optional" ? "is-opt" : "is-req"}" data-act="toggle-tier" data-level="W" data-id="${node.id}">${tier === "optional" ? "선택→필수" : "필수→선택"}</button>` : ""}
           <button class="pt-mini-btn" data-act="move-up" data-level="${level}" data-id="${node.id}" title="위로" ${isLocked ? "disabled" : ""}>▲</button>
           <button class="pt-mini-btn" data-act="move-down" data-level="${level}" data-id="${node.id}" title="아래로" ${isLocked ? "disabled" : ""}>▼</button>
           <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}" ${isLocked ? "disabled" : ""}>편집</button>
@@ -979,7 +1023,7 @@ window.HSPC.PlanController = (function () {
 
     grid.innerHTML = headersHtml + nodesHtml.join("");
 
-    // 선택 (여유 시) 하단 접힘 섹션 (#plan-tree-board 형제 컨테이너로 SVG 분리)
+    // 선택 (미래 계획 당겨오기) 하단 접힘 섹션 (#plan-tree-board 형제 컨테이너로 SVG 분리)
     const board = $("plan-tree-board");
     let optWrap = $("plan-cascade-opt-wrap");
     if (board && board.parentNode && !optWrap) {
@@ -988,18 +1032,20 @@ window.HSPC.PlanController = (function () {
       board.parentNode.insertBefore(optWrap, board.nextSibling);
     }
     if (optWrap) {
-      if (optW.length > 0) {
-        const optU = optW.reduce((s, w) => s + getNodeEstPages(w), 0);
-        optWrap.innerHTML = `
-          <details class="plan-opt-section">
-            <summary class="plan-opt-summary tabular">선택 (여유 시) <span class="badge badge-neutral">+${optW.length}${optU > 0 ? ` · ${optU}단위` : ""}</span></summary>
-            <div class="plan-opt-grid">
-              ${optW.map((w) => renderNodeCard(w, "W", null, null, metrics, state, "is-weekly-mini is-optional-card", false)).join("")}
-            </div>
-          </details>`;
-      } else {
-        optWrap.innerHTML = "";
-      }
+      const optU = optW.reduce((s, w) => s + getNodeEstPages(w), 0);
+      const curWkKey = `${activeM}-${activeW}`;
+      optWrap.innerHTML = `
+        <details class="plan-opt-section" ${optW.length > 0 ? "open" : ""}>
+          <summary class="plan-opt-summary tabular">
+            <span>선택 (미래 계획 당겨오기)</span>
+            <span class="badge badge-neutral">+${optW.length}${optU > 0 ? ` · ${optU}단위` : ""}</span>
+            <button type="button" class="pt-mini-btn plan-pull-btn" data-open-pull-future="${curWkKey}">+ 미래 계획 끌어오기</button>
+          </summary>
+          ${optW.length > 0 ? `<div class="plan-opt-grid">
+            ${optW.map((w) => renderNodeCard(w, "W", null, null, metrics, state, "is-weekly-mini is-optional-card", false)).join("")}
+          </div>` : `<div class="page-subtitle" style="margin-top:6px;">당겨온 항목이 없습니다. 실행하지 않아도 달성률 변동 0%.</div>`}
+        </details>`;
+      bindPullAndReturnBtns(optWrap, state);
     }
 
     const bindActs = (root) => {
@@ -1215,6 +1261,9 @@ window.HSPC.PlanController = (function () {
           node.doneUnits = 0;
         }
       }
+      if (level === "W" && node.borrowedFromWeek) {
+        syncBorrowedTaskCompletion(state, node, wKey);
+      }
       if (hooks && typeof hooks.onTaskToggle === "function") {
         hooks.onTaskToggle(node, node.done);
       }
@@ -1295,7 +1344,7 @@ window.HSPC.PlanController = (function () {
     const plan = getPlan(state);
     plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
     syncMonthDropdown();
-    syncWeekDropdown();
+    syncWeekDropdown(state);
 
     const allQ = plan.cascade.quarters[activeQ] || [];
     const allM = plan.cascade.months[activeM] || [];
@@ -1463,9 +1512,7 @@ window.HSPC.PlanController = (function () {
         .join("");
     }
     if (dwSel) {
-      const opts = activeM === "2026-12"
-        ? [{ val: "W51", label: "51주차" }, { val: "W52", label: "52주차" }, { val: "W53", label: "53주차" }]
-        : [{ val: "W1", label: "1주차" }, { val: "W2", label: "2주차" }, { val: "W3", label: "3주차" }, { val: "W4", label: "4주차" }, { val: "W5", label: "5주차" }];
+      const opts = getWeekOptionsForMonth(activeM, plan);
       if (!opts.some((o) => o.val === activeW)) activeW = opts[0].val;
       dwSel.innerHTML = opts
         .map((o) => `<option value="${o.val}" ${o.val === activeW ? "selected" : ""}>${o.label}</option>`)
@@ -1501,8 +1548,8 @@ window.HSPC.PlanController = (function () {
         <label class="daily-task-chip ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial" : ""} ${showFrz ? "is-frozen" : ""}">
           <input type="checkbox" ${ds.isDayDone ? "checked" : ""} ${locked ? "disabled" : ""} data-daily-task-id="${t.id}" data-daily-day="${todayShort}" />
           <span class="pt-div-dot" style="background:${col};"></span>
-          <span class="daily-task-text">${t.text}${ds.isCarryOverSource ? " (일부)" : (ds.remaining > 0 && hasDailyLogs(t) ? " (잔여)" : "")}${showFrz ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
-          ${!locked ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : ""}
+          <span class="daily-task-text">${t.text}${ds.isCarryOverSource ? " (일부)" : (ds.remaining > 0 && hasDailyLogs(t) ? " (잔여)" : "")}${showFrz ? ` <span class="plan-freeze-badge is-xs">기록 보호</span>` : ""}${t.borrowedFromWeek ? ` <span class="plan-borrow-badge">${String(t.borrowedFromWeek).replace(/^(\d{4})-(\d{2})-W(\d+)$/, "$2/$3W")} 당겨옴</span>` : ""}</span>
+          ${t.borrowedFromWeek && !ds.isDayDone ? `<button type="button" class="pt-mini-btn plan-return-btn" data-return-borrow="${t.id}" data-return-wk="${wKey}">원래 자리로</button>` : (!locked && !t.borrowedFromWeek ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : "")}
           ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${todayShort}" title="부분 수행 기록">${badgeTxt}</span>` : ""}
         </label>`;
     };
@@ -1524,7 +1571,14 @@ window.HSPC.PlanController = (function () {
       <div class="daily-hero-tasks">
         ${reqToday.length ? reqToday.map(buildDailyChipHtml).join("") : `<div class="page-subtitle">배정된 필수 과제가 없습니다.</div>`}
       </div>
-      ${optToday.length ? `<details class="plan-opt-section is-compact"><summary class="plan-opt-summary tabular">선택 (여유 시) +${optToday.length}</summary><div class="daily-hero-tasks">${optToday.map(buildDailyChipHtml).join("")}</div></details>` : ""}
+      <details class="plan-opt-section is-compact" ${optToday.length ? "open" : ""}>
+        <summary class="plan-opt-summary tabular">
+          <span>선택 (미래 계획 당겨오기)</span>
+          <span class="badge badge-neutral">+${optToday.length}</span>
+          <button type="button" class="pt-mini-btn plan-pull-btn" data-open-pull-future="${wKey}">+ 미래 계획 끌어오기</button>
+        </summary>
+        ${optToday.length ? `<div class="daily-hero-tasks">${optToday.map(buildDailyChipHtml).join("")}</div>` : `<div class="page-subtitle" style="margin-top:4px;">미실행 시 달성률 변동 0% · 다음 주 자동 복귀</div>`}
+      </details>
     `;
 
     // 일~토 7일 카드 + 8번째 칸: 주간 KPI 달성률 (전부 단위 기준 · 이중 집계 0%)
@@ -1572,8 +1626,8 @@ window.HSPC.PlanController = (function () {
           <label class="daily-task-row ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial-done" : ""} ${showFrz ? "is-frozen" : ""}" draggable="${locked ? "false" : "true"}" data-drag-task-id="${t.id}" data-from-day="${day.short}">
             <input type="checkbox" ${ds.isDayDone ? "checked" : ""} ${locked ? "disabled" : ""} data-daily-task-id="${t.id}" data-daily-day="${day.short}" />
             <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
-            <span class="daily-task-text">${t.text} ${labelSuffix}${showFrz ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
-            ${!locked ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : ""}
+            <span class="daily-task-text">${t.text} ${labelSuffix}${showFrz ? ` <span class="plan-freeze-badge is-xs">기록 보호</span>` : ""}${t.borrowedFromWeek ? ` <span class="plan-borrow-badge">${String(t.borrowedFromWeek).replace(/^(\d{4})-(\d{2})-W(\d+)$/, "$2/$3W")} 당겨옴</span>` : ""}</span>
+            ${t.borrowedFromWeek && !ds.isDayDone ? `<button type="button" class="pt-mini-btn plan-return-btn" data-return-borrow="${t.id}" data-return-wk="${wKey}">원래 자리로</button>` : (!locked && !t.borrowedFromWeek ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : "")}
             ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${day.short}" title="부분 수행 입력">${badgeTxt}</span>` : ""}
             ${!locked ? `<button type="button" class="daily-move-trigger" data-move-trigger="${t.id}" data-move-day="${day.short}" title="요일 이동">⇄</button>` : ""}
           </label>
@@ -1682,6 +1736,9 @@ window.HSPC.PlanController = (function () {
                 days.add(nextD);
                 target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
               }
+            }
+            if (target.borrowedFromWeek) {
+              syncBorrowedTaskCompletion(state, target, wKey);
             }
             if (hooks && typeof hooks.onTaskToggle === "function" && val !== curLogged) {
               hooks.onTaskToggle(target, !!target.done);
@@ -1890,6 +1947,9 @@ window.HSPC.PlanController = (function () {
               }
             }
           }
+          if (target.borrowedFromWeek) {
+            syncBorrowedTaskCompletion(state, target, wKey);
+          }
           if (hooks && typeof hooks.onTaskToggle === "function") {
             hooks.onTaskToggle(target, !!target.done);
           }
@@ -1945,6 +2005,44 @@ window.HSPC.PlanController = (function () {
     bindChecks(grid);
     bindTierBtns(hero);
     bindTierBtns(grid);
+    bindPullAndReturnBtns(hero, state);
+    bindPullAndReturnBtns(grid, state);
+  }
+
+  function getOrderedAllWeekKeys(plan) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.getOrderedAllWeekKeys(plan) : [];
+  }
+
+  function getFuturePullCandidates(state, fromCurrentWKey) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.getFuturePullCandidates(state, fromCurrentWKey) : [];
+  }
+
+  function pullFutureTaskToOptional(state, toWeekKey, fromWeekKey, origTaskId, opts) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.pullFutureTaskToOptional(state, toWeekKey, fromWeekKey, origTaskId, overlayDeps(), opts) : null;
+  }
+
+  function syncBorrowedTaskCompletion(state, borrowedTask, curWeekKey) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.syncBorrowedTaskCompletion(state, borrowedTask, curWeekKey, overlayDeps()) : false;
+  }
+
+  function returnBorrowedTask(state, wKey, borrowedId, opts) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.returnBorrowedTask(state, wKey, borrowedId, overlayDeps(), opts) : false;
+  }
+
+  function reconcileExpiredBorrowedTasks(state, todayStr) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.reconcileExpiredBorrowedTasks(state, todayStr) : 0;
+  }
+
+  function closePullFutureModal() {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.closePullFutureModal() : undefined;
+  }
+
+  function openPullFutureModal(state, curWKey) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.openPullFutureModal(state, curWKey, overlayDeps()) : undefined;
+  }
+
+  function bindPullAndReturnBtns(root, state) {
+    return window.HSPC.PlanOverlays ? window.HSPC.PlanOverlays.bindPullAndReturnBtns(root, state, overlayDeps()) : undefined;
   }
 
   function shiftHabitDate(dateStr, deltaDays) {
@@ -2380,6 +2478,7 @@ window.HSPC.PlanController = (function () {
 
   function render(state) {
     if (!state) return;
+    reconcileExpiredBorrowedTasks(state, window.HSPC.getTodayLocalStr());
     if ($("plan-year-select")) $("plan-year-select").value = activeYear;
     renderStrategyHud(state);
     renderPlanStats(state);
@@ -2809,6 +2908,13 @@ window.HSPC.PlanController = (function () {
       }
     });
 
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeMandalaPopover();
+        closePullFutureModal();
+      }
+    });
+
     // 실적발표·가이던스 연동
     $("btn-q-to-report").addEventListener("click", () => {
       const plan = getPlan(hooks.getState());
@@ -2983,5 +3089,5 @@ window.HSPC.PlanController = (function () {
     if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
-  return { init, render, renderHabitsAndMandalart, focusMandalaCell, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup, computeWeekUnitKpi, getNodeTier, toggleNodeTier, setFreezeUnlock, isNodeLocked, fillMasterCascade, guardedDeleteWeekNode, setHabitWeekDate: (d) => { habitWeekDateStr = d; } };
+  return { init, render, renderHabitsAndMandalart, focusMandalaCell, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup, computeWeekUnitKpi, getNodeTier, toggleNodeTier, setFreezeUnlock, isNodeLocked, fillMasterCascade, guardedDeleteWeekNode, getWeekOptionsForMonth, getFuturePullCandidates, pullFutureTaskToOptional, returnBorrowedTask, reconcileExpiredBorrowedTasks, openMandalaPopover, closeMandalaPopover, setHabitWeekDate: (d) => { habitWeekDateStr = d; } };
 })();

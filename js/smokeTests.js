@@ -2,7 +2,7 @@
  * HSPC Corp. Self Smoke Test Suite (Layer 5 — non-blocking)
  * - Extracted from app.js in v10.2 (Phase 1 modularization)
  * - Preserves #1~#69, adds Blueprint §3.2 #70~#77, preserves Batch 4/0-B as #78~#84,
- *   adds v10.2 Bio-Twin & plan2027Master v12 as #85~#87, Batch 4 v10.2.1 as #88~#91, Plan-A v10.2.2 as #92~#94, Plan-B v10.2.3 as #95, and Plan-C v10.2.4 as #96~#98 (total: 98)
+ *   adds v10.2 Bio-Twin & plan2027Master v12 as #85~#87, Batch 4 v10.2.1 as #88~#91, Plan-A v10.2.2 as #92~#94, Plan-B v10.2.3 as #95, Plan-C v10.2.4 as #96~#98, Plan-Fix-1 v10.2.5 as #99~#100, and Plan-Fix-2 v10.2.6 as #101~#104 (total: 104)
  */
 window.HSPC = window.HSPC || {};
 
@@ -24,6 +24,7 @@ window.HSPC = window.HSPC || {};
     const migratePlanMasterV11 = Store.migratePlanMasterV11 || window.HSPC.migratePlanMasterV11;
     const migratePlanMasterV12 = Store.migratePlanMasterV12 || window.HSPC.migratePlanMasterV12;
     const migratePlanMasterV13 = Store.migratePlanMasterV13 || window.HSPC.migratePlanMasterV13;
+    const migratePlanMasterV14 = Store.migratePlanMasterV14 || window.HSPC.migratePlanMasterV14;
     const isFrozenWeekKey = Store.isFrozenWeekKey || window.HSPC.isFrozenWeekKey;
     const PLAN_FREEZE_CUTOFF = Store.PLAN_FREEZE_CUTOFF || window.HSPC.PLAN_FREEZE_CUTOFF;
     const $ = Deps.$ || ((id) => document.getElementById(id));
@@ -132,12 +133,12 @@ window.HSPC = window.HSPC || {};
       const f = Engine.computeWeeklyFinancials([], st.dailyRecords, st.company, st.weeklyEarningsHistory, 10000);
       return Number.isFinite(f.kpis.netCashFlow);
     });
-    check("16. Incline Bench Press 복구 (workout+p3-1)", () => {
+    check("16. Incline Bench Press 복구 (workout+p3-1 구간 진척률)", () => {
       const st = clone();
       st.workout = { history: [{ date: "2027-01-05", exercises: [{ name: "Incline Bench Press", sets: [{ weightKg: 85, reps: 5, done: true }] }] }] };
       const best = window.HSPC.MandalaRules.computeBestLiftWeightKg(st, "bench");
       const m = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
-      return best.bestWeightKg === 85 && m["p3-1"].pct === Math.round((85 / 90) * 100);
+      return best.bestWeightKg === 85 && m["p3-1"].pct === Math.round(((85 - 82.5) / (90 - 82.5)) * 100);
     });
     check("17. 일요일 알바 22:30 및 편집·삭제 오버라이드", () => {
       const m0 = Calendar.getEventsForMonth(2026, 12, [], [], {});
@@ -163,8 +164,8 @@ window.HSPC = window.HSPC || {};
     });
     check("20. 레거시 꼬리표 부팅 자동 스트립", () => {
       const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true });
-      st.plans["2027"].planMasterVersion = 13;
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true });
+      st.plans["2027"].planMasterVersion = 14;
       st.plans["2027"].cascade.weeks["2027-01-W1"] = st.plans["2027"].cascade.weeks["2027-01-W1"] || [];
       st.plans["2027"].cascade.weeks["2027-01-W1"].push({ id: "tmp-strip", pillarId: 1, div: "rnd", text: "테스트 (\uC774\uC6D4)", done: false });
       const norm = normalizeState(st);
@@ -294,8 +295,8 @@ window.HSPC = window.HSPC || {};
     });
     check("26. Case 2-A: W53 중복 제거 및 비-R&D estPages 0건", () => {
       const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true });
-      st.plans["2027"].planMasterVersion = 13;
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true });
+      st.plans["2027"].planMasterVersion = 14;
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [
         { id: "w2653-3", pillarId: 1, div: "rnd", text: "18 헌법", done: false },
         { id: "w2652-4", pillarId: 1, div: "rnd", text: "18 헌법", done: true }
@@ -1234,7 +1235,7 @@ window.HSPC = window.HSPC || {};
       const smoothie = wakeBlk && (wakeBlk.items || []).find((it) => it.id === "wake_smoothie");
       return Boolean(rOn.ok && doneOn && mirrorOn && rOff.ok && doneOff && mirrorOff && offSync && rAuto.ok === false && rAuto.reason === "auto" && smoothie && smoothie.habitId === null);
     });
-    check("90. v10.2.1: 습관 토글 시 만다라트 64셀 달성률 즉시 재계산 & 셀 점프 배지 매핑", () => {
+    check("90. v10.2.6: 2027 습관 토글 시 만다라트 64셀(70% 기준) 즉시 재계산 & 셀 점프 배지 매핑", () => {
       const fn = Deps.toggleHabitCheck || window.HSPC.toggleHabitCheck;
       if (typeof fn !== "function" || !window.HSPC.MandalaRules) return false;
       const st = clone();
@@ -1242,18 +1243,19 @@ window.HSPC = window.HSPC || {};
       st.offDays = {};
       st.plans["2027"].habitLogs = {};
       st.plans["2027"].habitChecks = {};
-      const today = window.HSPC.getTodayLocalStr();
+      const d27 = "2027-01-04";
+      const tOpts = { stateOverride: st, skipSave: true, skipRender: true, todayOverride: d27 };
       const m0 = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
-      fn("hb-bal", today, true, { stateOverride: st, skipSave: true, skipRender: true });
-      fn("hb-cardio", today, true, { stateOverride: st, skipSave: true, skipRender: true });
-      fn("supp_am", today, true, { stateOverride: st, skipSave: true, skipRender: true });
-      fn("hb-media", today, true, { stateOverride: st, skipSave: true, skipRender: true });
+      fn("hb-bal", d27, true, tOpts);
+      fn("hb-cardio", d27, true, tOpts);
+      fn("supp_am", d27, true, tOpts);
+      fn("hb-media", d27, true, tOpts);
       const m1 = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
       const allFinite = Object.keys(m1).length === 64 && Object.values(m1).every((v) => Number.isFinite(v.pct));
       const defsOk = (window.HSPC.HABIT_TRACKER_DEFS || []).length >= 17 && (window.HSPC.HABIT_TRACKER_DEFS || []).every((d) => /^p[1-8]-[0-7]$/.test(String(d.mandalaId || "")));
       return allFinite && defsOk &&
         m1["p1-7"].pct > m0["p1-7"].pct &&
-        m1["p3-6"].pct === 100 &&
+        m1["p3-6"].pct === Math.round((1 / 36) * 100) &&
         m1["p3-7"].pct > m0["p3-7"].pct &&
         m1["p7-7"].pct > m0["p7-7"].pct &&
         typeof PlanController.focusMandalaCell === "function" &&
@@ -1325,7 +1327,7 @@ window.HSPC = window.HSPC || {};
       const w01 = p27.cascade.weeks["2027-01-W1"] || [];
       const futDoneKept = w01.some((x) => x && x.id === "w2701-1a" && x.text === "사용자 완료 항목" && x.done === true && x.estPages === 40);
       const futCustomKept = w01.some((x) => x && x.id === "pw-custom-fut" && x.isCustom === true);
-      const futSeedAdded = w01.some((x) => x && x.id === "w2701-1c");
+      const futSeedAdded = w01.some((x) => x && x.id === "w2701-1p1");
       const noDupP3 = !w01.some((x) => x && x.id === "w2701-c32");
       return p27.planMasterVersion === 13 && isFrozenWeekKey("2026-12-W51") && isFrozenWeekKey("2026-12-W52") &&
         !isFrozenWeekKey("2026-12-W53") && !isFrozenWeekKey("2027-01-W1") &&
@@ -1384,12 +1386,12 @@ window.HSPC = window.HSPC || {};
       const w51Snap = JSON.stringify(w51Orig);
       const w52Snap = JSON.stringify(w52Orig);
       const w53Snap = JSON.stringify(w53FrzCard);
-      st.plans["2027"].planMasterVersion = 13;
+      st.plans["2027"].planMasterVersion = 14;
       st.plans["2027"].frozenWeeks = { "2026-12-W51": JSON.parse(w51Snap), "2026-12-W52": JSON.parse(w52Snap) };
       st.plans["2027"].cascade.weeks["2026-12-W51"] = [];
       st.plans["2027"].cascade.weeks["2026-12-W52"] = [];
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [JSON.parse(w53Snap)];
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261231_planMasterV13: true });
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261231_planMasterV13: true, v20261231_planMasterV14: true });
       delete st.migrations.v20261220_workout10Units;
       delete st.migrations.v20261228_dedupW53;
       delete st.migrations.v20261228_stripNonRndEstPages;
@@ -1401,7 +1403,7 @@ window.HSPC = window.HSPC || {};
       const w51Ok = JSON.stringify(p27.cascade.weeks["2026-12-W51"]) === w51Snap && JSON.stringify(p27.frozenWeeks["2026-12-W51"]) === w51Snap;
       const w52Ok = JSON.stringify(p27.cascade.weeks["2026-12-W52"]) === w52Snap && JSON.stringify(p27.frozenWeeks["2026-12-W52"]) === w52Snap;
       const w53Item = (p27.cascade.weeks["2026-12-W53"] || []).find((x) => x && x.id === "w2653-frz");
-      return p27.planMasterVersion === 13 && w51Ok && w52Ok && JSON.stringify(w53Item) === w53Snap;
+      return p27.planMasterVersion === 14 && w51Ok && w52Ok && JSON.stringify(w53Item) === w53Snap;
     });
 
     // v10.2.3 Plan-B: plan2027Master integrity, zero banned jargon, future tier & required <= 95 (#95)
@@ -1490,27 +1492,182 @@ window.HSPC = window.HSPC || {};
       return ok && okBack && before.pct === 50 && after.pct === 100 && after.optCnt === 1 && restored.pct === 50 && restored.optCnt === 0;
     });
 
-    check("98. v10.2.4: 동결 주차(W51·W52)·frozen 항목 쓰기 가드(삭제·마스터 보충·자동진행 차단)", () => {
+    check("98. v10.2.6: 동결 주차(W51·W52) 자동덮어쓰기 차단 + UI 직접 삭제 즉시 허용", () => {
       if (!PlanController || typeof PlanController.guardedDeleteWeekNode !== "function" || typeof PlanController.fillMasterCascade !== "function") return false;
       const st = clone();
-      PlanController.setFreezeUnlock("2026-12-W51", false);
-      PlanController.setFreezeUnlock("2026-12-W52", false);
-      PlanController.setFreezeUnlock("2026-12-W53", false);
       st.plans["2027"].cascade.weeks["2026-12-W51"] = [{ id: "frz-51", pillarId: 1, div: "rnd", text: "51W 고정", estPages: 10, done: true }];
       st.plans["2027"].cascade.weeks["2026-12-W52"] = [];
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [{ id: "frz-53", pillarId: 1, div: "rnd", text: "53W 고정", estPages: 20, done: false, frozen: true }];
-      const del51 = PlanController.guardedDeleteWeekNode(st, "2026-12-W51", "frz-51", { skipSave: true, skipRender: true, silent: true });
-      const del53 = PlanController.guardedDeleteWeekNode(st, "2026-12-W53", "frz-53", { skipSave: true, skipRender: true, silent: true });
       const prog51 = PlanController.applyProgressToCurrentWeek(st, { weekKeyOverride: "2026-12-W51", title: "침투", keywords: ["51W"], units: 5 });
       const prog53 = PlanController.applyProgressToCurrentWeek(st, { weekKeyOverride: "2026-12-W53", title: "침투", keywords: ["53W"], units: 5 });
       PlanController.fillMasterCascade(st);
       const w52StillEmpty = (st.plans["2027"].cascade.weeks["2026-12-W52"] || []).length === 0;
-      const w51Kept = (st.plans["2027"].cascade.weeks["2026-12-W51"] || []).some((x) => x.id === "frz-51");
-      const w53Kept = (st.plans["2027"].cascade.weeks["2026-12-W53"] || []).some((x) => x.id === "frz-53");
-      PlanController.setFreezeUnlock("2026-12-W53", true);
-      const delUnlocked = PlanController.guardedDeleteWeekNode(st, "2026-12-W53", "frz-53", { skipSave: true, skipRender: true, silent: true });
-      PlanController.setFreezeUnlock("2026-12-W53", false);
-      return !del51 && !del53 && prog51 === null && prog53 === null && w52StillEmpty && w51Kept && w53Kept && delUnlocked;
+      const uiUnlocked = PlanController.isNodeLocked(st.plans["2027"].cascade.weeks["2026-12-W53"][0], "2026-12-W53") === false;
+      const del51 = PlanController.guardedDeleteWeekNode(st, "2026-12-W51", "frz-51", { skipSave: true, skipRender: true, silent: true });
+      const del53 = PlanController.guardedDeleteWeekNode(st, "2026-12-W53", "frz-53", { skipSave: true, skipRender: true, silent: true });
+      return prog51 === null && prog53 === null && w52StillEmpty && uiUnlocked && del51 && del53;
+    });
+
+    // v10.2.5 Plan-Fix-1: migratePlanMasterV14 53W dispersal + future cleanup + studyData 1:1 + multi-subject (#99~#100)
+    check("99. v10.2.5: migratePlanMasterV14 W53 미시작 3.2~3.5 분산(3.1 무손상) · 금지어 제거 · required <= 95", () => {
+      if (typeof migratePlanMasterV14 !== "function") return false;
+      const c31Orig = { id: "adopt-tray-31", pillarId: 1, div: "rnd", text: "3.1 통치구조의 구성원리", parentId: "m2612-c3", estPages: 85, done: false, doneUnits: 11, dailyLogs: { "수": 11 }, frozen: true };
+      const c31Snap = JSON.stringify(c31Orig);
+      const p27 = {
+        planMasterVersion: 13,
+        cascade: {
+          quarters: { Q1: [], Q2: [], Q3: [], Q4: [] },
+          months: { "2026-12": [{ id: "m2612-c3", pillarId: 1, div: "rnd", text: "제3편 통치구조", parentId: "q1-1" }] },
+          weeks: {
+            "2026-12-W53": [
+              JSON.parse(c31Snap),
+              { id: "adopt-tray-32", pillarId: 1, div: "rnd", text: "3.2 국회", parentId: "m2612-c3", estPages: 65, done: false, doneUnits: 0 },
+              { id: "adopt-tray-33", pillarId: 1, div: "rnd", text: "3.3 대통령과 행정부", parentId: "m2612-c3", estPages: 46, done: false, doneUnits: 0 },
+              { id: "w2653-1", pillarId: 1, div: "rnd", text: "3.4 법원", parentId: "m2612-c3", estPages: 20, done: false, doneUnits: 0 },
+              { id: "w2653-2", pillarId: 1, div: "rnd", text: "3.5 헌법재판", parentId: "m2612-c3", estPages: 88, done: false, doneUnits: 0 }
+            ],
+            "2027-01-W1": [
+              { id: "w2701-1a", pillarId: 1, div: "rnd", text: "헌법 핵심판례 2회독 (1.1~2.2)", estPages: 36, done: false },
+              { id: "w2701-1c", pillarId: 1, div: "rnd", text: "19년 PSAT 3영역 풀이 및 오답", estPages: 42, done: false },
+              { id: "w2701-1pre", pillarId: 2, div: "rnd", text: "기상역학 1.2~1.3 개념 읽기", estPages: 15, done: false },
+              { id: "w2701-1dca", pillarId: 6, div: "fin", text: "상반기 분할매수 1회차 (안전 한도 311만 / 유입 시 354만)", done: false },
+              { id: "w2701-1ops", pillarId: 8, div: "infra", text: "HSPC v10.1.2~v10.2 배선 점검", done: false },
+              { id: "202701W1-bt", pillarId: 4, div: "hc", text: "격주 인바디 측정 및 식단 목표 조정", done: false }
+            ],
+            "2027-01-W2": [
+              { id: "w2701-2b", pillarId: 1, div: "rnd", text: "20년 PSAT 3영역 풀이", estPages: 48, done: false },
+              { id: "w2701-2f", pillarId: 6, div: "fin", text: "1월 금통위 기준금리 점검", done: false },
+              { id: "w2701-2ops", pillarId: 8, div: "infra", text: "HSPC v10.2 4배치 배선 마감", done: false }
+            ]
+          }
+        }
+      };
+      migratePlanMasterV14(p27);
+      const w53 = p27.cascade.weeks["2026-12-W53"] || [];
+      const w01 = p27.cascade.weeks["2027-01-W1"] || [];
+      const w02 = p27.cascade.weeks["2027-01-W2"] || [];
+      const w03 = p27.cascade.weeks["2027-01-W3"] || [];
+      const c31Kept = JSON.stringify(w53.find((x) => x && x.id === "adopt-tray-31")) === c31Snap;
+      const w53NoUnstartedP3 = !w53.some((x) => x && Number(x.pillarId) === 1 && /^3\.[2-5]\s/.test(String(x.text || "")));
+      const movedOk = w01.some((x) => x && x.id === "adopt-tray-32" && x.estPages === 65) &&
+        w02.some((x) => x && x.id === "adopt-tray-33" && x.estPages === 46) &&
+        w02.some((x) => x && x.id === "w2653-1" && x.estPages === 20) &&
+        w03.some((x) => x && x.id === "w2653-2" && x.estPages === 88);
+      const noDup01 = w01.filter((x) => x && Number(x.pillarId) === 1 && /^3\.2\s/.test(String(x.text || ""))).length === 1;
+      const banRe = /하프 풀이|3영역|분할매수|311만|354만|금통위|격주 인바디|v10\.1|v10\.2|개념 읽기/;
+      const meta = window.HSPC.WEEK_META_2027 || {};
+      let banHits = 0;
+      let overCap = 0;
+      Object.entries(p27.cascade.weeks || {}).forEach(([wk, arr]) => {
+        if (!meta[wk] || meta[wk].startDate <= "2026-12-30") return;
+        let req = 0;
+        (arr || []).forEach((it) => {
+          if (!it) return;
+          if (banRe.test(String(it.text || ""))) banHits++;
+          if (it.div === "rnd" && it.tier !== "optional") req += Number(it.estPages || 0);
+        });
+        if (req > 95) overCap++;
+      });
+      return p27.planMasterVersion === 14 && c31Kept && w53NoUnstartedP3 && movedOk && noDup01 && banHits === 0 && overCap === 0;
+    });
+
+    check("100. v10.2.5: 시드 금지어 0건 · 월요일 인바디 실적발표 · 월 1회 리밸런싱 · 01W~02W 다과목 분배", () => {
+      const cas = window.HSPC.create2027MasterCascade();
+      const banRe = /하프 풀이|3영역|분할매수|311만|354만|금통위|격주 인바디|v10\.1|v10\.2|개념 읽기/;
+      let banHits = 0;
+      let inbCount = 0;
+      let rebCount = 0;
+      Object.values(cas.quarters || {}).forEach((arr) => (arr || []).forEach((n) => { if (n && banRe.test(String(n.text || ""))) banHits++; }));
+      Object.values(cas.months || {}).forEach((arr) => (arr || []).forEach((n) => { if (n && banRe.test(String(n.text || ""))) banHits++; }));
+      Object.entries(cas.weeks || {}).forEach(([, arr]) => (arr || []).forEach((it) => {
+        if (!it) return;
+        if (banRe.test(String(it.text || ""))) banHits++;
+        if (String(it.text || "").includes("인바디 실적발표") && it.dayHint === "월") inbCount++;
+        if (it.text === "포트폴리오 리밸런싱 점검") rebCount++;
+      }));
+      const studyTitles = new Set((window.HSPC.STUDY_UNITS || []).map((u) => u && u.title).filter(Boolean));
+      const w01 = cas.weeks["2027-01-W1"] || [];
+      const w04 = cas.weeks["2027-01-W4"] || [];
+      const titleMatchOk = w01.some((x) => studyTitles.has(x.text)) && w04.some((x) => studyTitles.has(x.text));
+      const w04TueSubjects = new Set(w04.filter((x) => x.div === "rnd" && String(x.dayHint || "").includes("화")).map((x) => {
+        if (/언어|자료|상황/.test(x.text)) return "psat";
+        if (Number(x.pillarId) === 2) return "met";
+        return "const";
+      }));
+      return banHits === 0 && inbCount === 26 && rebCount === 12 && titleMatchOk && w04TueSubjects.size >= 3;
+    });
+
+    // v10.2.6 Plan-Fix-2: Ghost W5 fix, 52W numerator fix, Pull-from-Future, Mandalart 70% + Popover (#101~#104)
+    check("101. v10.2.6: 2027년 1월/2월 주차 드롭다운 1~4주차만 출력 (유령 5주차 0건)", () => {
+      if (!PlanController || typeof PlanController.getWeekOptionsForMonth !== "function") return false;
+      const st = clone();
+      const jan = PlanController.getWeekOptionsForMonth("2027-01", st.plans["2027"]).map((o) => o.val);
+      const feb = PlanController.getWeekOptionsForMonth("2027-02", st.plans["2027"]).map((o) => o.val);
+      const mar = PlanController.getWeekOptionsForMonth("2027-03", st.plans["2027"]).map((o) => o.val);
+      const dec = PlanController.getWeekOptionsForMonth("2026-12", st.plans["2027"]).map((o) => o.val);
+      return JSON.stringify(jan) === '["W1","W2","W3","W4"]' &&
+        JSON.stringify(feb) === '["W1","W2","W3","W4"]' &&
+        JSON.stringify(mar) === '["W1","W2","W3","W4","W5"]' &&
+        JSON.stringify(dec) === '["W51","W52","W53"]';
+    });
+
+    check("102. v10.2.6: 52주차 필수 분자/분모 일치 (비-R&D dailyLogs 혼입 0)", () => {
+      if (!PlanController || typeof PlanController.computeWeekUnitKpi !== "function") return false;
+      const w52Mock = [
+        { id: "r-done", pillarId: 1, div: "rnd", text: "2.6 사회적 기본권", estPages: 13, done: true, doneUnits: 13, dailyLogs: { "일": 13 } },
+        { id: "r-todo", pillarId: 1, div: "rnd", text: "17 오답", estPages: 15, done: false, doneUnits: 0 },
+        { id: "hc-wo", pillarId: 3, div: "hc", text: "Pull", done: true, dailyLogs: { "월": 10 } },
+        { id: "fin-pt", pillarId: 6, div: "fin", text: "알바", done: true, dailyLogs: { "일": 56 } },
+        { id: "fin-sv", pillarId: 6, div: "fin", text: "적금", done: true, dailyLogs: { "화": 2 } }
+      ];
+      const k = PlanController.computeWeekUnitKpi(w52Mock);
+      const hcUnits = PlanController.getTaskDoneUnits(w52Mock[2]);
+      const ptUnits = PlanController.getTaskDoneUnits(w52Mock[3]);
+      return hcUnits === 0 && ptUnits === 0 && k.doneU === 13 && k.totalU === 28 && k.pct === 46 && k.summaryLine.includes("13/28단위 (46%)");
+    });
+
+    check("103. v10.2.6: 미래 계획 선택 끌어오기 -> 미실행 복귀 시 달성률 변동 0% & 자동 복귀", () => {
+      if (!PlanController || typeof PlanController.pullFutureTaskToOptional !== "function" || typeof PlanController.returnBorrowedTask !== "function") return false;
+      const st = clone();
+      st.plans["2027"].cascade.weeks["2027-01-W1"] = [
+        { id: "req-1", pillarId: 1, div: "rnd", text: "필수1", estPages: 20, done: true, doneUnits: 20, tier: "required" },
+        { id: "req-2", pillarId: 1, div: "rnd", text: "필수2", estPages: 20, done: false, doneUnits: 0, tier: "required" }
+      ];
+      st.plans["2027"].cascade.weeks["2027-01-W2"] = [
+        { id: "fut-1", pillarId: 1, div: "rnd", text: "미래 과제", estPages: 10, done: false, doneUnits: 0, tier: "required" }
+      ];
+      const kBefore = PlanController.computeWeekUnitKpi(st.plans["2027"].cascade.weeks["2027-01-W1"]);
+      const pulled = PlanController.pullFutureTaskToOptional(st, "2027-01-W1", "2027-01-W2", "fut-1", { skipSave: true, skipRender: true });
+      const kAfterPull = PlanController.computeWeekUnitKpi(st.plans["2027"].cascade.weeks["2027-01-W1"]);
+      const retOk = Boolean(pulled && PlanController.returnBorrowedTask(st, "2027-01-W1", pulled.id, { skipSave: true, skipRender: true }));
+      const kAfterReturn = PlanController.computeWeekUnitKpi(st.plans["2027"].cascade.weeks["2027-01-W1"]);
+      // Expired auto-return test
+      const pulled2 = PlanController.pullFutureTaskToOptional(st, "2027-01-W1", "2027-01-W2", "fut-1", { skipSave: true, skipRender: true });
+      const expiredCnt = PlanController.reconcileExpiredBorrowedTasks(st, "2027-01-15");
+      const removedAfterExpire = Boolean(pulled2 && !st.plans["2027"].cascade.weeks["2027-01-W1"].some((x) => x && x.id === pulled2.id));
+      const origStillIntact = st.plans["2027"].cascade.weeks["2027-01-W2"].some((x) => x && x.id === "fut-1" && x.done === false);
+      return Boolean(pulled && pulled.tier === "optional" && pulled.borrowedFromWeek === "2027-01-W2") &&
+        kBefore.pct === 50 && kAfterPull.pct === 50 && retOk && kAfterReturn.pct === 50 &&
+        expiredCnt === 1 && removedAfterExpire && origStillIntact;
+    });
+
+    check("104. v10.2.6: 2027 만다라트 2026 혼입 0건 + 70% 기준 + 구간 진척률 + 팝오버 오픈", () => {
+      const MR = window.HSPC.MandalaRules;
+      if (!MR || typeof PlanController.openMandalaPopover !== "function") return false;
+      const st = clone();
+      st.dailyRecords = [{ date: "2026-12-28", market: { close: 19190 }, actuals: { healthcare: { weightKg: 68.6, proteinG: 140, carbG: 260, fatG: 70, kcal: 2300 }, infra: { totalSleepMinutes: 480, regularityScore: 80 } } }];
+      st.inbodySeries = [{ date: "2026-12-28", weightKg: 68.6, muscleKg: 31.7, fatPct: 20.2 }];
+      st.routineChecks = { "2026-12-28": { "hb-cardio": { done: true, updatedAt: 1 }, "hb-cheat": { done: true, updatedAt: 1 }, "hb-off": { done: true, updatedAt: 1 } } };
+      st.plans["2027"].habitLogs = { "2026-12-W53": { "hb-cardio": 2, "hb-cheat": 1 } };
+      st.plans["2027"].cascade.quarters.Q1 = [{ id: "q1-ir-test", pillarId: 8, div: "infra", text: "1Q 분기 실적발표", done: false }];
+      const m = MR.evaluateAll(st, st.plans["2027"]);
+      const noLeak26 = m["p3-6"].pct === 0 && m["p5-3"].pct === 0 && m["p5-6"].pct === 0 && m["p5-1"].pct === 0 && m["p5-2"].pct === 0 && m["p8-3"].pct === 0;
+      const rangeOk = m["p4-1"].pct === Math.round(((31.7 - 31.6) / (34.0 - 31.6)) * 100) && m["p4-2"].pct === 0;
+      const pop = PlanController.openMandalaPopover(4, 1, st);
+      const popTxt = pop ? pop.textContent : "";
+      const popOk = Boolean(pop && popTxt.includes("현재값 / 목표값") && popTxt.includes("달성 기준") && popTxt.includes("산출 공식") && popTxt.includes("연결 출처"));
+      if (typeof PlanController.closeMandalaPopover === "function") PlanController.closeMandalaPopover();
+      return noLeak26 && rangeOk && popOk;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

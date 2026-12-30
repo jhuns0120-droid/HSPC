@@ -10,9 +10,45 @@ window.HSPC = window.HSPC || {};
 window.HSPC.MandalaRules = (function () {
   const DELOAD_WEEKS = new Set(["2027-01W", "2027-07W", "2027-14W", "2027-20W", "2027-27W", "2027-34W", "2027-40W", "2027-46W"]);
   const FULL_REST_WEEKS = new Set(["2027-08W", "2027-26W", "2027-30W", "2027-52W"]);
-  const PLAN_START_DATE = "2026-12-13";
+  const PLAN_2027_START = "2027-01-01";
+  const HABIT_DAILY_TARGET_PCT = 70;
+  const HABIT_WEEKLY_TARGET_WEEKS = 36;
+  const BODY_BASELINES = Object.freeze({
+    weightStart: 68.6,
+    weightTarget: 75.0,
+    muscleStart: 31.6,
+    muscleTarget: 34.0,
+    fatStart: 20.2,
+    fatTarget: 16.0
+  });
+  const LIFT_BASELINES = Object.freeze({
+    latpulldown: Object.freeze({ start: 90, target: 120 }),
+    bench: Object.freeze({ start: 82.5, target: 90 }),
+    squat: Object.freeze({ start: 110, target: 130 })
+  });
   const KBO_SEASON_START = 13;
   const KBO_SEASON_END = 44;
+
+  function rangePct(cur, start, target) {
+    const n = Number(cur);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const span = target - start;
+    if (span === 0) return 0;
+    return clamp(((n - start) / span) * 100, 0, 100);
+  }
+
+  function dailyHabit70Pct(doneDays, totalDays) {
+    if (!totalDays || totalDays <= 0) return 0;
+    return clamp((((doneDays / totalDays) * 100) / HABIT_DAILY_TARGET_PCT) * 100, 0, 100);
+  }
+
+  function weeklyHabit70Pct(doneWeeks) {
+    return clamp((safeNum(doneWeeks, 0) / HABIT_WEEKLY_TARGET_WEEKS) * 100, 0, 100);
+  }
+
+  function is2027WeekKey(wk) {
+    return String(wk || "").startsWith("2027-");
+  }
 
   function clamp(v, lo, hi) {
     const n = Number(v);
@@ -175,7 +211,7 @@ window.HSPC.MandalaRules = (function () {
   function countHabitMatches(plan, habitId, predicate, state, routineKey) {
     const hc = getHabitChecksMap(plan);
     const byWeekVal = {};
-    Object.keys(hc).filter(isPlanWeekKey).forEach((wk) => {
+    Object.keys(hc).filter(is2027WeekKey).forEach((wk) => {
       if (hc[wk] && Object.prototype.hasOwnProperty.call(hc[wk], habitId)) {
         byWeekVal[wk] = hc[wk][habitId];
       }
@@ -183,10 +219,10 @@ window.HSPC.MandalaRules = (function () {
     if (routineKey && state && state.routineChecks && typeof state.routineChecks === "object") {
       const rcCounts = {};
       Object.entries(state.routineChecks).forEach(([d, obj]) => {
-        if (d < PLAN_START_DATE || !obj || typeof obj !== "object") return;
+        if (d < PLAN_2027_START || !obj || typeof obj !== "object") return;
         if (!Object.prototype.hasOwnProperty.call(obj, routineKey)) return;
         const wk = getPlanWeekKeyForRule(d);
-        if (!isPlanWeekKey(wk)) return;
+        if (!is2027WeekKey(wk)) return;
         if (!Object.prototype.hasOwnProperty.call(rcCounts, wk)) rcCounts[wk] = 0;
         if (obj[routineKey] && obj[routineKey].done) rcCounts[wk] += 1;
       });
@@ -201,18 +237,18 @@ window.HSPC.MandalaRules = (function () {
       const val = byWeekVal[wk];
       if (predicate ? predicate(val, wk) : Boolean(val)) done += 1;
     });
-    return { done, total: weeks.length, pct: Math.round((done / weeks.length) * 100) };
+    return { done, total: weeks.length, pct: safePct(weeklyHabit70Pct(done)) };
   }
 
   function getRoutineCheckDays(state, itemId) {
     const rc = (state && state.routineChecks && typeof state.routineChecks === "object") ? state.routineChecks : {};
-    const dates = Object.keys(rc).filter((d) => d >= PLAN_START_DATE && rc[d] && typeof rc[d] === "object");
-    if (!dates.length) return { done: 0, total: 0, pct: 0 };
+    const dates = Object.keys(rc).filter((d) => d >= PLAN_2027_START && rc[d] && typeof rc[d] === "object");
+    if (!dates.length) return { done: 0, total: 0, ratePct: 0, pct: 0 };
     let done = 0;
     dates.forEach((d) => {
       if (rc[d][itemId] && rc[d][itemId].done) done += 1;
     });
-    return { done, total: dates.length, pct: Math.round((done / dates.length) * 100) };
+    return { done, total: dates.length, ratePct: Math.round((done / dates.length) * 100), pct: safePct(dailyHabit70Pct(done, dates.length)) };
   }
 
   function getCascadeTaskMatchPct(plan, matcher) {
@@ -220,7 +256,7 @@ window.HSPC.MandalaRules = (function () {
     let total = 0;
     let done = 0;
     Object.entries(weeks).forEach(([wk, arr]) => {
-      if (!Array.isArray(arr)) return;
+      if (!Array.isArray(arr) || !is2027WeekKey(wk)) return;
       arr.forEach((it) => {
         if (!it || !matcher(it, wk)) return;
         total += 1;
@@ -269,9 +305,15 @@ window.HSPC.MandalaRules = (function () {
     }).length;
     return {
       totalDays: recs.length,
+      protDays,
+      carbDays,
+      fatDays,
       protPct: recs.length ? Math.round((protDays / recs.length) * 100) : 0,
       carbPct: recs.length ? Math.round((carbDays / recs.length) * 100) : 0,
       fatPct: recs.length ? Math.round((fatDays / recs.length) * 100) : 0,
+      prot70Pct: safePct(dailyHabit70Pct(protDays, recs.length)),
+      carb70Pct: safePct(dailyHabit70Pct(carbDays, recs.length)),
+      fat70Pct: safePct(dailyHabit70Pct(fatDays, recs.length)),
       allWeekly,
       recs
     };
@@ -312,10 +354,29 @@ window.HSPC.MandalaRules = (function () {
     return "idle";
   }
 
+  function inferSourceLabel(src) {
+    const s = String(src || "").toLowerCase();
+    if (s.includes("inbody")) return "인바디";
+    if (s.includes("workout")) return "운동 기록";
+    if (s.includes("routine") || s.includes("habit") || s.includes("offdays")) return "습관 트래커";
+    if (s.includes("study")) return "학습 기록";
+    if (s.includes("media")) return "미디어 스냅샷";
+    if (s.includes("cascade")) return "주간·분기 계획";
+    if (s.includes("finance") || s.includes("company") || s.includes("earnings") || s.includes("fy2026")) return "자산·재무";
+    if (s.includes("event")) return "캘린더 일정";
+    if (s.includes("daily")) return "일간 실적";
+    return "HSPC SSOT";
+  }
+
   function mk(id, pctRaw, formula, actualText, targetText, detail, source, item, opts) {
     const isNa = Boolean(opts && opts.isNa);
     const hasOverride = Boolean(item && item.manualOverride);
     const pct = isNa ? 0 : safePct(hasOverride ? item.progress : pctRaw);
+    const criteria = (opts && opts.criteria) || (
+      String(formula || "").includes("36주") ? "연 52주 중 70%(36주+) 충족" :
+      String(formula || "").includes("70%") ? "2027 누적 기록일 70% 이상 (100% 환산)" :
+      "2027-01-01 기산 · 목표 대비 달성률"
+    );
     return {
       id,
       pct,
@@ -325,7 +386,9 @@ window.HSPC.MandalaRules = (function () {
       actualText,
       targetText,
       detail,
+      criteria,
       source: source || "HSPC SSOT",
+      sourceLabel: (opts && opts.sourceLabel) || inferSourceLabel(source),
       isManualOverride: hasOverride,
       isNa
     };
@@ -436,9 +499,12 @@ window.HSPC.MandalaRules = (function () {
     const lat = computeBestLiftWeightKg(state, "latpulldown");
     const bench = computeBestLiftWeightKg(state, "bench");
     const squat = computeBestLiftWeightKg(state, "squat");
-    out["p3-0"] = mk("p3-0", (lat.bestWeightKg / 120) * 100, "bestWeightKg / 120 × 100 (워밍업·원암 제외)", lat.bestWeightKg ? `${lat.bestWeightKg}kg × ${lat.bestReps}회${lat.est1rmKg ? ` (참고1RM ${lat.est1rmKg}kg)` : ""}` : "실수행 기록 없음", "120kg", lat.bestDate ? `최고 기록일 ${lat.bestDate} (${lat.bestName})` : "양측 Lat Pull Down 실수행 최고 중량 기준", "workout.history", itemById.get("p3-0"));
-    out["p3-1"] = mk("p3-1", (bench.bestWeightKg / 90) * 100, "bestWeightKg / 90 × 100 (워밍업·인클라인 제외)", bench.bestWeightKg ? `${bench.bestWeightKg}kg × ${bench.bestReps}회${bench.est1rmKg ? ` (참고1RM ${bench.est1rmKg}kg)` : ""}` : "실수행 기록 없음", "90kg", bench.bestDate ? `최고 기록일 ${bench.bestDate} (${bench.bestName})` : "Flat Bench Press 실수행 최고 중량 기준", "workout.history", itemById.get("p3-1"));
-    out["p3-2"] = mk("p3-2", (squat.bestWeightKg / 130) * 100, "bestWeightKg / 130 × 100 (워밍업·불가리안 제외)", squat.bestWeightKg ? `${squat.bestWeightKg}kg × ${squat.bestReps}회${squat.est1rmKg ? ` (참고1RM ${squat.est1rmKg}kg)` : ""}` : "실수행 기록 없음", "130kg", squat.bestDate ? `최고 기록일 ${squat.bestDate} (${squat.bestName})` : "Barbell Squat 실수행 최고 중량 기준", "workout.history", itemById.get("p3-2"));
+    const latBase = LIFT_BASELINES.latpulldown;
+    const benchBase = LIFT_BASELINES.bench;
+    const squatBase = LIFT_BASELINES.squat;
+    out["p3-0"] = mk("p3-0", rangePct(lat.bestWeightKg, latBase.start, latBase.target), `(최고중량 - ${latBase.start}) / (${latBase.target} - ${latBase.start}) × 100`, lat.bestWeightKg ? `${lat.bestWeightKg}kg × ${lat.bestReps}회${lat.est1rmKg ? ` (참고1RM ${lat.est1rmKg}kg)` : ""}` : "실수행 기록 없음", `${latBase.target}kg`, lat.bestDate ? `시작 ${latBase.start}kg → 목표 ${latBase.target}kg · 최고일 ${lat.bestDate}` : "양측 Lat Pull Down 실수행 최고 중량 기준", "workout.history", itemById.get("p3-0"), { criteria: `구간 진척률 (${latBase.start}→${latBase.target}kg)`, sourceLabel: "운동 기록" });
+    out["p3-1"] = mk("p3-1", rangePct(bench.bestWeightKg, benchBase.start, benchBase.target), `(최고중량 - ${benchBase.start}) / (${benchBase.target} - ${benchBase.start}) × 100`, bench.bestWeightKg ? `${bench.bestWeightKg}kg × ${bench.bestReps}회${bench.est1rmKg ? ` (참고1RM ${bench.est1rmKg}kg)` : ""}` : "실수행 기록 없음", `${benchBase.target}kg`, bench.bestDate ? `시작 ${benchBase.start}kg → 목표 ${benchBase.target}kg · 최고일 ${bench.bestDate}` : "Flat Bench Press 실수행 최고 중량 기준", "workout.history", itemById.get("p3-1"), { criteria: `구간 진척률 (${benchBase.start}→${benchBase.target}kg)`, sourceLabel: "운동 기록" });
+    out["p3-2"] = mk("p3-2", rangePct(squat.bestWeightKg, squatBase.start, squatBase.target), `(최고중량 - ${squatBase.start}) / (${squatBase.target} - ${squatBase.start}) × 100`, squat.bestWeightKg ? `${squat.bestWeightKg}kg × ${squat.bestReps}회${squat.est1rmKg ? ` (참고1RM ${squat.est1rmKg}kg)` : ""}` : "실수행 기록 없음", `${squatBase.target}kg`, squat.bestDate ? `시작 ${squatBase.start}kg → 목표 ${squatBase.target}kg · 최고일 ${squat.bestDate}` : "Barbell Squat 실수행 최고 중량 기준", "workout.history", itemById.get("p3-2"), { criteria: `구간 진척률 (${squatBase.start}→${squatBase.target}kg)`, sourceLabel: "운동 기록" });
 
     const evalCycle = (id, label, cycleNums) => {
       const metaMap = window.HSPC.WEEK_META_2027 || {};
@@ -462,7 +528,8 @@ window.HSPC.MandalaRules = (function () {
     evalCycle("p3-5", "Recovery(2,5,8)", [2, 5, 8]);
 
     const cardio = countHabitMatches(pObj, "hb-cardio", (v) => safeNum(v, 0) > 0, state, "hb-cardio");
-    out["p3-6"] = mk("p3-6", cardio.pct, "hb-cardio 주간 기록 충족률 (routineChecks SSOT)", `${cardio.done}/${cardio.total}주`, "주 1~5회 꾸준히", "주간 유산소 수행 습관 누적", "routineChecks / habitLogs[hb-cardio]", itemById.get("p3-6"));
+    const cardioStarted = cardio.total > 0 || cardio.done > 0;
+    out["p3-6"] = mk("p3-6", cardioStarted ? cardio.pct : 0, `2027 충족 주수 / ${HABIT_WEEKLY_TARGET_WEEKS}주 × 100`, cardioStarted ? `${cardio.done}/${HABIT_WEEKLY_TARGET_WEEKS}주` : "2027 시작 전", `${HABIT_WEEKLY_TARGET_WEEKS}주 (52주 중 70%)`, "2027-01-01 기산 주간 유산소 수행 습관", "routineChecks / habitLogs[hb-cardio]", itemById.get("p3-6"), { criteria: `연 52주 중 70%(${HABIT_WEEKLY_TARGET_WEEKS}주+) · 2027 기산`, sourceLabel: "습관 트래커" });
 
     const deloadCompliance = (() => {
       let ok = 0;
@@ -478,29 +545,29 @@ window.HSPC.MandalaRules = (function () {
     const sAm = getRoutineCheckDays(state, "supp_am");
     const sBrk = getRoutineCheckDays(state, "supp_brk");
     const sPm = getRoutineCheckDays(state, "supp_pm");
+    const has27SuppOrRec = recs27.length > 0 || sAm.total > 0 || sBrk.total > 0 || sPm.total > 0;
     const suppPct = (sAm.pct + sBrk.pct + sPm.pct) / 3;
     const injuries = safeNum(state && state.workout && state.workout.injuryCount, 0);
     const injPct = injuries === 0 ? 100 : Math.max(0, 100 - injuries * 30);
-    out["p3-7"] = mk("p3-7", deloadCompliance * 0.4 + suppPct * 0.4 + injPct * 0.2, "디로딩 40% + 영양제3종 40% + 무부상 20%", `디로딩 ${Math.round(deloadCompliance)}% · 영양제 ${Math.round(suppPct)}% · 부상 ${injuries}건`, "100%", "회복·영양제·부상 예방 종합 점수", "routineChecks / dailyRecords", itemById.get("p3-7"));
+    out["p3-7"] = mk("p3-7", has27SuppOrRec ? (deloadCompliance * 0.4 + suppPct * 0.4 + injPct * 0.2) : 0, "디로딩 40% + 영양제3종(70% 환산) 40% + 무부상 20%", has27SuppOrRec ? `디로딩 ${Math.round(deloadCompliance)}% · 영양제 ${Math.round(suppPct)}% · 부상 ${injuries}건` : "2027 시작 전", "70%+ 기준 100% 환산", "2027-01-01 기산 회복·영양제·부상 예방", "routineChecks / dailyRecords", itemById.get("p3-7"), { criteria: "2027 누적 기록일 70% 이상 · 2027 기산", sourceLabel: "습관 트래커" });
 
     // ── Pillar 4: 식단 (헬스케어) ──
     const curW = latestIb ? safeNum(latestIb.weightKg, 0) : safeNum(latestRec?.actuals?.healthcare?.weightKg, 0);
     const curM = latestIb ? safeNum(latestIb.muscleKg, 0) : 0;
     const curF = latestIb ? safeNum(latestIb.fatPct, 0) : 0;
     const weighChk = getRoutineCheckDays(state, "wake_weigh");
-    out["p4-0"] = mk("p4-0", curW ? (curW / 75) * 100 : 0, "최근 체중 / 75kg × 100", curW ? `${curW.toFixed(1)}kg` : "미측정", "75.0kg", `인바디/일간 SSOT 체중${weighChk.total ? ` · 측정루틴 ${weighChk.done}/${weighChk.total}일 (${weighChk.pct}%)` : ""}`, "inbodySeries / dailyRecords / routineChecks", itemById.get("p4-0"));
-    out["p4-1"] = mk("p4-1", curM ? (curM / 34) * 100 : 0, "골격근량 / 34kg × 100", curM ? `${curM.toFixed(1)}kg` : "미측정", "34.0kg", "인바디 SSOT 골격근량", "inbodySeries", itemById.get("p4-1"));
-    const fatPctVal = curF ? (curF <= 16 ? 100 : Math.max(0, ((25 - curF) / (25 - 16)) * 100)) : 0;
-    out["p4-2"] = mk("p4-2", fatPctVal, "25%→16% 선형 진행률", curF ? `${curF.toFixed(1)}%` : "미측정", "16.0%", "인바디 SSOT 체지방률 목표", "inbodySeries", itemById.get("p4-2"));
+    out["p4-0"] = mk("p4-0", rangePct(curW, BODY_BASELINES.weightStart, BODY_BASELINES.weightTarget), `(현재 - ${BODY_BASELINES.weightStart}) / (${BODY_BASELINES.weightTarget} - ${BODY_BASELINES.weightStart}) × 100`, curW ? `${curW.toFixed(1)}kg` : "미측정", `${BODY_BASELINES.weightTarget.toFixed(1)}kg`, `구간 기준 ${BODY_BASELINES.weightStart}→${BODY_BASELINES.weightTarget}kg${weighChk.total ? ` · 측정루틴 ${weighChk.done}/${weighChk.total}일 (${weighChk.ratePct}%)` : ""}`, "inbodySeries / dailyRecords / routineChecks", itemById.get("p4-0"), { criteria: `구간 진척률 (${BODY_BASELINES.weightStart}→${BODY_BASELINES.weightTarget}kg)`, sourceLabel: "인바디" });
+    out["p4-1"] = mk("p4-1", rangePct(curM, BODY_BASELINES.muscleStart, BODY_BASELINES.muscleTarget), `(현재 - ${BODY_BASELINES.muscleStart}) / (${BODY_BASELINES.muscleTarget} - ${BODY_BASELINES.muscleStart}) × 100`, curM ? `${curM.toFixed(1)}kg` : "미측정", `${BODY_BASELINES.muscleTarget.toFixed(1)}kg`, `구간 기준 ${BODY_BASELINES.muscleStart}→${BODY_BASELINES.muscleTarget}kg (0 기준 왜곡 방지)`, "inbodySeries", itemById.get("p4-1"), { criteria: `구간 진척률 (${BODY_BASELINES.muscleStart}→${BODY_BASELINES.muscleTarget}kg)`, sourceLabel: "인바디" });
+    out["p4-2"] = mk("p4-2", rangePct(curF, BODY_BASELINES.fatStart, BODY_BASELINES.fatTarget), `(${BODY_BASELINES.fatStart} - 현재) / (${BODY_BASELINES.fatStart} - ${BODY_BASELINES.fatTarget}) × 100`, curF ? `${curF.toFixed(1)}%` : "미측정", `${BODY_BASELINES.fatTarget.toFixed(1)}%`, `구간 기준 ${BODY_BASELINES.fatStart}%→${BODY_BASELINES.fatTarget}%`, "inbodySeries", itemById.get("p4-2"), { criteria: `구간 진척률 (${BODY_BASELINES.fatStart}%→${BODY_BASELINES.fatTarget}%)`, sourceLabel: "인바디" });
 
-    const macroAvg = (macros.protPct + macros.carbPct + macros.fatPct) / 3;
+    const macroAvg = (macros.prot70Pct + macros.carb70Pct + macros.fat70Pct) / 3;
     const bulkMs = getCascadeTaskMatchPct(pObj, (it) => String(it.text || "").includes("벌크업"));
     const dietMs = getCascadeTaskMatchPct(pObj, (it) => String(it.text || "").includes("다이어트"));
-    out["p4-3"] = mk("p4-3", (bulkMs.pct * 0.5) + (macroAvg * 0.5), "벌크업 마일스톤 50% + 식단준수 50%", `마일스톤 ${bulkMs.pct}% · 식단 ${Math.round(macroAvg)}%`, "100%", "상반기 벌크업(75kg·근육34kg)", "cascade / dailyRecords", itemById.get("p4-3"));
-    out["p4-4"] = mk("p4-4", (dietMs.pct * 0.5) + (macroAvg * 0.5), "다이어트 마일스톤 50% + 식단준수 50%", `마일스톤 ${dietMs.pct}% · 식단 ${Math.round(macroAvg)}%`, "100%", "하반기 다이어트(체지방16%)", "cascade / dailyRecords", itemById.get("p4-4"));
-    out["p4-5"] = mk("p4-5", macros.carbPct, "탄수화물≥180g 일수 비율", `${macros.carbPct}%`, "80%+", "일간 탄수화물 달성률 (hb-carb 1:1)", "dailyRecords.healthcare", itemById.get("p4-5"));
-    out["p4-6"] = mk("p4-6", macros.protPct, "단백질≥체중×1.8g 일수 비율", `${macros.protPct}%`, "90%+", "일간 단백질 달성률 (hb-prot 1:1)", "dailyRecords.healthcare", itemById.get("p4-6"));
-    out["p4-7"] = mk("p4-7", macros.fatPct, "지방 비중 20~35% 일수 비율", `${macros.fatPct}%`, "85%+", "일간 지방 적정 비중 (hb-fat 1:1)", "dailyRecords.healthcare", itemById.get("p4-7"));
+    out["p4-3"] = mk("p4-3", (bulkMs.pct * 0.5) + (macroAvg * 0.5), "벌크업 마일스톤 50% + 식단(70% 환산) 50%", recs27.length || bulkMs.done ? `마일스톤 ${bulkMs.pct}% · 식단 ${Math.round(macroAvg)}%` : "2027 시작 전", "70%+ 기준 100%", "상반기 벌크업(75kg·근육34kg)", "cascade / dailyRecords", itemById.get("p4-3"), { criteria: "2027 기산 · 식단 70% 기준", sourceLabel: "일간 실적" });
+    out["p4-4"] = mk("p4-4", (dietMs.pct * 0.5) + (macroAvg * 0.5), "다이어트 마일스톤 50% + 식단(70% 환산) 50%", recs27.length || dietMs.done ? `마일스톤 ${dietMs.pct}% · 식단 ${Math.round(macroAvg)}%` : "2027 시작 전", "70%+ 기준 100%", "하반기 다이어트(체지방16%)", "cascade / dailyRecords", itemById.get("p4-4"), { criteria: "2027 기산 · 식단 70% 기준", sourceLabel: "일간 실적" });
+    out["p4-5"] = mk("p4-5", macros.carb70Pct, `유지율(${macros.carbPct}%) / ${HABIT_DAILY_TARGET_PCT}% × 100 (상한 100%)`, recs27.length ? `${macros.carbDays}/${recs27.length}일 (${macros.carbPct}%)` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "탄수화물≥180g 일수 (2027 기산)", "dailyRecords.healthcare", itemById.get("p4-5"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "습관 트래커" });
+    out["p4-6"] = mk("p4-6", macros.prot70Pct, `유지율(${macros.protPct}%) / ${HABIT_DAILY_TARGET_PCT}% × 100 (상한 100%)`, recs27.length ? `${macros.protDays}/${recs27.length}일 (${macros.protPct}%)` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "단백질≥체중×1.8g 일수 (2027 기산)", "dailyRecords.healthcare", itemById.get("p4-6"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "습관 트래커" });
+    out["p4-7"] = mk("p4-7", macros.fat70Pct, `유지율(${macros.fatPct}%) / ${HABIT_DAILY_TARGET_PCT}% × 100 (상한 100%)`, recs27.length ? `${macros.fatDays}/${recs27.length}일 (${macros.fatPct}%)` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "지방 비중 20~35% 일수 (2027 기산)", "dailyRecords.healthcare", itemById.get("p4-7"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "습관 트래커" });
 
     // ── Pillar 5: 휴식 (경영지원 — 잔여 8셀 완결) ──
     const wakeChk = getRoutineCheckDays(state, "wake_bed");
@@ -511,27 +578,30 @@ window.HSPC.MandalaRules = (function () {
       const mins = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
       return mins >= 375 && mins <= 495; // 06:15~08:15
     }).length;
-    const wakePct = wakeChk.total > 0 ? wakeChk.pct : (recs27.length ? (wakeTimeOk / recs27.length) * 100 : 0);
-    out["p5-0"] = mk("p5-0", wakePct, "기상 루틴(07~08시) 또는 06:15~08:15 기상일 비율", `${Math.round(wakePct)}%`, "85%+", "기상시각 고정 (hb-wake)", "routineChecks / dailyRecords", itemById.get("p5-0"));
+    const hasWake27 = wakeChk.total > 0 || recs27.length > 0;
+    const wakeRawRate = wakeChk.total > 0 ? wakeChk.ratePct : (recs27.length ? Math.round((wakeTimeOk / recs27.length) * 100) : 0);
+    const wakePct = wakeChk.total > 0 ? wakeChk.pct : safePct(dailyHabit70Pct(wakeTimeOk, recs27.length));
+    out["p5-0"] = mk("p5-0", hasWake27 ? wakePct : 0, `유지율(${wakeRawRate}%) / ${HABIT_DAILY_TARGET_PCT}% × 100`, hasWake27 ? `유지율 ${wakeRawRate}%` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "기상시각 고정 (hb-wake · 2027 기산)", "routineChecks / dailyRecords", itemById.get("p5-0"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "습관 트래커" });
 
-    const rec30 = allRecs.slice(-30);
-    const avgReg = rec30.length ? rec30.reduce((s, r) => s + safeNum(r.actuals?.infra?.regularityScore, 0), 0) / rec30.length : 0;
-    out["p5-1"] = mk("p5-1", (avgReg / 70) * 100, "최근 30일 평균 regularityScore / 70 × 100", `${Math.round(avgReg)}점`, "70점+", "수면 규칙성 방어력", "dailyRecords.infra", itemById.get("p5-1"));
+    const regOkDays = recs27.filter((r) => safeNum(r.actuals?.infra?.regularityScore, 0) >= 50).length;
+    const regRate = recs27.length ? Math.round((regOkDays / recs27.length) * 100) : 0;
+    out["p5-1"] = mk("p5-1", recs27.length ? dailyHabit70Pct(regOkDays, recs27.length) : 0, `유지율(${regRate}%) / ${HABIT_DAILY_TARGET_PCT}% × 100 (규칙성≥50점)`, recs27.length ? `${regOkDays}/${recs27.length}일 (${regRate}%)` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "2027-01-01 기산 수면 규칙성 방어력", "dailyRecords.infra", itemById.get("p5-1"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "일간 실적" });
 
     const slpOk = recs27.filter((r) => {
       const m = safeNum(r.actuals?.infra?.totalSleepMinutes, 0);
       return m >= 420 && m <= 540;
     }).length;
-    const slpPct = recs27.length ? (slpOk / recs27.length) * 100 : 0;
-    out["p5-2"] = mk("p5-2", slpPct, "420~540분(7~9h) 충족일 비율", `${slpOk}/${recs27.length}일 (${Math.round(slpPct)}%)`, "85%+", "최적 수면시간 유지", "dailyRecords.infra", itemById.get("p5-2"));
+    const slpRate = recs27.length ? Math.round((slpOk / recs27.length) * 100) : 0;
+    out["p5-2"] = mk("p5-2", recs27.length ? dailyHabit70Pct(slpOk, recs27.length) : 0, `유지율(${slpRate}%) / ${HABIT_DAILY_TARGET_PCT}% × 100 (420~540분)`, recs27.length ? `${slpOk}/${recs27.length}일 (${slpRate}%)` : "2027 시작 전", `${HABIT_DAILY_TARGET_PCT}% 이상`, "2027-01-01 기산 최적 수면시간 유지", "dailyRecords.infra", itemById.get("p5-2"), { criteria: `2027 누적 기록일 ${HABIT_DAILY_TARGET_PCT}% 이상 (100% 환산)`, sourceLabel: "일간 실적" });
 
     const cheatHab = countHabitMatches(pObj, "hb-cheat", (v) => Boolean(v), state, "hb-cheat");
     const bingeCnt = recs27.filter((r) => safeNum(r.actuals?.healthcare?.kcal, 0) > 3500).length;
     const mCount = Math.max(1, new Set(recs27.map((r) => r.date.slice(0, 7))).size);
     const bingePenalty = bingeCnt > mCount ? Math.min(50, (bingeCnt - mCount) * 15) : 0;
-    out["p5-3"] = mk("p5-3", Math.max(0, (cheatHab.total ? cheatHab.pct : 0) - bingePenalty), "리피드 준수율 - 비계획(>3,500kcal) 초과 페널티", `준수 ${cheatHab.pct}% (${cheatHab.done}/${cheatHab.total}주) · 과식 ${bingeCnt}일`, "월 과식 ≤1회", "계획된 리피드/치팅 데이 관리", "routineChecks / habitLogs / healthcare", itemById.get("p5-3"));
+    const hasCheat27 = cheatHab.total > 0 || recs27.length > 0;
+    out["p5-3"] = mk("p5-3", hasCheat27 ? Math.max(0, weeklyHabit70Pct(cheatHab.done) - bingePenalty) : 0, `준수 주수 / ${HABIT_WEEKLY_TARGET_WEEKS}주 × 100 - 과식 페널티`, hasCheat27 ? `${cheatHab.done}/${HABIT_WEEKLY_TARGET_WEEKS}주 · 과식 ${bingeCnt}일` : "2027 시작 전", `${HABIT_WEEKLY_TARGET_WEEKS}주 (52주 중 70%)`, "2027-01-01 기산 계획된 리피드/치팅 데이", "routineChecks / habitLogs / healthcare", itemById.get("p5-3"), { criteria: `연 52주 중 70%(${HABIT_WEEKLY_TARGET_WEEKS}주+) · 2027 기산`, sourceLabel: "습관 트래커" });
 
-    out["p5-4"] = mk("p5-4", deloadCompliance, "디로딩 8주(1,7,14,20,27,34,40,46W) 65~70% 준수율", `${Math.round(deloadCompliance)}%`, "100%", "계획된 디로딩 볼륨 제어", "dailyRecords.healthcare", itemById.get("p5-4"));
+    out["p5-4"] = mk("p5-4", deloadCompliance, "디로딩 8주(1,7,14,20,27,34,40,46W) 65~70% 준수율", macros.allWeekly.some(([ck]) => DELOAD_WEEKS.has(ck)) ? `${Math.round(deloadCompliance)}%` : "2027 시작 전", "100%", "계획된 디로딩 볼륨 제어", "dailyRecords.healthcare", itemById.get("p5-4"), { criteria: "디로딩 8주 볼륨 ≤42,000kg", sourceLabel: "일간 실적" });
 
     const restStat = (() => {
       let ok = 0;
@@ -544,37 +614,41 @@ window.HSPC.MandalaRules = (function () {
       });
       return { ok, tot, pct: tot ? (ok / tot) * 100 : 0 };
     })();
-    out["p5-5"] = mk("p5-5", restStat.pct, "완전휴식 4주(8,26,30,52W) 운동 0kg 준수율", restStat.tot ? `${restStat.ok}/${restStat.tot}주` : "도래 전 대기", "100%", "완전휴식주간 준수", "dailyRecords.healthcare", itemById.get("p5-5"));
+    out["p5-5"] = mk("p5-5", restStat.pct, "완전휴식 4주(8,26,30,52W) 운동 0kg 준수율", restStat.tot ? `${restStat.ok}/${restStat.tot}주` : "도래 전 대기", "100%", "완전휴식주간 준수", "dailyRecords.healthcare", itemById.get("p5-5"), { criteria: "완전휴식 4주 운동 볼륨 0kg", sourceLabel: "일간 실적" });
 
     const offMap = (state && state.offDays && typeof state.offDays === "object") ? state.offDays : {};
     const offByW = new Map();
     Object.entries(offMap).forEach(([d, v]) => {
-      if (!v || !v.enabled || d < PLAN_START_DATE) return;
+      if (!v || !v.enabled || d < PLAN_2027_START) return;
       const ck = getPlanWeekKeyForRule(d);
+      if (!is2027WeekKey(ck)) return;
       offByW.set(ck, (offByW.get(ck) || 0) + 1);
     });
     const offWeeksOk = Array.from(offByW.values()).filter((cnt) => cnt === 1).length;
     const offHab = countHabitMatches(pObj, "hb-off", (v) => Boolean(v), state, "hb-off");
-    const offPct = offByW.size > 0 ? Math.round((offWeeksOk / Math.max(1, offByW.size)) * 100) : offHab.pct;
-    out["p5-6"] = mk("p5-6", offPct, "주 1회 공부 Off-day 적정 사용 주수 비율", `${offByW.size ? `${offWeeksOk}/${offByW.size}주` : `${offHab.done}/${offHab.total}주`}`, "주 1회 적정", "hb-off ↔ offDays 1:1 양방향 연동", "state.offDays / routineChecks", itemById.get("p5-6"));
+    const hasOff27 = offByW.size > 0 || offHab.total > 0;
+    const offDoneWks = offByW.size > 0 ? offWeeksOk : offHab.done;
+    const offPct = hasOff27 ? weeklyHabit70Pct(offDoneWks) : 0;
+    out["p5-6"] = mk("p5-6", offPct, `적정 주수 / ${HABIT_WEEKLY_TARGET_WEEKS}주 × 100`, hasOff27 ? `${offDoneWks}/${HABIT_WEEKLY_TARGET_WEEKS}주` : "2027 시작 전", `${HABIT_WEEKLY_TARGET_WEEKS}주 (52주 중 70%)`, "2027-01-01 기산 hb-off ↔ offDays 연동", "state.offDays / routineChecks", itemById.get("p5-6"), { criteria: `연 52주 중 70%(${HABIT_WEEKLY_TARGET_WEEKS}주+) · 2027 기산`, sourceLabel: "습관 트래커" });
 
-    const travelEvs = (state.customEvents || []).concat(pObj.annualEvents || []).filter((e) => e && e.category === "travel");
-    const todayStr = window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : "2026-12-26";
+    const travelEvs = (state.customEvents || []).concat(pObj.annualEvents || []).filter((e) => e && e.category === "travel" && String(e.date || e.startDate || "") >= PLAN_2027_START);
+    const todayStr = window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : "2026-12-31";
     const travelDone = travelEvs.filter((e) => (e.endDate || e.date || "") <= todayStr || e.done).length;
-    out["p5-7"] = mk("p5-7", travelEvs.length ? (travelDone / travelEvs.length) * 100 : 0, "category=travel 일정 완료율", travelEvs.length ? `${travelDone}/${travelEvs.length}건` : "등록 일정 0건", "연 1~2회", "캘린더 여행 일정 실행률", "customEvents / annualEvents", itemById.get("p5-7"));
+    out["p5-7"] = mk("p5-7", travelEvs.length ? (travelDone / travelEvs.length) * 100 : 0, "2027 travel 일정 완료율", travelEvs.length ? `${travelDone}/${travelEvs.length}건` : "2027 시작 전", "연 1~2회", "2027 캘린더 여행 일정 실행률", "customEvents / annualEvents", itemById.get("p5-7"), { criteria: "2027-01-01 기산 일정 완료", sourceLabel: "캘린더 일정" });
 
     // ── Pillar 6: 자산 (자산관리) ──
-    out["p6-0"] = mk("p6-0", cashflow.netZeroPct, "월간 Net-Zero 통과율 (72만 적립 depositDeltaExcluded 제외)", cashflow.months.length ? `${cashflow.nzPass}/${cashflow.months.length}월` : "집계 대기", "100%", "변동현금흐름 ≥ 0 방어", "dailyRecords.finance", itemById.get("p6-0"));
+    out["p6-0"] = mk("p6-0", cashflow.netZeroPct, "월간 Net-Zero 통과율 (72만 적립 depositDeltaExcluded 제외)", cashflow.months.length ? `${cashflow.nzPass}/${cashflow.months.length}월` : "2027 시작 전", "100%", "변동현금흐름 ≥ 0 방어", "dailyRecords.finance", itemById.get("p6-0"), { criteria: "2027 월간 변동현금흐름 ≥ 0", sourceLabel: "자산·재무" });
 
     const deficitOk = cashflow.months.every((m) => m.net >= 0 || safeNum(state?.financeMeta?.rewardSpentByMonth?.[m.ym], 0) === 0);
-    out["p6-1"] = mk("p6-1", deficitOk && cashflow.months.length ? 100 : (deficitOk ? 50 : 0), "적자 월 리워드 0원 & 누적잉여 30% 이하", deficitOk ? "준수 중" : "초과 주의", "적자 월 0원 · ≤30%", "보상 소비 규율", "dailyRecords.finance", itemById.get("p6-1"));
+    out["p6-1"] = mk("p6-1", cashflow.months.length ? (deficitOk ? 100 : 0) : 0, "적자 월 리워드 0원 & 누적잉여 30% 이하", cashflow.months.length ? (deficitOk ? "준수 중" : "초과 주의") : "2027 시작 전", "적자 월 0원 · ≤30%", "보상 소비 규율", "dailyRecords.finance", itemById.get("p6-1"), { criteria: "2027 적자 월 리워드 0원", sourceLabel: "자산·재무" });
 
-    const dcaMs = getCascadeTaskMatchPct(pObj, (it, wk) => wk.startsWith("2027-") && String(it.text || "").toLowerCase().includes("dca"));
+    const dcaMs = getCascadeTaskMatchPct(pObj, (it, wk) => is2027WeekKey(wk) && (String(it.text || "").toLowerCase().includes("dca") || String(it.text || "").includes("리밸런싱")));
     const ledgerSync = getRoutineCheckDays(state, "wake_data");
     const cashGuardOk = cashPct >= 12.0;
+    const hasFin27 = ledgerSync.total > 0 || dcaMs.done > 0 || todayStr >= PLAN_2027_START;
     const rawP62 = (dcaMs.pct * 0.5) + (ledgerSync.pct * 0.25) + (cashGuardOk ? 25 : 0);
     const cappedP62 = cashGuardOk ? rawP62 : Math.min(50, rawP62);
-    out["p6-2"] = mk("p6-2", cappedP62, "DCA 50% + 장부동기화 25% + 현금가드 25% (현금<12% 시 50% 캡)", `현금 ${cashPct.toFixed(1)}% · DCA ${dcaMs.pct}%`, "현금 ≥12.0% · 100%", cashGuardOk ? "포트폴리오 규율 양호" : "통합현금 12% 미달로 50% 캡 적용 중", "company / routineChecks", itemById.get("p6-2"));
+    out["p6-2"] = mk("p6-2", hasFin27 ? cappedP62 : 0, "리밸런싱 50% + 장부동기화(70% 환산) 25% + 현금가드 25%", hasFin27 ? `현금 ${cashPct.toFixed(1)}% · 점검 ${dcaMs.done}/${dcaMs.total}` : "2027 시작 전", "현금 ≥12.0% · 100%", cashGuardOk ? "포트폴리오 규율 양호" : "통합현금 12% 미달로 50% 캡 적용 중", "company / routineChecks", itemById.get("p6-2"), { criteria: "2027 기산 · 현금 12%+ 가드", sourceLabel: "자산·재무" });
 
     const snap26 = state && state.fy2026ClosingSnapshot;
     const baseEquity = snap26 ? safeNum(snap26.stockPortfolioValue, 0) : 0;
@@ -587,10 +661,10 @@ window.HSPC.MandalaRules = (function () {
     out["p6-5"] = mk("p6-5", savMs.pct, "매월 22일 주택청약 2만 납입률", `${savMs.done}/${savMs.total}월`, "12/12월", "주택청약 자동적립", "cascade.weeks / savingsAccounts", itemById.get("p6-5"));
 
     const macroMs = getCascadeTaskMatchPct(pObj, (it, wk) => wk.startsWith("2027-") && (String(it.text || "").includes("FOMC") || String(it.text || "").includes("금통위")));
-    out["p6-6"] = mk("p6-6", macroMs.pct, "FOMC 8회 + 금통위 8회 점검 완료율", `${macroMs.done}/${macroMs.total}회`, "16/16회", "주요 매크로 통화정책 점검", "cascade.weeks", itemById.get("p6-6"));
+    out["p6-6"] = mk("p6-6", macroMs.pct, "2027 거시 점검 완료율", macroMs.total ? `${macroMs.done}/${macroMs.total}회` : "2027 시작 전", "월간 점검", "주요 매크로 통화정책 점검", "cascade.weeks", itemById.get("p6-6"));
 
-    const scrMs = getCascadeTaskMatchPct(pObj, (it, wk) => wk.startsWith("2027-") && (String(it.text || "").includes("주도주") || String(it.text || "").includes("스크리닝")));
-    out["p6-7"] = mk("p6-7", scrMs.pct, "월 1회 주도주 스크리닝 완료율", `${scrMs.done}/${scrMs.total}월`, "12/12월", "시장 주도주 분석", "cascade.weeks", itemById.get("p6-7"));
+    const scrMs = getCascadeTaskMatchPct(pObj, (it, wk) => wk.startsWith("2027-") && (String(it.text || "").includes("주도주") || String(it.text || "").includes("스크리닝") || String(it.text || "").includes("리밸런싱")));
+    out["p6-7"] = mk("p6-7", scrMs.pct, "월 1회 리밸런싱·시장 점검 완료율", scrMs.total ? `${scrMs.done}/${scrMs.total}월` : "2027 시작 전", "12/12월", "시장 주도주·리밸런싱 점검", "cascade.weeks", itemById.get("p6-7"));
 
     // ── Pillar 7: 신야적지 (미디어) ──
     out["p7-0"] = mk("p7-0", (media.videos / 20) * 100, "2027 월간 스냅샷 롱폼 합 / 20편", `${media.videos} / 20편`, "20편", "mediaMonthlySnapshots 연간 업로드 합계", "mediaMonthlySnapshots", itemById.get("p7-0"));
@@ -629,8 +703,8 @@ window.HSPC.MandalaRules = (function () {
     const curPrice = latestRec ? safeNum(latestRec.market?.close, 10000) : 10000;
     out["p8-2"] = mk("p8-2", (curPrice / 50000) * 100, "현재 종가 / 50,000원 × 100", `${curPrice.toLocaleString()}원`, "50,000원", "HSPC 목표주가 달성률", "dailyRecords.market.close", itemById.get("p8-2"));
 
-    const qCheck = ["Q1", "Q2", "Q3", "Q4"].filter((qk) => ((pObj.cascade?.quarters?.[qk]) || []).some((t) => t && t.done && String(t.text || "").includes("결산") || String(t.text || "").includes("실적발표"))).length;
-    out["p8-3"] = mk("p8-3", (qCheck / 4) * 100, "Q1~Q4 분기 마일스톤 점검 완료 / 4", `${qCheck}/4분기`, "4/4분기", "분기별 마일스톤 리셋 및 점검", "cascade.quarters", itemById.get("p8-3"));
+    const qCheck = ["Q1", "Q2", "Q3", "Q4"].filter((qk) => ((pObj.cascade?.quarters?.[qk]) || []).some((t) => t && t.done && (String(t.text || "").includes("결산") || String(t.text || "").includes("실적발표")))).length;
+    out["p8-3"] = mk("p8-3", (qCheck / 4) * 100, "Q1~Q4 분기 마일스톤 점검 완료 / 4", `${qCheck}/4분기`, "4/4분기", "분기별 마일스톤 리셋 및 점검", "cascade.quarters", itemById.get("p8-3"), { criteria: "2027 Q1~Q4 분기 완료", sourceLabel: "주간·분기 계획" });
 
     const fy27Rev = ((state && state.weeklyEarningsHistory) || [])
       .filter((w) => w && String(w.closedAt || "") >= "2027-01-01")
@@ -639,7 +713,8 @@ window.HSPC.MandalaRules = (function () {
 
     const fbCnt = Object.keys(pObj.weeklyFeedback || {}).filter((k) => k.startsWith("2027-")).length;
     const slumpBed = getRoutineCheckDays(state, "bed_plan");
-    out["p8-5"] = mk("p8-5", Math.max(Math.min(100, (fbCnt / 52) * 100), slumpBed.pct), "weeklyFeedback 또는 취침 슬럼프 체크 주간 비율", `피드백 ${fbCnt}주 · 취침점검 ${slumpBed.pct}%`, "주 1회", "번아웃·슬럼프 조기 감지", "weeklyFeedback / routineChecks", itemById.get("p8-5"));
+    const hasSlump27 = fbCnt > 0 || slumpBed.total > 0;
+    out["p8-5"] = mk("p8-5", hasSlump27 ? Math.max(weeklyHabit70Pct(fbCnt), slumpBed.pct) : 0, `max(피드백/${HABIT_WEEKLY_TARGET_WEEKS}주, 취침점검/${HABIT_DAILY_TARGET_PCT}%)`, hasSlump27 ? `피드백 ${fbCnt}주 · 취침점검 ${slumpBed.ratePct}%` : "2027 시작 전", "70%+ 기준 100%", "2027-01-01 기산 번아웃·슬럼프 감지", "weeklyFeedback / routineChecks", itemById.get("p8-5"), { criteria: `2027 누적 ${HABIT_DAILY_TARGET_PCT}%+ 또는 ${HABIT_WEEKLY_TARGET_WEEKS}주+`, sourceLabel: "습관 트래커" });
 
     const buybackExec = safeNum(state?.company?.buybackExecuted, 0);
     const buybackLim = safeNum(window.HSPC.CONSTANTS?.BUYBACK_TOTAL_LIMIT, 3000000000) || 3000000000;
@@ -663,6 +738,12 @@ window.HSPC.MandalaRules = (function () {
     computeBestLiftWeightKg,
     matchesLift,
     isWarmupSet,
+    rangePct,
+    PLAN_2027_START,
+    HABIT_DAILY_TARGET_PCT,
+    HABIT_WEEKLY_TARGET_WEEKS,
+    BODY_BASELINES,
+    LIFT_BASELINES,
     DELOAD_WEEKS,
     FULL_REST_WEEKS
   };

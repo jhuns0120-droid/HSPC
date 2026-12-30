@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.2.4";
+  const APP_VERSION = "v10.2.6";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -27,6 +27,7 @@
     migratePlanMasterV11,
     migratePlanMasterV12,
     migratePlanMasterV13,
+    migratePlanMasterV14,
     normalizeState,
     getInbodyPairForWeek,
     ensureClosedPastWeeks,
@@ -3742,8 +3743,9 @@
     const options = opts && typeof opts === "object" ? opts : {};
     const targetState = options.stateOverride || appState;
     const todayStr = window.HSPC.getTodayLocalStr();
+    const effToday = options.todayOverride || todayStr;
     const dStr = normalizeLocalDateStr(dateStr || spectrumDateStr || todayStr);
-    if (dStr > todayStr) return { ok: false, reason: "future", dateStr: dStr };
+    if (dStr > effToday) return { ok: false, reason: "future", dateStr: dStr };
 
     const meta = resolveHabitMeta(idOrKey);
     if (meta.habitDef && meta.habitDef.mode === "auto") {
