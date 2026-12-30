@@ -659,7 +659,7 @@ window.HSPC.evaluateBioTwinLayer1 = function evaluateBioTwinLayer1(state, option
   }
 
   const rawLine3 = master?.dailySummary3Lines?.line3_today_action
-    || "오늘 핵심 행동: 고정 단백질 앵커 2슬롯(70g) 최우선 섭취로 136g 이상 완주";
+    || "오늘 핵심 행동: 단백질 136g 이상 · 순탄수 기준 충족";
 
   const lines = [
     {

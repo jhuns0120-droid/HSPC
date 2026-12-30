@@ -578,12 +578,176 @@ window.HSPC.FinanceBoard = (function () {
       </div>`;
   }
 
+  const CASH_ALPHA_ANCHORS = [
+    { symbol: "153130.KS", label: "단기채", targetPct: 85, role: "anchor" },
+    { symbol: "114260.KS", label: "국고3Y", targetPct: 15, role: "anchor" },
+    { symbol: "411060.KS", label: "금현물", targetPct: 0, role: "quarantined" },
+    { symbol: "329750.KS", label: "달러단기채", targetPct: 0, role: "quarantined" }
+  ];
+
+  function extractSafeCashAlpha(data) {
+    const src = data && typeof data === "object" && !Array.isArray(data) ? data : null;
+    const raw = src && src.cashAlpha && typeof src.cashAlpha === "object" && !Array.isArray(src.cashAlpha)
+      ? src.cashAlpha
+      : null;
+    const hasFeed = Boolean(raw);
+
+    const signalMap = {};
+    if (raw && raw.etfSignals && typeof raw.etfSignals === "object" && !Array.isArray(raw.etfSignals)) {
+      Object.keys(raw.etfSignals).forEach((sym) => {
+        if (typeof raw.etfSignals[sym] === "string") signalMap[sym] = raw.etfSignals[sym].trim().toUpperCase();
+      });
+    }
+    const rawEtfs = raw && Array.isArray(raw.etfs) ? raw.etfs : (raw && Array.isArray(raw.etfUniverse) ? raw.etfUniverse : []);
+    rawEtfs.forEach((entry) => {
+      if (!entry || typeof entry !== "object") return;
+      const sym = String(entry.symbol || entry.ticker || "").trim();
+      const st = String(entry.status || entry.signal || "").trim().toUpperCase();
+      if (sym && st) signalMap[sym] = st;
+    });
+
+    const anchors = CASH_ALPHA_ANCHORS.map((a) => {
+      let sig = signalMap[a.symbol] || "";
+      if (!sig && hasFeed) sig = a.role === "anchor" ? "ACTIVE" : "FALLBACK_TO_153130";
+      return { symbol: a.symbol, label: a.label, targetPct: a.targetPct, role: a.role, signal: sig };
+    });
+
+    const dcaTierRaw = raw && typeof raw.dcaTier === "string" ? raw.dcaTier.trim().toUpperCase() : "";
+    const unlockRaw = raw && isFin(raw.unlockProgressPct) ? Number(raw.unlockProgressPct) : null;
+    const unlockProgressPct = unlockRaw !== null ? Math.max(0, Math.min(100, Number(unlockRaw.toFixed(1)))) : null;
+
+    let cashGuardrailPass = null;
+    if (raw && typeof raw.cashGuardrailPass === "boolean") {
+      cashGuardrailPass = raw.cashGuardrailPass;
+    } else if (src && src.portfolio && isFin(src.portfolio.cashRatioPct)) {
+      cashGuardrailPass = Number(src.portfolio.cashRatioPct) >= 12.0;
+    }
+
+    const irp30PctCompliant = raw && typeof raw.irp30PctCompliant === "boolean" ? raw.irp30PctCompliant : null;
+    const taxHarvestMode = raw && typeof raw.taxHarvestMode === "string" ? raw.taxHarvestMode.trim().toUpperCase() : "";
+    const asOfStr = raw && typeof raw.asOf === "string" ? raw.asOf.trim() : "";
+    const asOfMonthMatch = asOfStr.match(/^\d{4}-(\d{2})/);
+    const asOfMonth = asOfMonthMatch ? Number(asOfMonthMatch[1]) : null;
+    const harvestWindowActive = Boolean(
+      raw && (raw.harvestWindowActive === true || (taxHarvestMode && (asOfMonth === 11 || asOfMonth === 12)))
+    );
+
+    const rebalanceDue = Boolean(raw && raw.rebalanceDue === true);
+    const rebalanceDday = raw && isFin(raw.rebalanceDday) ? Math.max(0, Math.round(Number(raw.rebalanceDday))) : null;
+
+    const rawAction = raw && (raw.nextAction ?? raw.pendingAction ?? raw.level3Action);
+    const actionTxt = typeof rawAction === "string" ? rawAction.trim().slice(0, 120) : "";
+
+    return {
+      hasFeed,
+      rebalanceDue,
+      rebalanceDday,
+      anchors,
+      dcaTier: dcaTierRaw,
+      unlockProgressPct,
+      cashGuardrailPass,
+      irp30PctCompliant,
+      taxHarvestMode,
+      harvestWindowActive,
+      nextAction: actionTxt
+    };
+  }
+
+  function caSignalBadgeMeta(sig, hasFeed, role) {
+    if (!hasFeed || !sig) return { label: "대기", cls: "is-neutral" };
+    if (sig === "REBAL_DUE") return { label: "조정", cls: "is-warn" };
+    if (sig === "ACTIVE") return { label: "활성", cls: "is-ok" };
+    if (sig === "FALLBACK_TO_153130" || sig === "FALLBACK" || sig === "QUARANTINED") {
+      return { label: "격리", cls: "is-neutral" };
+    }
+    return { label: role === "anchor" ? "유지" : "격리", cls: "is-neutral" };
+  }
+
+  function buildCashAlphaCard(data) {
+    const ca = extractSafeCashAlpha(data);
+    const headPillCls = ca.rebalanceDue ? "is-warn" : "is-neutral";
+    const headPillBase = ca.rebalanceDue ? "리밸런싱 필요" : (ca.hasFeed ? "유지" : "피드 대기");
+    const headPillTxt = ca.rebalanceDday !== null ? `${headPillBase} · D-${ca.rebalanceDday}` : headPillBase;
+
+    const basketRowsHtml = ca.anchors.map((a) => {
+      const m = caSignalBadgeMeta(a.signal, ca.hasFeed, a.role);
+      return `
+        <div class="fb-ca-etf-row">
+          <span class="fb-ca-etf-name">${escapeHtml(a.label)} <span class="fb-ca-sym fb-num">${escapeHtml(a.symbol)}</span></span>
+          <span class="fb-ca-etf-right fb-num">
+            <strong>${a.targetPct}%</strong>
+            <span class="fb-pill ${m.cls}">${m.label}</span>
+          </span>
+        </div>`;
+    }).join("");
+
+    const tierLabel = ca.dcaTier === "FULL_354"
+      ? "풀가동"
+      : ((ca.dcaTier === "BASE_306" || ca.dcaTier === "BASE_311") ? "기본 트랙" : (ca.hasFeed ? "기본" : "대기"));
+    const guardCls = ca.cashGuardrailPass === true ? "is-ok" : (ca.cashGuardrailPass === false ? "is-danger" : "is-neutral");
+    const guardTxt = ca.cashGuardrailPass === true ? "현금 12% 통과" : (ca.cashGuardrailPass === false ? "현금 12% 미달" : "가드 대기");
+    const pctWidth = ca.unlockProgressPct !== null ? ca.unlockProgressPct : 0;
+    const pctLabel = ca.unlockProgressPct !== null ? `${ca.unlockProgressPct.toFixed(0)}%` : "-";
+
+    const irpCls = ca.irp30PctCompliant === true ? "is-ok" : (ca.irp30PctCompliant === false ? "is-danger" : "is-neutral");
+    const irpTxt = ca.irp30PctCompliant === true ? "IRP 30% 충족" : (ca.irp30PctCompliant === false ? "IRP 30% 미달" : "IRP 대기");
+    let taxLabel = "세제 대기";
+    let taxCls = "is-neutral";
+    if (ca.taxHarvestMode === "STEPUP" || ca.taxHarvestMode === "TAX_GAIN_HARVEST_STEPUP") {
+      taxLabel = "공제 활용";
+      taxCls = ca.harvestWindowActive ? "is-warn" : "is-ok";
+    } else if (ca.taxHarvestMode === "LOSS_OFFSET" || ca.taxHarvestMode === "TAX_LOSS_HARVEST_LOSERS") {
+      taxLabel = "손실 상계";
+      taxCls = ca.harvestWindowActive ? "is-warn" : "is-danger";
+    }
+
+    const actionDisplay = ca.nextAction ? escapeHtml(ca.nextAction) : "대기 신호 없음";
+    const actionCls = ca.nextAction ? "is-active" : "is-empty";
+
+    return `
+      <div class="fb-card fb-ca-card" id="fb-cash-alpha-card">
+        <div class="fb-ca-head">
+          <span class="fb-section-title">CASH-ALPHA v2</span>
+          <span class="fb-pill ${headPillCls} fb-num">${escapeHtml(headPillTxt)}</span>
+        </div>
+        <div class="fb-ca-grid">
+          <div class="fb-ca-slot">
+            <div class="fb-ca-slot-lbl">방어 바스켓</div>
+            <div class="fb-ca-etf-list">${basketRowsHtml}</div>
+          </div>
+          <div class="fb-ca-slot">
+            <div class="fb-ca-slot-lbl">현금 가드 · DCA</div>
+            <div class="fb-ca-slot-row fb-num">
+              <strong class="fb-ca-val">${escapeHtml(tierLabel)}</strong>
+              <span class="fb-pill ${guardCls}">${guardTxt}</span>
+            </div>
+            <div class="fb-ca-meter-wrap fb-num">
+              <div class="fb-ca-track"><div class="fb-ca-fill" style="width:${pctWidth.toFixed(1)}%;"></div></div>
+              <span class="fb-ca-pct">해금 ${pctLabel}</span>
+            </div>
+          </div>
+          <div class="fb-ca-slot">
+            <div class="fb-ca-slot-lbl">IRP · 세제</div>
+            <div class="fb-ca-chip-row">
+              <span class="fb-pill ${irpCls}">${irpTxt}</span>
+              <span class="fb-pill ${taxCls}">${taxLabel}</span>
+            </div>
+          </div>
+          <div class="fb-ca-slot">
+            <div class="fb-ca-slot-lbl">승인 대기</div>
+            <div class="fb-ca-action ${actionCls}">${actionDisplay}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
   function buildHtml(data, meta) {
     if (!data || typeof data !== "object" || Array.isArray(data) || !data.portfolio) {
       return `
         <div class="fb-card fb-empty-card">
           <div class="fb-empty-line">데이터 동기화 대기</div>
-        </div>`;
+        </div>
+        ${buildCashAlphaCard(data)}`;
     }
     return `
       <div class="fb-meta-strip">
@@ -598,6 +762,7 @@ window.HSPC.FinanceBoard = (function () {
       ${buildCard2Watch(data)}
       ${buildCard3MacroScreen(data)}
       ${buildCard4Audit(data)}
+      ${buildCashAlphaCard(data)}
     `;
   }
 
@@ -610,6 +775,8 @@ window.HSPC.FinanceBoard = (function () {
     render,
     buildHtml,
     buildDailyActionsCard,
+    buildCashAlphaCard,
+    extractSafeCashAlpha,
     computeRangeBar
   };
 })();

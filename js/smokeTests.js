@@ -1086,8 +1086,10 @@ window.HSPC = window.HSPC || {};
       const taOk = StudyController.matchesSubjectTrack({ cat: "TA", subject: "통합" }, "dyn");
       return taOk && typeof StudyController.getLowRubricEssayItems(st, "dyn") === "object";
     });
-    check("82. Batch 4 Track 3-3/3-4: 단백질 앵커 칩 & 직전 수행값 고스트 힌트 DOM", () => {
-      return Boolean($("btn-hc-anchor1") && $("btn-hc-anchor2") && typeof Deps.applyProteinAnchor === "function");
+    check("82. Batch 4 Track 3-3/3-4 (Batch 6 갱신): 단백질 앵커 2버튼 DOM 0건 & 핸들러 제거", () => {
+      return !$("btn-hc-anchor1") && !$("btn-hc-anchor2") &&
+        document.querySelectorAll("#btn-hc-anchor1, #btn-hc-anchor2, .hc-anchor-row, .hc-anchor-chip").length === 0 &&
+        typeof Deps.applyProteinAnchor === "undefined" && typeof window.HSPC.applyProteinAnchor === "undefined";
     });
     check("83. v10.1.4 연말 롤오버 72h 경계(53W/01W 일요일 키 · FY2026 12-31)", () => {
       const m27 = WeekUtils.getWeekMetaForDate("2026-12-27");
@@ -1668,6 +1670,171 @@ window.HSPC = window.HSPC || {};
       const popOk = Boolean(pop && popTxt.includes("현재값 / 목표값") && popTxt.includes("달성 기준") && popTxt.includes("산출 공식") && popTxt.includes("연결 출처"));
       if (typeof PlanController.closeMandalaPopover === "function") PlanController.closeMandalaPopover();
       return noLeak26 && rangeOk && popOk;
+    });
+
+    // Batch 6 (v10.2.7): anchor removal, OP1/OP2 slim card, daily R&D guidance auto-sync, geminiLauncher (#105~#107)
+    check("105. Batch 6: 앵커 2버튼 DOM 0건 · 앵커 문구 정리 · OP1/OP2 슬림 카드(<=96px)", () => {
+      const anchorDomZero = document.querySelectorAll("#btn-hc-anchor1, #btn-hc-anchor2, .hc-anchor-row, .hc-anchor-chip").length === 0;
+      const hbProt = (window.HSPC.HABIT_TRACKER_DEFS || []).find((h) => h && h.id === "hb-prot");
+      const btEv = typeof window.HSPC.evaluateBioTwinLayer1 === "function" ? JSON.stringify(window.HSPC.evaluateBioTwinLayer1(clone())) : "";
+      const btHtml = typeof Deps.buildBioTwinLayer1CardHtml === "function" ? Deps.buildBioTwinLayer1CardHtml(clone()) : "";
+      const noAnchorTxt = (!hbProt || !String(hbProt.desc || "").includes("앵커")) && !btEv.includes("앵커") && !btHtml.includes("앵커");
+      const card = $("dash-op-slim-card");
+      const cardTxt = card ? String(card.textContent || "") : "";
+      const rect = card ? card.getBoundingClientRect() : null;
+      const heightOk = !rect || rect.height === 0 || rect.height <= 96;
+      return anchorDomZero && noAnchorTxt && Boolean(card && cardTxt.includes("OP1") && cardTxt.includes("OP2")) && heightOk;
+    });
+
+    check("106. Batch 6: 일간 가이드 R&D 필수 이동/전환 시 #in-rnd-guidance 즉시 동기화 + <=2026-12-30/CLOSED 불변", () => {
+      if (!PlanController || typeof PlanController.getDailyRequiredRndUnits !== "function" || typeof Deps.syncDailyRndGuidanceFromPlan !== "function") return false;
+      const inp = $("in-rnd-guidance");
+      const prevInpVal = inp ? inp.value : "";
+      try {
+        const st = clone();
+        st.dailyRecords = [{ date: "2027-01-04", sessionStatus: "CLOSED", market: { close: 19000 }, actuals: { rnd: { guidancePages: 99 } } }];
+        st.partialRecords = {
+          "2026-12-30": { actuals: { rnd: { guidancePages: 77 } } },
+          "2027-01-05": { actuals: { rnd: { guidancePages: 0 } } }
+        };
+        st.activeDraft = { date: "2027-01-05", dayOfWeek: "화", actuals: { rnd: { guidancePages: 0 } } };
+        st.plans["2027"].cascade.weeks["2027-01-W1"] = [
+          { id: "b6-req1", pillarId: 1, div: "rnd", text: "필수A", estPages: 20, done: false, dayHint: "화", tier: "required" },
+          { id: "b6-opt1", pillarId: 1, div: "rnd", text: "선택B", estPages: 15, done: false, dayHint: "화", tier: "optional" },
+          { id: "b6-wo1", pillarId: 3, div: "hc", text: "Push", done: false, dayHint: "화", tier: "required" }
+        ];
+        const initTue = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        const initSync = Deps.syncDailyRndGuidanceFromPlan(st, "2027-01-05", { force: true, updateDom: true });
+        const domAfterInit = !inp || inp.value === "20";
+        // toggle optional -> required
+        PlanController.toggleNodeTier(st, "2027-01-W1", "b6-opt1", { skipSave: true, skipRender: true });
+        const afterTier = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        Deps.syncDailyRndGuidanceFromPlan(st, null, { weekKey: "2027-01-W1", force: true, updateDom: true });
+        const domAfterTier = !inp || inp.value === "35";
+        // move b6-req1 Tue -> Wed
+        st.plans["2027"].cascade.weeks["2027-01-W1"][0].dayHint = "수";
+        const afterMoveTue = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        const afterMoveWed = PlanController.getDailyRequiredRndUnits(st, "2027-01-06");
+        // edit estPages + add + delete
+        st.plans["2027"].cascade.weeks["2027-01-W1"][1].estPages = 22;
+        const afterEdit = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        st.plans["2027"].cascade.weeks["2027-01-W1"].push({ id: "b6-req2", pillarId: 2, div: "rnd", text: "추가C", estPages: 8, done: false, dayHint: "화", tier: "required" });
+        const afterAdd = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        PlanController.guardedDeleteWeekNode(st, "2027-01-W1", "b6-req2", { skipSave: true, skipRender: true });
+        const afterDel = PlanController.getDailyRequiredRndUnits(st, "2027-01-05");
+        // manual override retained on force:false, re-synced on force:true
+        st.activeDraft.actuals.rnd.guidancePages = 50;
+        st.activeDraft.actuals.rnd.guidanceManualOverride = true;
+        Deps.syncDailyRndGuidanceFromPlan(st, "2027-01-05", { force: false, skipDom: true });
+        const overrideKept = st.activeDraft.actuals.rnd.guidancePages === 50;
+        Deps.syncDailyRndGuidanceFromPlan(st, null, { weekKey: "2027-01-W1", force: true, updateDom: true });
+        const resynced = st.activeDraft.actuals.rnd.guidancePages === 22 && (!inp || inp.value === "22") && !st.activeDraft.actuals.rnd.guidanceManualOverride;
+        // <= 2026-12-30 & CLOSED guards
+        Deps.syncDailyRndGuidanceFromPlan(st, "2026-12-30", { force: true, skipDom: true });
+        Deps.syncDailyRndGuidanceFromPlan(st, "2027-01-04", { force: true, skipDom: true });
+        const frozenIntact = st.partialRecords["2026-12-30"].actuals.rnd.guidancePages === 77;
+        const closedIntact = st.dailyRecords[0].actuals.rnd.guidancePages === 99;
+        return initTue === 20 && initSync.changed && domAfterInit &&
+          afterTier === 35 && domAfterTier &&
+          afterMoveTue === 15 && afterMoveWed === 20 &&
+          afterEdit === 22 && afterAdd === 30 && afterDel === 22 &&
+          overrideKept && resynced && frozenIntact && closedIntact;
+      } finally {
+        if (inp) inp.value = prevInpVal;
+      }
+    });
+
+    check("107. Batch 6: geminiLauncher 동기 window.open 실행 · localStorage 로드 · 코드 내 채팅 URL 0B", () => {
+      const GL = window.HSPC.GeminiLauncher;
+      if (!GL || typeof GL.launch !== "function") return false;
+      const prevRaw = localStorage.getItem(GL.STORAGE_KEY);
+      try {
+        const isSyncFn = GL.launch.constructor && GL.launch.constructor.name !== "AsyncFunction";
+        localStorage.removeItem(GL.STORAGE_KEY);
+        const missingOpens = [];
+        const missingToasts = [];
+        const rMiss = GL.launch("secretary", { openImpl: (...a) => missingOpens.push(a), showToast: (m) => missingToasts.push(m) });
+        const testUrl = "https://example.invalid/chat/test";
+        GL.saveUrls({ secretary: testUrl });
+        const events = [];
+        const rOk = GL.launch("secretary", {
+          state: clone(),
+          clipboardWriter: (t) => events.push({ type: "copy", len: String(t || "").length }),
+          openImpl: (u, target, feat) => events.push({ type: "open", u, target, feat }),
+          showToast: () => {}
+        });
+        events.push({ type: "returned" });
+        const banDomain = "gemini" + ".google.com";
+        const srcTxt = GL.launch.toString() + GL.loadUrls.toString() + GL.buildPrompt.toString() + GL.renderSettingsCard.toString();
+        const syncOrderOk = events.length === 3 && events[0].type === "copy" && events[0].len > 0 &&
+          events[1].type === "open" && events[1].u === testUrl && events[1].target === "_blank" && events[1].feat === "noopener" &&
+          events[2].type === "returned";
+        return isSyncFn && rMiss.ok === false && rMiss.reason === "missing_url" && missingOpens.length === 0 && missingToasts.length === 1 &&
+          rOk.ok === true && rOk.opened === true && rOk.sync === true && syncOrderOk && !srcTxt.toLowerCase().includes(banDomain);
+      } finally {
+        if (prevRaw === null) localStorage.removeItem(GL.STORAGE_KEY);
+        else localStorage.setItem(GL.STORAGE_KEY, prevRaw);
+      }
+    });
+
+    // Batch 5: CASH-ALPHA v2 lightweight card (#108~#110)
+    check("108. Batch 5: CashAlpha v2 4슬롯 카드 렌더·비중 85/15/0·신호 배지·자동매매 버튼 0건", () => {
+      const FB = window.HSPC.FinanceBoard;
+      if (!FB || typeof FB.buildCashAlphaCard !== "function") return false;
+      const html = FB.buildHtml({
+        generatedAt: "2026-12-30T23:57:09+09:00",
+        portfolio: { totalAssetsKrw: 1000000, cashRatioPct: 23.4, cashStatus: "green" },
+        cashAlpha: {
+          defensiveMode: "SAFE_ANCHOR_85_15",
+          rebalanceDue: true,
+          rebalanceDday: 4,
+          etfSignals: { "153130.KS": "ACTIVE", "114260.KS": "ACTIVE", "411060.KS": "FALLBACK_TO_153130", "329750.KS": "FALLBACK_TO_153130" },
+          dcaTier: "FULL_354",
+          unlockProgressPct: 62.5,
+          cashGuardrailPass: true,
+          irp30PctCompliant: true,
+          taxHarvestMode: "STEPUP",
+          harvestWindowActive: true,
+          nextAction: "2027-01-04 정기 회차 승인 대기"
+        }
+      }, { source: "live" });
+      const hasSlots = (html.match(/class="fb-ca-slot"/g) || []).length === 4;
+      const hasWeights = html.includes("153130.KS") && html.includes("85%") && html.includes("114260.KS") && html.includes("15%") && html.includes("411060.KS") && html.includes("329750.KS") && html.includes("0%");
+      const hasSignals = html.includes("리밸런싱 필요 · D-4") && html.includes("풀가동") && html.includes("현금 12% 통과") && html.includes("해금 63%") && html.includes("IRP 30% 충족") && html.includes("공제 활용") && html.includes("2027-01-04 정기 회차 승인 대기");
+      const caPart = html.slice(html.indexOf('id="fb-cash-alpha-card"'));
+      return hasSlots && hasWeights && hasSignals && !/<button\b/i.test(caPart) && !/\bNaN\b|\bundefined\b/.test(caPart);
+    });
+
+    check("109. Batch 5: CashAlpha null-safe 폴백 & 개인금융 *_krw/avgCost/shares 스트립", () => {
+      const FB = window.HSPC.FinanceBoard;
+      if (!FB || typeof FB.buildCashAlphaCard !== "function" || typeof FB.extractSafeCashAlpha !== "function") return false;
+      const emptyHtml = FB.buildHtml(null, { source: "cache" });
+      const stressHtml = FB.buildCashAlphaCard({
+        cashAlpha: {
+          balance_krw: 9876543,
+          avgCost: 123456,
+          shares: 777,
+          accountNumber: "123-45-67890",
+          unlockProgressPct: NaN,
+          rebalanceDday: Infinity,
+          dcaTier: null,
+          taxHarvestMode: 123,
+          nextAction: null
+        }
+      });
+      const safe = FB.extractSafeCashAlpha({ cashAlpha: { balance_krw: 9876543, avgCost: 123456, shares: 777 } });
+      const noLeak = !/9876543|9,876,543|123456|777|123-45-67890/.test(stressHtml) && !("balance_krw" in safe) && !("avgCost" in safe) && !("shares" in safe);
+      return emptyHtml.includes("데이터 동기화 대기") && emptyHtml.includes('id="fb-cash-alpha-card"') &&
+        emptyHtml.includes("피드 대기") && emptyHtml.includes("대기 신호 없음") &&
+        stressHtml.includes("해금 -") && !/\bNaN\b|\bInfinity\b|\bundefined\b/.test(stressHtml) && noLeak;
+    });
+
+    check("110. Batch 5: CashAlpha 카드 소스 개인 금융금액·계좌·시크릿 0B", () => {
+      const FB = window.HSPC.FinanceBoard;
+      if (!FB || typeof FB.buildCashAlphaCard !== "function") return false;
+      const src = FB.buildCashAlphaCard.toString() + FB.extractSafeCashAlpha.toString();
+      const leakRe = /6,389,590|6389590|27,302,546|27302546|3,113,284|3113284|3,060,000|3060000|3,540,000|3540000|484,904|484904|306만|311만|354만|ghp_|github_pat_|GEMINI_API_KEY|accountNumber|avgCost|\bshares\b/;
+      return !leakRe.test(src) && !/04_Bus|ORCHESTRATOR|DECISION HUB/.test(src);
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

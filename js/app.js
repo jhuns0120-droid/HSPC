@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.2.6";
+  const APP_VERSION = "v10.2.7";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -809,6 +809,151 @@
     });
   }
 
+  function isDateProtectedFromAutoGuidance(state, dateStr) {
+    const dt = String(dateStr || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return true;
+    if (dt <= "2026-12-30") return true;
+    const st = state && typeof state === "object" ? state : {};
+    const rec = Store.safeArr(st.dailyRecords).find((r) => r && r.date === dt);
+    if (rec && (rec.sessionStatus === "CLOSED" || rec.closed === true)) return true;
+    if (st.activeDraft && st.activeDraft.date === dt && (st.activeDraft.sessionStatus === "CLOSED" || st.activeDraft.closed === true)) return true;
+    return false;
+  }
+
+  function getWeekDatesForSync(weekKey) {
+    const meta = (window.HSPC && window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[weekKey]) || null;
+    if (!meta || !meta.startDate) return [];
+    const out = [];
+    const dt = new Date(meta.startDate + "T09:00:00");
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(dt);
+      d.setDate(dt.getDate() + i);
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+    }
+    return out;
+  }
+
+  function syncDailyRndGuidanceFromPlan(state, dateStrOpt, opts) {
+    const st = state && typeof state === "object" ? state : null;
+    const o = opts || {};
+    const res = { changed: false, syncedDates: [], blockedDates: [], unitsByDate: {} };
+    if (!st || !PlanController || typeof PlanController.getDailyRequiredRndUnits !== "function") return res;
+    const targets = [];
+    if (dateStrOpt) {
+      targets.push(String(dateStrOpt).trim());
+    } else if (o.weekKey) {
+      getWeekDatesForSync(String(o.weekKey)).forEach((d) => targets.push(d));
+      if (st.activeDraft && st.activeDraft.date && PlanController.getWeekKeyForDate && PlanController.getWeekKeyForDate(st.activeDraft.date) === o.weekKey) {
+        targets.push(st.activeDraft.date);
+      }
+    } else {
+      targets.push((st.activeDraft && st.activeDraft.date) || window.HSPC.getTodayLocalStr());
+    }
+    const uniqueDates = Array.from(new Set(targets.filter(Boolean)));
+    const force = Boolean(o.force);
+    const skipDom = Boolean(o.skipDom);
+    const allowDom = !skipDom && (st === appState || Boolean(o.updateDom));
+    uniqueDates.forEach((dt) => {
+      if (isDateProtectedFromAutoGuidance(st, dt)) {
+        res.blockedDates.push(dt);
+        return;
+      }
+      const wKey = o.weekKey || (PlanController.getWeekKeyForDate ? PlanController.getWeekKeyForDate(dt) : "");
+      const planYear = wKey && wKey.startsWith("2026-12") ? "2027" : ((wKey && wKey.slice(0, 4)) || "2027");
+      const hasWeekArr = Array.isArray(st.plans?.[planYear]?.cascade?.weeks?.[wKey]) || Array.isArray(st.plans?.["2027"]?.cascade?.weeks?.[wKey]);
+      if (!force && !hasWeekArr) return;
+      const units = Math.max(0, Math.round(Number(PlanController.getDailyRequiredRndUnits(st, dt)) || 0));
+      let touched = false;
+      if (st.activeDraft && st.activeDraft.date === dt && st.activeDraft.actuals && st.activeDraft.actuals.rnd) {
+        const rnd = st.activeDraft.actuals.rnd;
+        if (force || !rnd.guidanceManualOverride) {
+          rnd.guidancePages = units;
+          if (force) delete rnd.guidanceManualOverride;
+          touched = true;
+          if (allowDom && $("in-rnd-guidance")) {
+            $("in-rnd-guidance").value = formatCommaVal(units);
+          }
+        }
+      }
+      if (st.partialRecords && st.partialRecords[dt] && st.partialRecords[dt].actuals && st.partialRecords[dt].actuals.rnd) {
+        const prnd = st.partialRecords[dt].actuals.rnd;
+        if (force || !prnd.guidanceManualOverride) {
+          prnd.guidancePages = units;
+          if (force) delete prnd.guidanceManualOverride;
+          touched = true;
+        }
+      }
+      if (touched) {
+        res.changed = true;
+        res.syncedDates.push(dt);
+        res.unitsByDate[dt] = units;
+      }
+    });
+    return res;
+  }
+  window.HSPC.isDateProtectedFromAutoGuidance = isDateProtectedFromAutoGuidance;
+  window.HSPC.syncDailyRndGuidanceFromPlan = syncDailyRndGuidanceFromPlan;
+
+  function buildOpSlimCardHtml(state) {
+    const st = state && typeof state === "object" ? state : {};
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const recToday = Store.safeArr(st.dailyRecords).find((r) => r && r.date === todayStr)
+      || (st.partialRecords && st.partialRecords[todayStr])
+      || (st.activeDraft && st.activeDraft.date === todayStr ? st.activeDraft : null);
+    const rndMin = Store.safeNum(recToday?.actuals?.rnd?.studyMinutes, 0);
+    const doneUnits = Math.max(0, Math.round(Store.safeNum(recToday?.actuals?.rnd?.completedPages, 0)));
+    const reqUnits = (PlanController && typeof PlanController.getDailyRequiredRndUnits === "function")
+      ? Math.max(0, Math.round(Store.safeNum(PlanController.getDailyRequiredRndUnits(st, todayStr), 0)))
+      : Math.max(0, Math.round(Store.safeNum(recToday?.actuals?.rnd?.guidancePages, 0)));
+    const rndTime = `${Math.floor(rndMin / 60)}h ${Math.round(rndMin % 60)}m`;
+    const wKey = (PlanController && typeof PlanController.getWeekKeyForDate === "function")
+      ? PlanController.getWeekKeyForDate(todayStr)
+      : "";
+    const wList = (wKey && st.plans?.["2027"]?.cascade?.weeks?.[wKey]) || [];
+    const wKpi = (PlanController && typeof PlanController.computeWeekUnitKpi === "function")
+      ? PlanController.computeWeekUnitKpi(wList)
+      : { doneU: 0, totalU: 0, pct: 0 };
+    return `
+      <div class="op-slim-row">
+        <div class="op-slim-main">
+          <span class="op-slim-tag">OP1</span>
+          <span class="op-slim-text">오늘 R&amp;D ${doneUnits}/${reqUnits}단위 · ${rndTime}</span>
+        </div>
+        <div class="op-slim-actions">
+          <button type="button" class="op-slim-btn" data-op-nav="view-input">입력</button>
+        </div>
+      </div>
+      <div class="op-slim-row">
+        <div class="op-slim-main">
+          <span class="op-slim-tag is-op2">OP2</span>
+          <span class="op-slim-text">주간 필수 ${wKpi.doneU}/${wKpi.totalU}단위 (${wKpi.pct}%)</span>
+        </div>
+        <div class="op-slim-actions">
+          <button type="button" class="op-slim-btn is-primary" data-op-launch="secretary">비서</button>
+          <button type="button" class="op-slim-btn" data-op-launch="rnd">R&amp;D</button>
+        </div>
+      </div>`;
+  }
+
+  function renderOpSlimCard() {
+    const mount = $("dash-op-slim-card");
+    if (!mount) return;
+    mount.innerHTML = buildOpSlimCardHtml(appState);
+    mount.querySelectorAll("[data-op-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.opNav));
+    });
+    mount.querySelectorAll("[data-op-launch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const GL = window.HSPC.GeminiLauncher;
+        if (GL && typeof GL.launch === "function") {
+          GL.launch(btn.dataset.opLaunch, { state: appState, showToast });
+        } else {
+          showToast("런처 모듈을 불러오지 못했습니다.");
+        }
+      });
+    });
+  }
+
   async function tryLoadServerState(forceBidirectional = false) {
     const CS = window.HSPC.CloudSync;
     const hasCloud = Boolean(CS && CS.isConfigured());
@@ -872,7 +1017,7 @@
             if (changedLocal || forceBidirectional) {
               appState = normalizeState(merged);
               window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
-              populateInputsFromState();
+  populateInputsFromState();
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
@@ -917,7 +1062,7 @@
             if (changedLocal || forceBidirectional) {
               appState = normalizeState(merged);
               window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(appState), () => pruneStateJson(appState));
-              populateInputsFromState();
+  populateInputsFromState();
               renderAll();
               renderTimerView();
               if (WorkoutController) WorkoutController.render(appState);
@@ -1279,8 +1424,10 @@
       appState.activeDraft.actuals.infra.sleepSlots = new Array(48).fill(false);
     }
 
+    syncDailyRndGuidanceFromPlan(appState, dateStr, { force: false, skipDom: true });
+
     saveState("partialRecords");
-    populateInputsFromState();
+  populateInputsFromState();
     renderAll();
     switchView("view-input");
   }
@@ -1954,6 +2101,7 @@
 
     renderMissingAlerts(todayStr);
     renderDashboardScorecard();
+    renderOpSlimCard();
 
     const latest = getLatestRecord();
     const priorRecords = appState.dailyRecords.filter((r) => r.date < appState.activeDraft.date);
@@ -2405,7 +2553,7 @@
           lines: [
             { badge: "🔴 경고", tone: "red", text: "골격근 34kg 0% · 체지방 16% 100% (표준 17주 32.7kg / 압축 11주 32.8kg)" },
             { badge: "처방 A", tone: "ok", text: "현행 2027 1st Routine · 순탄수 305~308g 유지" },
-            { badge: "오늘 핵심", tone: "crimson", text: "고정 단백질 앵커 2슬롯(70g) 최우선 섭취로 136g 이상 완주" }
+            { badge: "오늘 핵심", tone: "crimson", text: "단백질 136g 이상 · 순탄수 305~308g 기준 충족" }
           ]
         };
     const rowsHtml = (ev.lines || []).slice(0, 3).map((ln) => {
@@ -4421,7 +4569,7 @@
     });
   }
 
-  // Batch 4 Track 2-2 & 2-3 & 3-3: 헤더 동기화 상태 닷 · 오늘 빠른 입력 바텀시트 · 단백질 앵커 2탭 칩
+  // Batch 4 Track 2-2 & 2-3: 헤더 동기화 상태 닷 · 오늘 빠른 입력 바텀시트
   function updateHeaderSyncDot(statusOverride) {
     const dot = $("hdr-sync-dot");
     const tm = $("hdr-sync-time");
@@ -4450,19 +4598,6 @@
     }
   }
   window.HSPC.updateHeaderSyncDot = updateHeaderSyncDot;
-
-  function applyProteinAnchor(grams) {
-    const g = Math.max(0, Number(grams) || 0);
-    const inp = $("in-hc-prot");
-    if (!inp) return 0;
-    const cur = parseNum(inp) ?? Number(appState.activeDraft?.actuals?.healthcare?.proteinG || 0);
-    const next = Math.round(cur + g);
-    inp.value = formatCommaVal(next);
-    syncDraftFromInputs();
-    showToast(`단백질 +${g}g 반영 (현재 ${next}g)`);
-    return next;
-  }
-  window.HSPC.applyProteinAnchor = applyProteinAnchor;
 
   function openQuickLogSheet() {
     const sheet = $("quick-log-sheet");
@@ -4504,7 +4639,7 @@
     if (p !== null) hc.proteinG = Math.round(p);
     if (f !== null) hc.fatG = Math.round(f);
     if (!stateOpt) {
-      populateInputsFromState();
+  populateInputsFromState();
       saveState("partialRecords");
       renderAll();
     }
@@ -5220,8 +5355,6 @@
         showToast("오늘 빠른 입력이 저장되었습니다.");
       });
     }
-    if ($("btn-hc-anchor1")) $("btn-hc-anchor1").addEventListener("click", () => applyProteinAnchor(35));
-    if ($("btn-hc-anchor2")) $("btn-hc-anchor2").addEventListener("click", () => applyProteinAnchor(35));
     if ($("btn-hdr-sync-dot")) {
       $("btn-hdr-sync-dot").addEventListener("click", async () => {
         const CSBtn = window.HSPC.CloudSync;
@@ -5238,6 +5371,9 @@
     window.addEventListener("online", () => updateHeaderSyncDot());
     window.addEventListener("offline", () => updateHeaderSyncDot("pending"));
     updateHeaderSyncDot();
+    if (window.HSPC.GeminiLauncher && typeof window.HSPC.GeminiLauncher.renderSettingsCard === "function") {
+      window.HSPC.GeminiLauncher.renderSettingsCard($("settings-gemini-urls-mount"), { getState: () => appState, showToast });
+    }
 
     // 공부 타이머 (열품타 대체)
     document.querySelectorAll("#timer-subject-pills .subj-btn").forEach((btn) => {
@@ -5314,7 +5450,7 @@
       loadDateIntoDraft(todayStr);
       appState.activeDraft.actuals.rnd.studyMinutes = totalMins;
       saveState(["studyTimer", "partialRecords"]);
-      populateInputsFromState();
+  populateInputsFromState();
       renderAll();
       alert(`오늘 순공시간 ${Templates.formatDuration(totalMins)}이 R&D 입력에 반영되었습니다.`);
     });
@@ -5502,8 +5638,17 @@
     $("pm-date").addEventListener("change", () => { if ($("pm-date").value) loadDateIntoDraft($("pm-date").value); });
     $("pm-rerating-trigger").addEventListener("change", syncDraftFromInputs);
 
+    if ($("in-rnd-guidance")) {
+      $("in-rnd-guidance").addEventListener("input", () => {
+        if (appState.activeDraft && appState.activeDraft.actuals && appState.activeDraft.actuals.rnd) {
+          appState.activeDraft.actuals.rnd.guidanceManualOverride = true;
+        }
+        syncDraftFromInputs();
+      });
+    }
+
     [
-      "in-rnd-guidance", "in-rnd-completed", "in-rnd-hours", "in-rnd-mins",
+      "in-rnd-completed", "in-rnd-hours", "in-rnd-mins",
       "in-hc-worked", "in-hc-routine", "in-hc-volume", "in-hc-upper", "in-hc-weight", "in-hc-kcal", "in-hc-carb", "in-hc-prot", "in-hc-fat",
       "in-fin-income", "in-fin-expense", "in-fin-fixed", "in-fin-stock", "in-fin-deposit", "in-fin-parttime",
       "in-media-worked", "in-media-work"
@@ -5525,7 +5670,7 @@
       fresh.dayOfWeek = Templates.getKoreanDayOfWeek(targetDate);
       appState.activeDraft = fresh;
       saveState("partialRecords");
-      populateInputsFromState();
+  populateInputsFromState();
       renderAll();
     });
 
@@ -5759,7 +5904,7 @@
         appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
 
         saveState(commitSections);
-        populateInputsFromState();
+  populateInputsFromState();
         renderAll();
         switchView("view-dashboard");
       });
@@ -6129,7 +6274,7 @@
       clearReportDraft(true);
 
       saveState(["dailyRecords", "settings", "news"]);
-      populateInputsFromState();
+  populateInputsFromState();
       renderAll();
       alert(`${label} ${periodType} 실적발표가 확정 반영되었습니다.`);
       });
@@ -6275,7 +6420,7 @@
           if (!parsed.dailyRecords) throw new Error("Invalid backup");
           appState = normalizeState(parsed);
           saveState(SECTION_KEYS);
-          populateInputsFromState();
+  populateInputsFromState();
           renderAll();
           alert("백업 데이터를 복원했습니다.");
         } catch (err) {
@@ -6289,7 +6434,7 @@
       appState = window.HSPC.createInitialState();
       selectedCloseDate = null;
       saveState(SECTION_KEYS);
-      populateInputsFromState();
+  populateInputsFromState();
       renderAll();
     });
   }
@@ -6298,8 +6443,14 @@
   if (PlanController) {
     PlanController.init({
       getState: () => appState,
-      onMutate: () => {
-        saveState("plans");
+      onMutate: (meta) => {
+        let syncedChanged = false;
+        if (meta && meta.weekKey) {
+          const syncRes = syncDailyRndGuidanceFromPlan(appState, null, { weekKey: meta.weekKey, force: true });
+          syncedChanged = Boolean(syncRes && syncRes.changed);
+        }
+        saveState(syncedChanged ? ["plans", "partialRecords"] : "plans");
+        renderOpSlimCard();
         if ($("view-calendar").classList.contains("active")) renderCalendar();
       },
       onJumpView: (viewId) => {
@@ -6343,6 +6494,7 @@
       }
     });
   }
+  syncDailyRndGuidanceFromPlan(appState, appState.activeDraft?.date, { force: false, skipDom: true });
   populateInputsFromState();
   if (StudyController) {
     StudyController.init({
@@ -6369,7 +6521,7 @@
           window.HSPC.IntradayEngine.pushCatalyst(appState, "STUDY", units, payload.title);
         }
         saveState(["study", "partialRecords", "plans"]);
-        populateInputsFromState();
+  populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
         return Object.assign({ unitsAdded: units }, planRec || {});
@@ -6382,7 +6534,7 @@
           PlanController.undoWeekProgress(appState, syncRec);
         }
         saveState(["study", "partialRecords", "plans"]);
-        populateInputsFromState();
+  populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
       }
@@ -6423,7 +6575,7 @@
           );
         }
         saveState(["workout", "partialRecords", "plans"]);
-        populateInputsFromState();
+  populateInputsFromState();
         renderAll();
         if (PlanController) PlanController.render(appState);
       }
@@ -6498,13 +6650,16 @@
     renderFinanceV10Cards,
     renderNetZeroTaxHub,
     buildDashboardScorecardHtml,
+    buildOpSlimCardHtml,
+    renderOpSlimCard,
+    isDateProtectedFromAutoGuidance,
+    syncDailyRndGuidanceFromPlan,
     computeHcMacroAdjust,
     computeLeanBulkRebalance,
     computeNetZeroMonthlySeries,
     computeTaxDividendSummary,
     updateHeaderSyncDot,
     applyQuickLogValues,
-    applyProteinAnchor,
     getMediaStatusSummary,
     renderPublishedReportsIrView,
     buildBrokerReportText,

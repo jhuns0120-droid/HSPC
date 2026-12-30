@@ -9617,27 +9617,6 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
   gap: 8px;
   margin-top: 14px;
 }
-.hc-anchor-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-.hc-anchor-chip {
-  flex: 1 1 130px;
-  height: 36px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid #e5bcc6;
-  background: #fdf2f4;
-  color: #8c0027;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: transform 0.08s ease;
-}
-.hc-anchor-chip:active { transform: scale(0.96); }
 .wo-ghost-prev {
   display: block;
   font-size: 9.5px;
@@ -10291,4 +10270,279 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
   .plan-pull-btn {
     margin-left: 0;
   }
+}
+
+/* Batch 6 (v10.2.7): OP1/OP2 slim dashboard card (<= 96px) & Gemini URL settings */
+.op-slim-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  max-height: 96px;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface, #ffffff);
+  font-variant-numeric: tabular-nums;
+}
+.op-slim-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.op-slim-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.op-slim-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #8c0027;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.op-slim-tag.is-op2 {
+  background: #475569;
+}
+.op-slim-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.op-slim-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.op-slim-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, #cbd5e1);
+  background: #f8fafc;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+.op-slim-btn.is-primary {
+  background: #8c0027;
+  border-color: #8c0027;
+  color: #ffffff;
+}
+.op-slim-btn:active {
+  transform: scale(0.96);
+}
+@media (max-width: 480px) {
+  .op-slim-card {
+    padding: 7px 10px;
+    gap: 4px;
+    max-height: 96px;
+  }
+  .op-slim-text {
+    font-size: 11.5px;
+  }
+  .op-slim-btn {
+    height: 25px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+}
+
+.gemini-url-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.gemini-url-row {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.gemini-url-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gemini-url-row input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+}
+.gemini-url-row .btn {
+  height: 34px;
+  white-space: nowrap;
+}
+
+/* Batch 5: CASH-ALPHA v2 compact 4-slot read-only card */
+.fb-ca-card {
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.fb-ca-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.fb-ca-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.fb-ca-slot {
+  background: #F8FAFC;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.fb-ca-slot-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  word-break: keep-all;
+}
+.fb-ca-etf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fb-ca-etf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.fb-ca-etf-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.fb-ca-sym {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.fb-ca-etf-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.fb-ca-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fb-ca-val {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+.fb-ca-meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fb-ca-track {
+  flex: 1 1 auto;
+  height: 7px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+  min-width: 0;
+}
+.fb-ca-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #8C0027;
+}
+.fb-ca-pct {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.fb-ca-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.fb-ca-action {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: keep-all;
+  text-wrap: pretty;
+  line-height: 1.35;
+}
+.fb-ca-action.is-empty {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .fb-ca-card { padding: 10px; }
+  .fb-ca-grid { grid-template-columns: 1fr; }
 }

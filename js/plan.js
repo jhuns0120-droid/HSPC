@@ -508,7 +508,7 @@ window.HSPC.PlanController = (function () {
       return false;
     }
     node.tier = getNodeTier(node) === "optional" ? "required" : "optional";
-    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate();
+    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate({ weekKey: wKey, reason: "tier" });
     if (!(opts && opts.skipRender)) render(state);
     return true;
   }
@@ -523,7 +523,7 @@ window.HSPC.PlanController = (function () {
       return false;
     }
     state.plans["2027"].cascade.weeks[wKey] = wList.filter((x) => x && x.id !== nodeId);
-    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate();
+    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate({ weekKey: wKey, reason: "delete" });
     if (!(opts && opts.skipRender)) render(state);
     return true;
   }
@@ -1336,7 +1336,7 @@ window.HSPC.PlanController = (function () {
       if (linkSource && linkSource.id === id) linkSource = null;
     }
 
-    hooks.onMutate();
+    hooks.onMutate((level === "W" || (level === "M" && act === "spawn")) ? { weekKey: wKey, reason: act } : undefined);
     render(state);
   }
 
@@ -1744,7 +1744,7 @@ window.HSPC.PlanController = (function () {
               hooks.onTaskToggle(target, !!target.done);
             }
             openPartialKey = null;
-            hooks.onMutate();
+            hooks.onMutate({ weekKey: wKey, reason: "partial" });
             render(state);
           });
         });
@@ -1852,7 +1852,7 @@ window.HSPC.PlanController = (function () {
         dragTaskId = null;
         dragFromDay = null;
         dropTargetTaskId = null;
-        hooks.onMutate();
+        hooks.onMutate({ weekKey: wKey, reason: "move" });
         render(state);
       });
       row.addEventListener("dragend", () => {
@@ -1912,7 +1912,7 @@ window.HSPC.PlanController = (function () {
         dragTaskId = null;
         dragFromDay = null;
         dropTargetTaskId = null;
-        hooks.onMutate();
+        hooks.onMutate({ weekKey: wKey, reason: "move" });
         render(state);
       });
     });
@@ -1953,7 +1953,7 @@ window.HSPC.PlanController = (function () {
           if (hooks && typeof hooks.onTaskToggle === "function") {
             hooks.onTaskToggle(target, !!target.done);
           }
-          hooks.onMutate();
+          hooks.onMutate({ weekKey: wKey, reason: "toggle" });
           render(state);
         });
       });
@@ -1986,7 +1986,7 @@ window.HSPC.PlanController = (function () {
           else { days.delete(fromD); days.add(toD); }
           target.dayHint = DAY_ORDER.filter((d) => days.has(d)).join(",");
           openMoveKey = null;
-          hooks.onMutate();
+          hooks.onMutate({ weekKey: wKey, reason: "move" });
           render(state);
         });
       });
@@ -2893,7 +2893,7 @@ window.HSPC.PlanController = (function () {
       $("plan-node-text").value = "";
       $("plan-node-kpi-target").value = "";
       $("plan-node-kpi-unit").value = "";
-      hooks.onMutate();
+      hooks.onMutate(lvl === "W" ? { weekKey: `${activeM}-${activeW}`, reason: "add" } : undefined);
       render(state);
     });
 
@@ -3089,5 +3089,40 @@ window.HSPC.PlanController = (function () {
     if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
-  return { init, render, renderHabitsAndMandalart, focusMandalaCell, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup, computeWeekUnitKpi, getNodeTier, toggleNodeTier, setFreezeUnlock, isNodeLocked, fillMasterCascade, guardedDeleteWeekNode, getWeekOptionsForMonth, getFuturePullCandidates, pullFutureTaskToOptional, returnBorrowedTask, reconcileExpiredBorrowedTasks, openMandalaPopover, closeMandalaPopover, setHabitWeekDate: (d) => { habitWeekDateStr = d; } };
+  function getWeekKeyForDate(dateStr) {
+    const dt = String(dateStr || "");
+    const meta = (window.HSPC && window.HSPC.WEEK_META_2027) || {};
+    const keys = Object.keys(meta);
+    for (let i = 0; i < keys.length; i++) {
+      const m = meta[keys[i]];
+      if (m && m.startDate && m.endDate && dt >= m.startDate && dt <= m.endDate) return keys[i];
+    }
+    return getCurrentPlanWeekKey(dt);
+  }
+
+  function getDailyRequiredRndUnits(state, dateStr) {
+    const dt = String(dateStr || (window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : ""));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return 0;
+    const wKey = getWeekKeyForDate(dt);
+    const planYear = wKey.startsWith("2026-12") ? "2027" : (wKey.slice(0, 4) || "2027");
+    const wList = state?.plans?.[planYear]?.cascade?.weeks?.[wKey] || state?.plans?.["2027"]?.cascade?.weeks?.[wKey];
+    if (!Array.isArray(wList) || !wList.length) return 0;
+    const dayShort = DAY_ORDER[new Date(dt + "T09:00:00").getDay()];
+    const fbDays = ["월", "화", "수", "목", "금", "토"];
+    let fbIdx = 0;
+    let sum = 0;
+    wList.forEach((task) => {
+      if (!task) return;
+      const rDays = getTaskRenderDays(task);
+      const assigned = rDays.length > 0 ? rDays : [fbDays[(fbIdx++) % fbDays.length]];
+      if (!assigned.includes(dayShort)) return;
+      if (getNodePillar(task).div !== "rnd" || getNodeTier(task) !== "required") return;
+      if (getNodeEstPages(task) <= 0) return;
+      sum += Math.max(0, Number(getDayUnitStats(task, dayShort).dayTarget) || 0);
+    });
+    return Math.round(sum);
+  }
+  window.HSPC.getDailyRequiredRndUnits = getDailyRequiredRndUnits;
+
+  return { init, render, renderHabitsAndMandalart, focusMandalaCell, getAllAnnualEvents, getCurrentPlanWeekKey, getWeekKeyForDate, getDailyRequiredRndUnits, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup, computeWeekUnitKpi, getNodeTier, toggleNodeTier, setFreezeUnlock, isNodeLocked, fillMasterCascade, guardedDeleteWeekNode, getWeekOptionsForMonth, getFuturePullCandidates, pullFutureTaskToOptional, returnBorrowedTask, reconcileExpiredBorrowedTasks, openMandalaPopover, closeMandalaPopover, setHabitWeekDate: (d) => { habitWeekDateStr = d; } };
 })();

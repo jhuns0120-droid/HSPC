@@ -4,7 +4,7 @@
  * - Network-First with fast Cache Fallback for static assets (ensures HTTPS updates apply immediately)
  * - Network-First with cache fallback for /api/state
  */
-const CACHE_NAME = "hspc-shell-20261231-041802";
+const CACHE_NAME = "hspc-shell-20261231-043720";
 const API_CACHE = "hspc-api-v1";
 const VENDOR_CACHE = "hspc-vendor-v1";
 const NET_TIMEOUT_MS = 6000;
@@ -23,6 +23,7 @@ const CORE_SHELL_URLS = [
   "./js/cloudSync.js",
   "./js/models.js",
   "./js/newsEngine.js",
+  "./js/geminiLauncher.js",
   "./js/valuationEngine.js",
   "./js/intraday.js",
   "./js/templates.js",

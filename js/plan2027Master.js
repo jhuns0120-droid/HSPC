@@ -26,7 +26,7 @@ window.HSPC.PLAN_V11_SPLIT_IR_MAP = {
 
 window.HSPC.HABIT_TRACKER_DEFS = [
   // 자동 연동 습관 (7개 — dailyRecords에서 이번 주 일~토 자동 집계)
-  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  routineKey: null, mandalaId: "p4-6", desc: "고정 앵커 2슬롯(70g) 선확보 · 136g+ (일간 단백질 ≥ 체중 × 1.8g)" },
+  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  routineKey: null, mandalaId: "p4-6", desc: "일간 단백질 136g+ (체중 × 1.8g 이상 충족)" },
   { id: "hb-carb",  pillarId: 4, div: "hc",    title: "탄수화물 잘 챙기기", mode: "auto", autoKey: "carbTarget", routineKey: null, mandalaId: "p4-5", desc: "일간 탄수화물 가이던스 80%+ 충족 (이번 주 일~토)" },
   { id: "hb-fat",   pillarId: 4, div: "hc",    title: "지방 20-30%",        mode: "auto", autoKey: "fatRange",   routineKey: null, mandalaId: "p4-7", desc: "총 섭취 칼로리 중 지방 비중 20~35% (이번 주 일~토)" },
   { id: "hb-sleep", pillarId: 5, div: "infra", title: "평균 7-9시간 수면",  mode: "auto", autoKey: "sleep79",    routineKey: null, mandalaId: "p5-2", desc: "일간 수면 420~540분 충족 (이번 주 일~토)" },
