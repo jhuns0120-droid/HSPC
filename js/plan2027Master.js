@@ -1,10 +1,9 @@
 /**
- * HSPC Corp. 2027 Master Cascade Plan v10.0
+ * HSPC Corp. 2027 Master Cascade Plan (seed v12 · Plan-B cleaned)
  * - Canonical YYYY-WW metadata exported via window.HSPC.WEEK_META_2027
  * - ZERO estPages on all div !== "rnd" items (media -> estVideos/estMinutes, fin -> finType/estMinutes, hc -> targetVolumeKg, infra -> estMinutes)
- * - PSAT 1-week shift (52W 17년 유지, 53W 18년, 01~04W 19~22년, 05W 23+24년, 06W 25년, 07W 26년, 08W Hard Guard 신규 회차 금지)
- * - Complete Q3/Oct finance parent nodes + H1 media seeds (annual 20 videos) + unified MM월 적금+청약 & NNW 주간 실적발표
- * - Full workout scaling metadata (deload 65~70% = 6,750kg/day, full rest 8W/26W/30W/52W = 0kg)
+ * - Global unique IDs (zero cross-week reuse), 100% parent-child pillar match, zero orphan month nodes
+ * - Future weeks (startDate > "2026-12-30") include tier: "required" | "optional", R&D 1단위 = 10분, required <= 95단위
  */
 window.HSPC = window.HSPC || {};
 window.HSPC.PLAN_MASTER_VERSION = 12;
@@ -27,27 +26,27 @@ window.HSPC.PLAN_V11_SPLIT_IR_MAP = {
 
 window.HSPC.HABIT_TRACKER_DEFS = [
   // 자동 연동 습관 (7개 — dailyRecords에서 이번 주 일~토 자동 집계)
-  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  desc: "고정 앵커 2슬롯(70g) 선확보 · 136g+ (일간 단백질 ≥ 체중 × 1.8g)" },
-  { id: "hb-carb",  pillarId: 4, div: "hc",    title: "탄수화물 잘 챙기기", mode: "auto", autoKey: "carbTarget", desc: "일간 탄수화물 가이던스 80%+ 충족 (이번 주 일~토)" },
-  { id: "hb-fat",   pillarId: 4, div: "hc",    title: "지방 20-30%",        mode: "auto", autoKey: "fatRange",   desc: "총 섭취 칼로리 중 지방 비중 20~35% (이번 주 일~토)" },
-  { id: "hb-sleep", pillarId: 5, div: "infra", title: "평균 7-9시간 수면",  mode: "auto", autoKey: "sleep79",    desc: "일간 수면 420~540분 충족 (이번 주 일~토)" },
-  { id: "hb-reg",   pillarId: 5, div: "infra", title: "수면 규칙성",        mode: "auto", autoKey: "sleepReg",   desc: "주간 수면 규칙성 점수 ≥ 50점 방어" },
-  { id: "hb-wake",  pillarId: 5, div: "infra", title: "기상시각 고정",      mode: "auto", autoKey: "wakeFixed",  desc: "타임블럭 기상 시각 일정 유지 (이번 주 일~토)" },
-  { id: "hb-nz",    pillarId: 6, div: "fin",   title: "Net Zero 달성",      mode: "auto", autoKey: "netZero",    desc: "변동현금흐름(수입 - 변동지출) ≥ 0 방어" },
+  { id: "hb-prot",  pillarId: 4, div: "hc",    title: "단백질 체중 2배",   mode: "auto", autoKey: "protein2x",  routineKey: null, mandalaId: "p4-6", desc: "고정 앵커 2슬롯(70g) 선확보 · 136g+ (일간 단백질 ≥ 체중 × 1.8g)" },
+  { id: "hb-carb",  pillarId: 4, div: "hc",    title: "탄수화물 잘 챙기기", mode: "auto", autoKey: "carbTarget", routineKey: null, mandalaId: "p4-5", desc: "일간 탄수화물 가이던스 80%+ 충족 (이번 주 일~토)" },
+  { id: "hb-fat",   pillarId: 4, div: "hc",    title: "지방 20-30%",        mode: "auto", autoKey: "fatRange",   routineKey: null, mandalaId: "p4-7", desc: "총 섭취 칼로리 중 지방 비중 20~35% (이번 주 일~토)" },
+  { id: "hb-sleep", pillarId: 5, div: "infra", title: "평균 7-9시간 수면",  mode: "auto", autoKey: "sleep79",    routineKey: null, mandalaId: "p5-2", desc: "일간 수면 420~540분 충족 (이번 주 일~토)" },
+  { id: "hb-reg",   pillarId: 5, div: "infra", title: "수면 규칙성",        mode: "auto", autoKey: "sleepReg",   routineKey: null, mandalaId: "p5-1", desc: "주간 수면 규칙성 점수 ≥ 50점 방어" },
+  { id: "hb-wake",  pillarId: 5, div: "infra", title: "기상시각 고정",      mode: "auto", autoKey: "wakeFixed",  routineKey: null, mandalaId: "p5-0", desc: "타임블럭 기상 시각 일정 유지 (이번 주 일~토)" },
+  { id: "hb-nz",    pillarId: 6, div: "fin",   title: "Net Zero 달성",      mode: "auto", autoKey: "netZero",    routineKey: null, mandalaId: "p6-0", desc: "변동현금흐름(수입 - 변동지출) ≥ 0 방어" },
 
-  // v10.0 루틴 스펙트럼 1:1 연동 습관 (6개)
-  { id: "hb-supp-am",  pillarId: 3, div: "hc",    title: "기상 영양제",       mode: "manual", freq: "weekly_count", maxCount: 7, desc: "아르기닌+유산균+물 300ml (기상 루틴 07:00~08:00)" },
-  { id: "hb-weigh",    pillarId: 4, div: "hc",    title: "공복 체중 측정",    mode: "manual", freq: "weekly_count", maxCount: 7, desc: "매일 기상 직후 공복 체중 측정 및 기록" },
-  { id: "hb-supp-brk", pillarId: 3, div: "hc",    title: "아침 영양제",       mode: "manual", freq: "weekly_count", maxCount: 7, desc: "비타민+실리마린+오메가3 (아침 10:00~11:00)" },
-  { id: "hb-supp-pm",  pillarId: 3, div: "hc",    title: "취침 크레아틴",     mode: "manual", freq: "weekly_count", maxCount: 7, desc: "크레아틴 복용 (취침 루틴 22:00~24:00)" },
-  { id: "hb-stock",    pillarId: 6, div: "fin",   title: "전일 주식 기록",    mode: "manual", freq: "weekly_count", maxCount: 5, desc: "기상 루틴 전일 주식 변동 기록 (한·미 휴장일 중립)" },
-  { id: "hb-media",    pillarId: 7, div: "media", title: "미디어 작업 슬롯",  mode: "manual", freq: "weekly_count", maxCount: 7, desc: "취침 [미디어] 선택 체크 시 누적 (미체크 페널티 0)" },
+  // v10.0 루틴 스펙트럼 1:1 연동 습관 (6개 — 수동 1탭 토글)
+  { id: "hb-supp-am",  pillarId: 3, div: "hc",    title: "기상 영양제",       mode: "manual", freq: "weekly_count", maxCount: 7, routineKey: "supp_am",    mandalaId: "p3-7", desc: "아르기닌+유산균+물 300ml (기상 루틴 07:00~08:00)" },
+  { id: "hb-weigh",    pillarId: 4, div: "hc",    title: "공복 체중 측정",    mode: "manual", freq: "weekly_count", maxCount: 7, routineKey: "wake_weigh", mandalaId: "p4-0", desc: "매일 기상 직후 공복 체중 측정 및 기록" },
+  { id: "hb-supp-brk", pillarId: 3, div: "hc",    title: "아침 영양제",       mode: "manual", freq: "weekly_count", maxCount: 7, routineKey: "supp_brk",   mandalaId: "p3-7", desc: "비타민+실리마린+오메가3 (아침 10:00~11:00)" },
+  { id: "hb-supp-pm",  pillarId: 3, div: "hc",    title: "취침 크레아틴",     mode: "manual", freq: "weekly_count", maxCount: 7, routineKey: "supp_pm",    mandalaId: "p3-7", desc: "크레아틴 복용 (취침 루틴 22:00~24:00)" },
+  { id: "hb-stock",    pillarId: 6, div: "fin",   title: "전일 주식 기록",    mode: "manual", freq: "weekly_count", maxCount: 5, routineKey: "wake_data",  mandalaId: "p6-2", desc: "기상 루틴 전일 주식 변동 기록 (한·미 휴장일 중립)" },
+  { id: "hb-media",    pillarId: 7, div: "media", title: "미디어 작업 슬롯",  mode: "manual", freq: "weekly_count", maxCount: 7, routineKey: "bed_media",  mandalaId: "p7-7", desc: "취침 [미디어] 선택 체크 시 누적 (미체크 페널티 0)" },
 
-  // 주간 단위 체크 습관 (4개)
-  { id: "hb-bal",    pillarId: 1, div: "rnd",   title: "2차 병행비율 조절", mode: "manual", freq: "weekly_once",  desc: "주 1회 — 1차·2차 학습 비중 밸런스 점검" },
-  { id: "hb-cardio", pillarId: 3, div: "hc",    title: "유산소",            mode: "manual", freq: "weekly_count", maxCount: 5, desc: "주간 유산소 수행 횟수 체크 (0~5회)" },
-  { id: "hb-cheat",  pillarId: 5, div: "infra", title: "치팅/리피드 데이",  mode: "manual", freq: "weekly_once",  desc: "주 1회 — 계획된 리피드/치팅 데이 준수" },
-  { id: "hb-off",    pillarId: 5, div: "infra", title: "공부 Off-day",      mode: "manual", freq: "weekly_once",  desc: "주 1회 — 번아웃 방지 완전 휴식일 확보 (offDays 1:1)" }
+  // 주간 단위 체크 습관 (4개 — 일~토 직접 1탭 토글)
+  { id: "hb-bal",    pillarId: 1, div: "rnd",   title: "2차 병행비율 조절", mode: "manual", freq: "weekly_once",  routineKey: "hb-bal",    mandalaId: "p1-7", desc: "주 1회 — 1차·2차 학습 비중 밸런스 점검" },
+  { id: "hb-cardio", pillarId: 3, div: "hc",    title: "유산소",            mode: "manual", freq: "weekly_count", maxCount: 5, routineKey: "hb-cardio", mandalaId: "p3-6", desc: "주간 유산소 수행 횟수 체크 (0~5회)" },
+  { id: "hb-cheat",  pillarId: 5, div: "infra", title: "치팅/리피드 데이",  mode: "manual", freq: "weekly_once",  routineKey: "hb-cheat",  mandalaId: "p5-3", desc: "주 1회 — 계획된 리피드/치팅 데이 준수" },
+  { id: "hb-off",    pillarId: 5, div: "infra", title: "공부 Off-day",      mode: "manual", freq: "weekly_once",  routineKey: "hb-off",    mandalaId: "p5-6", desc: "주 1회 — 번아웃 방지 완전 휴식일 확보 (offDays 1:1)" }
 ];
 
 window.HSPC.WEEK_META_2027 = (function () {
@@ -147,28 +146,28 @@ window.HSPC.create2027MasterCascade = function () {
     estPages: Number(estPages) || 0,
     dayHint: dayHint || ""
   }, extra || {});
-  const wf = (id, text, parentId, finType, estMinutes, dayHint) => ({
+  const wf = (id, text, parentId, finType, estMinutes, dayHint, extra) => Object.assign({
     id, pillarId: 6, div: "fin", text, done: false, parentId,
     finType: finType || "ops",
     estMinutes: Number(estMinutes) || 20,
     dayHint: dayHint || ""
-  });
-  const wm = (id, text, parentId, estVideos, estMinutes, dayHint) => ({
+  }, extra || {});
+  const wm = (id, text, parentId, estVideos, estMinutes, dayHint, extra) => Object.assign({
     id, pillarId: 7, div: "media", text, done: false, parentId,
     estVideos: Number(estVideos) || 1,
     estMinutes: Number(estMinutes) || 90,
     dayHint: dayHint || "월"
-  });
-  const wi = (id, pillarId, text, parentId, estMinutes, dayHint) => ({
+  }, extra || {});
+  const wi = (id, pillarId, text, parentId, estMinutes, dayHint, extra) => Object.assign({
     id, pillarId, div: "infra", text, done: false, parentId,
     estMinutes: Number(estMinutes) || 30,
     dayHint: dayHint || "토"
-  });
-  const wh = (id, pillarId, text, parentId, estMinutes, dayHint) => ({
+  }, extra || {});
+  const wh = (id, pillarId, text, parentId, estMinutes, dayHint, extra) => Object.assign({
     id, pillarId, div: "hc", text, done: false, parentId,
     estMinutes: Number(estMinutes) || 15,
     dayHint: dayHint || "월"
-  });
+  }, extra || {});
 
   // 주간 5분할 운동 카드 (estPages 없음 · 디로딩 시 6,750kg = 67.5%)
   const makeWorkoutWeek = (prefix, parentId, tag) => {
@@ -191,49 +190,50 @@ window.HSPC.create2027MasterCascade = function () {
 
   const makePartTime = (prefix, parentId) => wf(`${prefix}-pt`, "알바", parentId, "parttime", 495, "일");
 
-  // ── 1. 분기 계획 (v10.0: q1-fin 분리, q1-7 미디어 신설, q3-fin 복구) ──
+  // ── 1. 분기 계획 ──
   const quarters = {
     Q1: [
       q("q1-1", 1, "헌법 단권화+기출분석"),
       q("q1-2", 1, "헌법 핵심판례·최신판례 정리"),
       q("q1-3", 1, "기출풀이 및 취약점 분석"),
       q("q1-4", 2, "기상역학·물리기상학 단권화"),
-      q("q1-5", 3, "Hold(1) · Recovery(2) [13W]"),
+      q("q1-5", 3, "운동 1·2사이클 (13주)"),
       q("q1-6", 4, "벌크업(상반기)"),
-      q("q1-7", 7, "신야적지 워밍업 (3편)", { estVideos: 3 }),
+      q("q1-7", 7, "신야적지 영상 3편 업로드", { estVideos: 3 }),
       q("q1-fin", 6, "포트폴리오 투자 · 자동납입"),
       q("q1-8", 8, "1Q 분기 실적발표")
     ],
     Q2: [
       q("q2-1", 2, "일기분석및예보법 단권화"),
       q("q2-2", 2, "9급·7급·임용·5급 기출분석"),
-      q("q2-3", 3, "Push(3) · Hold(4) [13W]"),
+      q("q2-3", 3, "운동 3·4사이클 (13주)"),
       q("q2-4", 4, "체중 75kg · 골격근량 34kg"),
       q("q2-5", 6, "포트폴리오 투자 · 자동납입"),
-      q("q2-6", 7, "신야적지 6편 · Shorts 파일럿", { estVideos: 6 }),
-      q("q2-7", 8, "2Q 분기 실적발표 · 마일스톤")
+      q("q2-6", 7, "신야적지 영상 6편 · 쇼츠 시범 제작", { estVideos: 6 }),
+      q("q2-7", 8, "2Q 분기 실적발표 · 상반기 점검")
     ],
     Q3: [
+      q("q3-p1", 1, "7급 PSAT 시험 응시"),
       q("q3-1", 2, "5급·7급 기출분석 (2차 실전)"),
-      q("q3-2", 2, "AI 문항 및 약점분석"),
-      q("q3-3", 3, "Recovery(5) · Push(6) [13W]"),
+      q("q3-2", 2, "기출 약점 분석 및 보완"),
+      q("q3-3", 3, "운동 5·6사이클 (13주)"),
       q("q3-4", 4, "다이어트(하반기)"),
       q("q3-5", 5, "운동 완전휴식주간 · 여행"),
-      q("q3-fin", 6, "자산관리 · 자동납입 · 매크로 점검"),
-      q("q3-6", 7, "신규컨텐츠 · 영상 6편", { estVideos: 6 }),
+      q("q3-fin", 6, "자산관리 · 자동납입 · 거시경제 점검"),
+      q("q3-6", 7, "신규 콘텐츠 · 영상 6편", { estVideos: 6 }),
       q("q3-7", 8, "3Q 분기 실적발표")
     ],
     Q4: [
       q("q4-1", 2, "5급·7급 최종합격"),
-      q("q4-2", 3, "Hold(7) · Recovery(8) · 3대중량"),
+      q("q4-2", 3, "운동 7·8사이클 · 3대 중량 달성"),
       q("q4-3", 4, "체지방률 16%"),
-      q("q4-4", 6, "주식 목표수익률 7% · 리워드 소비"),
+      q("q4-4", 6, "주식 목표수익률 7% · 보상 소비"),
       q("q4-5", 7, "영상 5편 (연20완결) · 100만뷰 · 1만구독 · $300", { estVideos: 5 }),
       q("q4-6", 8, "2027 연간 실적발표 · 목표주가 5만원")
     ]
   };
 
-  // ── 2. 월간 계획 (2027-01~07 미디어 시드 + 07~10 자산 부모 복구) ──
+  // ── 2. 월간 계획 (전 과목 부모 노드 완비 · 고아 월간 0건) ──
   const months = {
     "2026-12": [
       m("m2612-c2", 1, "제2편 기본권", "q1-1"),
@@ -247,102 +247,110 @@ window.HSPC.create2027MasterCascade = function () {
     "2027-01": [
       m("m2701-1",  1, "헌법 2회독 핵심판례 (1.1~3.5)", "q1-2"),
       m("m2701-2",  1, "헌법 최신판례 특강 정리", "q1-2"),
-      m("m2701-3",  1, "PSAT 19~22 · 자료/논리 보완", "q1-3"),
-      m("m2701-w",  3, "2027 1st Routine Hold(1) [디로딩+본1~3W]", "q1-5"),
+      m("m2701-3",  1, "PSAT 19~22년 기출 · 자료/논리 보완", "q1-3"),
+      m("m2701-m2", 2, "기상역학 기초 개념 정리 (1~3장)", "q1-4"),
+      m("m2701-w",  3, "2027 1st Routine 1사이클 (디로딩·본운동 1~3주)", "q1-5"),
       m("m2701-d",  4, "벌크업(상반기) 71kg 진입", "q1-6"),
-      m("m2701-f",  6, "1월 주도주 스크리닝 · 금통위/FOMC · 납입", "q1-fin"),
+      m("m2701-f",  6, "1월 주도주 점검 · 금통위/FOMC · 납입", "q1-fin"),
       m("m2701-m",  7, "신야적지 #01 업로드", "q1-7", { estVideos: 1 }),
       m("m2701-ir", 8, "1월 실적발표", "q1-8")
     ],
     "2027-02": [
-      m("m2702-1",  1, "헌법 핵심·최신판례 최종압축", "q1-2"),
-      m("m2702-2",  1, "PSAT 23~26 · 08W 시험응시 (2/27)", "q1-3"),
-      m("m2702-w",  3, "Hold(1) 마감 · Rec(2) 디로딩 · 8W 완전휴식", "q1-5"),
-      m("m2702-f",  6, "2월 주도주 스크리닝 · 자동납입", "q1-fin"),
+      m("m2702-1",  1, "헌법 핵심·최신판례 최종 정리", "q1-2"),
+      m("m2702-2",  1, "PSAT 23~26년 기출 · 5급 1차 응시 (2/27)", "q1-3"),
+      m("m2702-m2", 2, "기상역학 핵심 공식 복습", "q1-4"),
+      m("m2702-w",  3, "1사이클 마감 · 2사이클 디로딩 · 8주 완전휴식", "q1-5"),
+      m("m2702-d",  4, "상반기 벌크업 식단 유지", "q1-6"),
+      m("m2702-f",  6, "2월 주도주 점검 · 자동납입", "q1-fin"),
       m("m2702-m",  7, "신야적지 #02 업로드", "q1-7", { estVideos: 1 }),
       m("m2702-ir", 8, "2월 실적발표", "q1-8")
     ],
     "2027-03": [
-      m("m2703-1",  2, "기상역학 전범위 (15단원 · M2 5D 54문항)", "q1-4"),
-      m("m2703-w",  3, "Recovery(2) 본운동 1~5W", "q1-5"),
-      m("m2703-f",  6, "3월 주도주 스크리닝 · FOMC · 납입", "q1-fin"),
+      m("m2703-1",  2, "기상역학 전범위 (15단원 · 5급 기출 54문항)", "q1-4"),
+      m("m2703-w",  3, "2사이클 본운동 1~5주", "q1-5"),
+      m("m2703-d",  4, "상반기 벌크업 식단 및 체성분 점검", "q1-6"),
+      m("m2703-f",  6, "3월 주도주 점검 · FOMC · 납입", "q1-fin"),
       m("m2703-m",  7, "신야적지 #03 업로드", "q1-7", { estVideos: 1 }),
       m("m2703-ir", 8, "3월 실적발표 · 1Q", "q1-8")
     ],
     "2027-04": [
-      m("m2704-1",  2, "물리기상학 전범위 (13단원 · M2 5P 51문항)", "q1-4"),
-      m("m2704-w",  3, "Push(3) [디로딩+본1~3W]", "q2-3"),
+      m("m2704-1",  2, "물리기상학 전범위 (13단원 · 5급 기출 51문항)", "q1-4"),
+      m("m2704-w",  3, "3사이클 (디로딩·본운동 1~3주)", "q2-3"),
       m("m2704-d",  4, "벌크업 73.5kg 진입", "q2-4"),
-      m("m2704-f",  6, "4월 주도주 스크리닝 · 금통위 · 납입", "q2-5"),
+      m("m2704-f",  6, "4월 주도주 점검 · 금통위 · 납입", "q2-5"),
       m("m2704-m",  7, "신야적지 #04~05 업로드", "q2-6", { estVideos: 2 }),
       m("m2704-ir", 8, "4월 실적발표", "q2-7")
     ],
     "2027-05": [
-      m("m2705-1",  2, "일기분석 1~4장 (16단원 · M2 5W 60문항)", "q2-1"),
-      m("m2705-w",  3, "Push(3) 마감 · Hold(4) 디로딩", "q2-3"),
-      m("m2705-f",  6, "5월 주도주 스크리닝 · FOMC/금통위 · 납입", "q2-5"),
+      m("m2705-1",  2, "일기분석 1~4장 (16단원 · 5급 기출 60문항)", "q2-1"),
+      m("m2705-w",  3, "3사이클 마감 · 4사이클 디로딩", "q2-3"),
+      m("m2705-d",  4, "상반기 벌크업 74kg대 식단 유지", "q2-4"),
+      m("m2705-f",  6, "5월 주도주 점검 · FOMC/금통위 · 납입", "q2-5"),
       m("m2705-m",  7, "신야적지 #06~07 업로드", "q2-6", { estVideos: 2 }),
       m("m2705-ir", 8, "5월 실적발표", "q2-7")
     ],
     "2027-06": [
       m("m2706-0",  2, "일기분석 5장 종결 (5단원)", "q2-1"),
-      m("m2706-1",  2, "기상직 기출 회독 · 서술형 현출", "q2-2"),
-      m("m2706-w",  3, "Hold(4) 본2~5W · 26W 완전휴식", "q2-3"),
+      m("m2706-1",  2, "기상직 기출 회독 · 서술형 답안 작성", "q2-2"),
+      m("m2706-w",  3, "4사이클 본운동 2~5주 · 26주 완전휴식", "q2-3"),
       m("m2706-d",  4, "벌크업 마감 (75kg · 근육34kg)", "q2-4"),
-      m("m2706-f",  6, "6월 주도주 스크리닝 · FOMC · 리밸런싱", "q2-5"),
+      m("m2706-f",  6, "6월 주도주 점검 · FOMC · 비중 조정", "q2-5"),
       m("m2706-m",  7, "신야적지 #08~09 업로드", "q2-6", { estVideos: 2 }),
       m("m2706-ir", 8, "6월 실적발표 · 2Q", "q2-7")
     ],
     "2027-07": [
-      m("m2707-1",  2, "7급 PSAT(7/10) · 5급 2차(7/20~23)", "q3-1"),
-      m("m2707-w",  3, "Recovery(5) [디로딩+본1~2W] · 30W 완전휴식", "q3-3"),
+      m("m2707-p1", 1, "7급 PSAT 마무리 및 응시 (7/10)", "q3-p1"),
+      m("m2707-1",  2, "5급 2차 시험 대비 및 응시 (7/20~23)", "q3-1"),
+      m("m2707-w",  3, "5사이클 (디로딩·본운동 1~2주) · 30주 완전휴식", "q3-3"),
       m("m2707-d",  4, "다이어트(하반기) 전환", "q3-4"),
       m("m2707-r",  5, "3Q 운동 완전휴식주간 · 여행", "q3-5"),
-      m("m2707-f",  6, "7월 주도주 스크리닝 · FOMC · 자동납입", "q3-fin"),
-      m("m2707-m",  7, "수험보호(27~29W) 후 기획 재가동", "q3-6", { estVideos: 0 }),
+      m("m2707-f",  6, "7월 주도주 점검 · FOMC · 자동납입", "q3-fin"),
+      m("m2707-m",  7, "8월 영상 기획 정리", "q3-6", { estVideos: 0 }),
       m("m2707-ir", 8, "7월 실적발표", "q3-7")
     ],
     "2027-08": [
-      m("m2708-1",  2, "7급 2차 기출 압축 · AI 약점", "q3-2"),
-      m("m2708-w",  3, "Recovery(5) 본3~5W · Push(6) 디로딩", "q3-3"),
+      m("m2708-1",  2, "7급 2차 기출 정리 · 약점 보완", "q3-2"),
+      m("m2708-w",  3, "5사이클 본운동 3~5주 · 6사이클 디로딩", "q3-3"),
       m("m2708-d",  4, "다이어트 체지방 감량", "q3-4"),
-      m("m2708-f",  6, "8월 주도주 스크리닝 · 금통위 · 자동납입", "q3-fin"),
+      m("m2708-f",  6, "8월 주도주 점검 · 금통위 · 자동납입", "q3-fin"),
       m("m2708-m",  7, "신야적지 #10~12 업로드", "q3-6", { estVideos: 3 }),
       m("m2708-ir", 8, "8월 실적발표", "q3-7")
     ],
     "2027-09": [
       m("m2709-1",  2, "7급 2차 실전모의 · 5급 2차 발표(9/24)", "q3-1"),
-      m("m2709-w",  3, "Push(6) 본운동 1~5W", "q3-3"),
+      m("m2709-w",  3, "6사이클 본운동 1~5주", "q3-3"),
       m("m2709-d",  4, "다이어트 체지방 17%대", "q3-4"),
-      m("m2709-f",  6, "9월 주도주 스크리닝 · FOMC · 자동납입", "q3-fin"),
+      m("m2709-f",  6, "9월 주도주 점검 · FOMC · 자동납입", "q3-fin"),
       m("m2709-m",  7, "신야적지 #13~15 업로드", "q3-6", { estVideos: 3 }),
       m("m2709-ir", 8, "9월 실적발표 · 3Q", "q3-7")
     ],
     "2027-10": [
       m("m2710-1",  2, "7급 2차(10/2) · 5급 3차 면접(10/23)", "q4-1"),
-      m("m2710-w",  3, "2027 1st Routine Hold(7) [디로딩+본1~3W]", "q4-2"),
+      m("m2710-w",  3, "2027 1st Routine 7사이클 (디로딩·본운동 1~3주)", "q4-2"),
       m("m2710-d",  4, "체지방률 16% 마감", "q4-3"),
-      m("m2710-f",  6, "10월 주도주 스크리닝 · 금통위 · 자동납입", "q4-4"),
+      m("m2710-f",  6, "10월 주도주 점검 · 금통위 · 자동납입", "q4-4"),
       m("m2710-m",  7, "신야적지 #16~17 업로드", "q4-5", { estVideos: 2 }),
       m("m2710-ir", 8, "10월 실적발표", "q4-6")
     ],
     "2027-11": [
       m("m2711-1",  2, "5급 최종(11/5) · 7급 3차 면접", "q4-1"),
-      m("m2711-w",  3, "Hold(7) 마감 · Recovery(8) [디로딩+본1W]", "q4-2"),
-      m("m2711-f",  6, "11월 주도주 스크리닝 · FOMC · 리워드", "q4-4"),
+      m("m2711-w",  3, "7사이클 마감 · 8사이클 (디로딩·본운동 1주)", "q4-2"),
+      m("m2711-d",  4, "체지방률 16% 유지 식단 관리", "q4-3"),
+      m("m2711-f",  6, "11월 주도주 점검 · FOMC · 보상 소비", "q4-4"),
       m("m2711-m",  7, "신야적지 #18~19 업로드", "q4-5", { estVideos: 2 }),
-      m("m2711-ir", 8, "11월 실적발표 · 28년 초안", "q4-6")
+      m("m2711-ir", 8, "11월 실적발표 · 28년 계획 초안", "q4-6")
     ],
     "2027-12": [
-      m("m2712-1",  2, "7급 최종(12/9) · 수험 아카이브", "q4-1"),
-      m("m2712-w",  3, "Recovery(8) 본2~5W · 52W 완전휴식(예정)", "q4-2"),
-      m("m2712-f",  6, "연간 수익률 7% · 리워드 결산", "q4-4"),
+      m("m2712-1",  2, "7급 최종(12/9) · 수험 자료 정리", "q4-1"),
+      m("m2712-w",  3, "8사이클 본운동 2~5주 · 52주 완전휴식(예정)", "q4-2"),
+      m("m2712-d",  4, "연간 식단 및 체성분 결산", "q4-3"),
+      m("m2712-f",  6, "연간 수익률 7% · 보상 소비 결산", "q4-4"),
       m("m2712-m",  7, "신야적지 #20 업로드", "q4-5", { estVideos: 1 }),
       m("m2712-ir", 8, "12월 실적발표 · 2027 연간", "q4-6")
     ]
   };
 
-  // ── 3. 주간 계획 (PSAT 1주 순연 + 08W Hard Guard + MM월 적금+청약 + NNW 주간 실적발표) ──
+  // ── 3. 주간 계획 (W51~W53 동결 보존 · 미래 주차 1단위=10분, required <= 95단위) ──
   const weeks = {
     "2026-12-W51": [
       wr("w2651-1", 1, "2.5 청구권적 기본권", "m2612-c2", 54, "목"),
@@ -357,26 +365,23 @@ window.HSPC.create2027MasterCascade = function () {
       makePartTime("w2651", "m2612-f"),
       wi("w2651-ir1", 8, "51W 주간 실적발표", "m2612-ir", 30, "토")
     ],
-    // 52W: 17년 유지, 제3편 304단위는 v12에서 53W~03W로 분산 소화
     "2026-12-W52": [
       wr("w2652-p17", 1, "17 PSAT 오답·약점 마무리", "m2612-p", 15, "금"),
       ...makeWorkoutWeek("w2652", "m2612-w", ""),
       makePartTime("w2652", "m2612-f"),
       wf("w2652-fin", "12월 적금·청약", "m2612-f", "saving", 20, "화"),
-      wf("w2652-scr", "12월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2612-f", "screening", 40, "토"),
+      wf("w2652-scr", "12월 주도주 종목 점검", "m2612-f", "screening", 40, "토"),
       wi("w2652-ir", 8, "52W 주간 실적발표", "m2612-ir", 30, "토")
     ],
-    // 53W 다이어트: 3.1(85) + 2회독·Track A1 + 18 PSAT + 기상학 조기 예열 + 4종 실적발표 분리
     "2026-12-W53": [
       wr("w2653-c31", 1, "3.1 통치구조의 구성원리", "m2612-c3", 85, "월"),
-      wr("w2653-r2a1", 1, "헌법 2회독 · Track A1 기출 병행", "m2612-c3", 20, "화"),
       wr("w2653-3", 1, "18 헌법", "m2612-p", 3, "화"),
       wr("w2653-4", 1, "18 언어논리", "m2612-p", 9, "목"),
       wr("w2653-5", 1, "18 자료해석", "m2612-p", 9, "금"),
       wr("w2653-6", 1, "18 상황판단", "m2612-p", 9, "토"),
       wr("w2653-7", 1, "18 오답·약점", "m2612-p", 12, "토"),
-      wr("w2653-pre", 2, "기상역학 1.1 예열 (2차 조기 예열)", "m2612-c3", 10, "금"),
       ...makeWorkoutWeek("w2653", "m2612-w", ""),
+      wh("w2653-hc-d1", 4, "12월 체중·식단 추세 점검", "m2612-d", 15, "토"),
       makePartTime("w2653", "m2612-f"),
       wi("w2653-ir-w", 8, "53W 주간 실적발표", "m2612-ir", 30, "토"),
       wi("w2653-ir-m", 8, "12월 월간 실적발표", "m2612-ir", 30, "수"),
@@ -384,441 +389,440 @@ window.HSPC.create2027MasterCascade = function () {
       wi("w2653-ir-y", 8, "2026 연간 실적발표", "m2612-ir", 60, "수")
     ],
 
-    // 2027-01 (01W Hold(1) 디로딩 + 제3편 분산 + Track A1 150 + 기상학 예열 + PSAT 19~22년)
+    // 2027-01 (1단위 = 10분 · required 84단위 / optional 12~30단위)
     "2027-01-W1": [
-      wr("w2701-c32", 1, "3.2 국회", "m2701-1", 65, "월"),
-      wr("w2701-1a", 1, "헌법 2회독 핵심판례 · Track A1 (1.1~2.2)", "m2701-1", 36, "월"),
-      wr("w2701-1b", 1, "헌법 2회독 핵심판례 · Track A1 (2.3~2.4)", "m2701-1", 36, "수"),
-      wr("w2701-1c", 1, "19 PSAT 기출 · 차등배점", "m2701-3", 42, "목"),
-      wr("w2701-1pre", 2, "기상학 2차 예열 (역학 1.2~1.3 · 1.5h)", "m2701-1", 15, "금"),
-      ...makeWorkoutWeek("w2701-1", "m2701-w", "Hold1 디로딩"),
-      wf("w2701-1dca", "상반기 정기 DCA 1회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2701-f", "dca", 25, "월"),
-      wi("w2701-1ops", 8, "HSPC v10.1.2~v10.2 배선 점검", "m2701-ir", 30, "금"),
-      wi("w2701-1ir", 8, "01W 주간 실적발표", "m2701-ir", 30, "토")
+      wr("w2701-c32", 1, "3.2 국회 단권화 및 기출", "m2701-1", 30, "월", { tier: "required" }),
+      wr("w2701-1a", 1, "헌법 핵심판례 2회독 (1.1~2.2)", "m2701-1", 18, "화", { tier: "required" }),
+      wr("w2701-1b", 1, "헌법 핵심판례 2회독 (2.3~2.4)", "m2701-1", 18, "수", { tier: "optional" }),
+      wr("w2701-1c", 1, "19년 PSAT 3영역 풀이 및 오답", "m2701-3", 36, "목", { tier: "required" }),
+      wr("w2701-1pre", 2, "기상역학 1.2~1.3 개념 읽기", "m2701-m2", 12, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2701-1", "m2701-w", "디로딩"),
+      wf("w2701-1dca", "상반기 분할매수 1회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2701-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2701-1ir", 8, "01W 주간 실적발표", "m2701-ir", 30, "토", { tier: "required" })
     ],
     "2027-01-W2": [
-      wr("w2701-c33", 1, "3.3 대통령과 행정부", "m2701-1", 46, "월"),
-      wr("w2653-1", 1, "3.4 법원", "m2701-1", 20, "화"),
-      wr("w2701-2a", 1, "헌법 2회독 핵심판례 · Track A1 (2.5~2.7)", "m2701-1", 40, "월"),
-      wr("w2701-2b", 1, "20 PSAT 기출 · 자료계산", "m2701-3", 48, "수"),
-      wr("w2701-2pre", 2, "기상학 2차 예열 (역학 1.4~2.1 · 1.5h)", "m2701-1", 15, "금"),
-      ...makeWorkoutWeek("w2701-2", "m2701-w", "Hold1 본1W"),
-      wf("w2701-2f", "1월 금통위 기준금리 점검", "m2701-f", "macro", 30, "목"),
-      wm("w2701-2m", "신야적지 #01 업로드", "m2701-m", 1, 120, "월"),
-      wi("w2701-2ops", 8, "HSPC v10.2 4배치 배선 마감", "m2701-ir", 30, "금"),
-      wi("w2701-2ir", 8, "02W 주간 실적발표", "m2701-ir", 30, "토")
+      wr("w2701-c33", 1, "3.3 대통령과 행정부 단권화", "m2701-1", 24, "월", { tier: "required" }),
+      wr("w2702-rnd-02", 1, "3.4 법원 단권화", "m2701-1", 12, "화", { tier: "required" }),
+      wr("w2701-2a", 1, "헌법 핵심판례 2회독 (2.5~2.7)", "m2701-1", 12, "수", { tier: "required" }),
+      wr("w2701-2b", 1, "20년 PSAT 3영역 풀이 및 자료계산 오답", "m2701-3", 36, "목", { tier: "required" }),
+      wr("w2701-2pre", 2, "기상역학 1.4~2.1 개념 읽기", "m2701-m2", 12, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2701-2", "m2701-w", "본운동"),
+      wf("w2701-2f", "1월 금통위 기준금리 점검", "m2701-f", "macro", 30, "목", { tier: "required" }),
+      wm("w2701-2m", "신야적지 #01 업로드", "m2701-m", 1, 120, "월", { tier: "required" }),
+      wi("w2701-2ir", 8, "02W 주간 실적발표", "m2701-ir", 30, "토", { tier: "required" })
     ],
     "2027-01-W3": [
-      wr("w2653-2", 1, "3.5 헌법재판", "m2701-1", 88, "월"),
-      wr("w2701-3a", 1, "헌법 최신판례 특강 1부 · Track A1", "m2701-2", 48, "월"),
-      wr("w2701-3b", 1, "5급 원서접수 (1/18~22) · 21 PSAT 기출", "m2701-3", 42, "수"),
-      wr("w2701-3pre", 2, "기상학 2차 예열 (역학 2.2 · 1.5h)", "m2701-1", 15, "금"),
-      ...makeWorkoutWeek("w2701-3", "m2701-w", "Hold1 본2W"),
-      wf("w2701-3f", "1월 적금+청약", "m2701-f", "saving", 20, "금"),
-      wi("w2701-3frz", 8, "1차 집중 수험기 Code Freeze (03W~08W)", "m2701-ir", 15, "일"),
-      wi("w2701-3ir", 8, "03W 주간 실적발표", "m2701-ir", 30, "토")
+      wr("w2703-rnd-01", 1, "3.5 헌법재판 단권화 및 기출", "m2701-1", 30, "월", { tier: "required" }),
+      wr("w2701-3a", 1, "헌법 최신판례 특강 1부 정리", "m2701-2", 18, "화", { tier: "required" }),
+      wr("w2701-3b", 1, "5급 원서접수(1/18~22) · 21년 PSAT 3영역", "m2701-3", 36, "수", { tier: "required" }),
+      wr("w2701-3pre", 2, "기상역학 2.2 개념 읽기", "m2701-m2", 12, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2701-3", "m2701-w", "본운동"),
+      wf("w2701-3f", "1월 적금+청약", "m2701-f", "saving", 20, "금", { tier: "required" }),
+      wi("w2701-3ir", 8, "03W 주간 실적발표", "m2701-ir", 30, "토", { tier: "required" })
     ],
     "2027-01-W4": [
-      wr("w2701-4a", 1, "헌법 최신판례 특강 2부 · Track A1", "m2701-2", 48, "월"),
-      wr("w2701-4b", 1, "헌법 2회독 통치구조 (3.1~3.5)", "m2701-1", 40, "화"),
-      wr("w2701-4c", 1, "22 PSAT 기출 · 논리퀴즈", "m2701-3", 42, "목"),
-      wr("w2701-4pre", 2, "기상학 2차 예열 (역학 3.1~3.2 · 1.5h)", "m2701-1", 15, "금"),
-      ...makeWorkoutWeek("w2701-4", "m2701-w", "Hold1 본3W"),
-      wf("w2701-4f", "1월 FOMC 점검", "m2701-f", "macro", 30, "수"),
-      wf("w2701-4scr", "1월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2701-f", "screening", 40, "금"),
-      wi("w2701-4ir-w", 8, "04W 주간 실적발표", "m2701-ir", 30, "토"),
-      wi("w2701-4ir-m", 8, "1월 월간 실적발표", "m2701-ir", 30, "토")
+      wr("w2701-4a", 1, "헌법 최신판례 특강 2부 정리", "m2701-2", 24, "월", { tier: "required" }),
+      wr("w2701-4b", 1, "헌법 통치구조 2회독 (3.1~3.5)", "m2701-1", 24, "화", { tier: "required" }),
+      wr("w2701-4c", 1, "22년 PSAT 3영역 풀이 및 논리퀴즈 오답", "m2701-3", 36, "목", { tier: "required" }),
+      wr("w2701-4pre", 2, "기상역학 3.1~3.2 개념 읽기", "m2701-m2", 12, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2701-4", "m2701-w", "본운동"),
+      wf("w2701-4f", "1월 FOMC 점검", "m2701-f", "macro", 30, "수", { tier: "required" }),
+      wf("w2701-4scr", "1월 주도주 종목 점검", "m2701-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2701-4ir-w", 8, "04W 주간 실적발표", "m2701-ir", 30, "토", { tier: "required" }),
+      wi("w2701-4ir-m", 8, "1월 월간 실적발표", "m2701-ir", 30, "토", { tier: "required" })
     ],
 
-    // 2027-02 (05W 23+24년 압축 / 06W 25년 / 07W 26년 / 08W Hard Guard 신규 회차 금지)
+    // 2027-02 (05W required 84 / 06W 78 / 07W 78 / 08W 시험주간 60)
     "2027-02-W1": [
-      wr("w2702-1a", 1, "헌법 26 최신판례 암기 · Track A1 오답 압축", "m2702-1", 45, "월"),
-      wr("w2702-1b", 1, "23+24 PSAT 기출·오답", "m2702-2", 60, "화"),
-      wr("w2702-1pre", 2, "기상학 2차 예열 축소 (일 20~30분 · 공식 확인)", "m2702-1", 8, "금"),
-      ...makeWorkoutWeek("w2702-1", "m2702-w", "Hold1 본4W"),
-      wf("w2702-1dca", "상반기 정기 DCA 2회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2702-f", "dca", 25, "월"),
-      wi("w2702-1ir", 8, "05W 주간 실적발표", "m2702-ir", 30, "토")
+      wr("w2702-1a", 1, "헌법 2026 최신판례 암기 및 오답 정리", "m2702-1", 24, "월", { tier: "required" }),
+      wr("w2702-1b", 1, "23년 PSAT 3영역 풀이 및 오답", "m2702-2", 36, "화", { tier: "required" }),
+      wr("w2705-rnd-03", 1, "24년 PSAT 취약 영역 하프 풀이 및 오답", "m2702-2", 24, "목", { tier: "required" }),
+      wr("w2705-rnd-04", 1, "24년 PSAT 잔여 영역 추가 풀이 및 오답", "m2702-2", 12, "금", { tier: "optional" }),
+      wr("w2702-1pre", 2, "기상역학 핵심 공식 복습", "m2702-m2", 6, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2702-1", "m2702-w", "본운동"),
+      wf("w2702-1dca", "상반기 분할매수 2회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2702-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2702-1ir", 8, "05W 주간 실적발표", "m2702-ir", 30, "토", { tier: "required" })
     ],
     "2027-02-W2": [
-      wr("w2702-2a", 1, "헌법 기출오답 전범위 회독 · Track A1 150문항 완결", "m2702-1", 48, "월"),
-      wr("w2702-2b", 1, "25 PSAT 기출 · 자료시간단축", "m2702-2", 48, "수"),
-      wr("w2702-2pre", 2, "기상학 2차 예열 축소 (일 20~30분 · 핵심 개념)", "m2702-1", 8, "금"),
-      ...makeWorkoutWeek("w2702-2", "m2702-w", "Hold1 본5W"),
-      wm("w2702-2m", "신야적지 #02 업로드", "m2702-m", 1, 120, "월"),
-      wi("w2702-2ir", 8, "06W 주간 실적발표", "m2702-ir", 30, "토")
+      wr("w2702-2a", 1, "헌법 기출 오답 전범위 회독 (150문항 완결)", "m2702-1", 30, "월", { tier: "required" }),
+      wr("w2702-2b", 1, "25년 PSAT 3영역 풀이 및 자료해석 시간 단축", "m2702-2", 48, "수", { tier: "required" }),
+      wr("w2702-2pre", 2, "기상역학 주요 개념 복습", "m2702-m2", 6, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2702-2", "m2702-w", "본운동"),
+      wm("w2702-2m", "신야적지 #02 업로드", "m2702-m", 1, 120, "월", { tier: "required" }),
+      wi("w2702-2ir", 8, "06W 주간 실적발표", "m2702-ir", 30, "토", { tier: "required" })
     ],
     "2027-02-W3": [
-      wr("w2702-3a", 1, "헌법 핵심·최신판례 고속회독", "m2702-1", 45, "월"),
-      wr("w2702-3b", 1, "26 PSAT 기출 · 전국모의", "m2702-2", 50, "수"),
-      wr("w2702-3pre", 2, "기상학 2차 예열 축소 (일 20분 · 감각 유지)", "m2702-1", 6, "금"),
-      ...makeWorkoutWeek("w2702-3", "m2702-w", "Rec2 디로딩"),
-      wf("w2702-3f", "2월 적금+청약", "m2702-f", "saving", 20, "월"),
-      wf("w2702-3scr", "2월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2702-f", "screening", 40, "금"),
-      wi("w2702-3ir", 8, "07W 주간 실적발표", "m2702-ir", 30, "토")
+      wr("w2702-3a", 1, "헌법 핵심·최신판례 고속 회독", "m2702-1", 30, "월", { tier: "required" }),
+      wr("w2702-3b", 1, "26년 PSAT 3영역 풀이 및 전국 모의고사", "m2702-2", 48, "수", { tier: "required" }),
+      wr("w2702-3pre", 2, "기상역학 핵심 개념 점검", "m2702-m2", 6, "금", { tier: "optional" }),
+      ...makeWorkoutWeek("w2702-3", "m2702-w", "디로딩"),
+      wf("w2702-3f", "2월 적금+청약", "m2702-f", "saving", 20, "월", { tier: "required" }),
+      wf("w2702-3scr", "2월 주도주 종목 점검", "m2702-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2702-3ir", 8, "07W 주간 실적발표", "m2702-ir", 30, "토", { tier: "required" })
     ],
-    // 08W Hard Guard: 신규 PSAT 회차 배정 금지! 최종압축 + 2/27 시험 + 완전휴식만
+    // 08W: 신규 PSAT 회차 배정 금지 — 최종 정리 + 2/27 시험 + 완전휴식
     "2027-02-W4": [
-      wr("w2702-4a", 1, "헌법 오답·최신판례 최종압축", "m2702-1", 30, "월"),
-      wr("w2702-4b", 1, "★ 2/27 5급 1차 시험 응시", "m2702-2", 50, "토", { isExam: true }),
-      { id: "w2702-4r", pillarId: 3, div: "hc", text: "★ 08W 1Q 운동 완전휴식주간 (확정)", done: false, parentId: "m2702-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월" },
-      wi("w2702-4ir-w", 8, "08W 주간 실적발표", "m2702-ir", 30, "토"),
-      wi("w2702-4ir-m", 8, "2월 월간 실적발표", "m2702-ir", 30, "일")
+      wr("w2702-4a", 1, "헌법 오답·최신판례 최종 정리", "m2702-1", 24, "월", { tier: "required" }),
+      wr("w2702-4b", 1, "★ 2/27 5급 1차 시험 응시", "m2702-2", 36, "토", { isExam: true, tier: "required" }),
+      { id: "w2702-4r", pillarId: 3, div: "hc", text: "★ 08W 1Q 운동 완전휴식주간 (확정)", done: false, parentId: "m2702-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월", tier: "required" },
+      wi("w2702-4ir-w", 8, "08W 주간 실적발표", "m2702-ir", 30, "토", { tier: "required" }),
+      wi("w2702-4ir-m", 8, "2월 월간 실적발표", "m2702-ir", 30, "일", { tier: "required" })
     ],
 
-    // 2027-03 (기상역학 15단원 + 주 1회 5급 조기 현출)
+    // 2027-03 (기상역학 15단원 + 주 1회 5급 백지답안)
     "2027-03-W1": [
-      wr("w2703-1a", 2, "1.1 기상역학·벡터 기초", "m2703-1", 18, "월"),
-      wr("w2703-1b", 2, "1.2 지배방정식·규모분석", "m2703-1", 22, "화"),
-      wr("w2703-1c", 2, "1.3 균형류·온도풍", "m2703-1", 20, "목"),
-      wr("w2703-1d", 2, "[조기현출] 5급 기상역학 백지답안 1문항", "m2703-1", 8, "토"),
-      ...makeWorkoutWeek("w2703-1", "m2703-w", "Rec2 본1W"),
-      wf("w2703-1dca", "상반기 정기 DCA 3회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2703-f", "dca", 25, "월"),
-      wi("w2703-1v103", 8, "HSPC v10.3 모듈화 착수 (09W~21W)", "m2703-ir", 30, "일"),
-      wi("w2703-1ir", 8, "09W 주간 실적발표", "m2703-ir", 30, "토")
+      wr("w2703-1a", 2, "1.1 기상역학·벡터 기초", "m2703-1", 18, "월", { tier: "required" }),
+      wr("w2703-1b", 2, "1.2 지배방정식·규모분석", "m2703-1", 22, "화", { tier: "required" }),
+      wr("w2703-1c", 2, "1.3 균형류·온도풍", "m2703-1", 20, "목", { tier: "required" }),
+      wr("w2703-1d", 2, "5급 기상역학 백지답안 1문항", "m2703-1", 8, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2703-1", "m2703-w", "본운동"),
+      wf("w2703-1dca", "상반기 분할매수 3회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2703-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2703-1ir", 8, "09W 주간 실적발표", "m2703-ir", 30, "토", { tier: "required" })
     ],
     "2027-03-W2": [
-      wr("w2703-2a", 2, "1.4 연직운동·지상기압경향", "m2703-1", 14, "월"),
-      wr("w2703-2b", 2, "2.1 소용돌이도", "m2703-1", 20, "화"),
-      wr("w2703-2c", 2, "2.2 위치와도·천수방정식", "m2703-1", 20, "목"),
-      wr("w2703-2d", 2, "[조기현출] 5급 기상역학 백지답안 1문항", "m2703-1", 8, "토"),
-      ...makeWorkoutWeek("w2703-2", "m2703-w", "Rec2 본2W"),
-      wm("w2703-2m", "신야적지 #03 업로드", "m2703-m", 1, 120, "월"),
-      wi("w2703-2ir", 8, "10W 주간 실적발표", "m2703-ir", 30, "토")
+      wr("w2703-2a", 2, "1.4 연직운동·지상기압경향", "m2703-1", 14, "월", { tier: "required" }),
+      wr("w2703-2b", 2, "2.1 소용돌이도", "m2703-1", 20, "화", { tier: "required" }),
+      wr("w2703-2c", 2, "2.2 위치와도·천수방정식", "m2703-1", 20, "목", { tier: "required" }),
+      wr("w2703-2d", 2, "5급 기상역학 백지답안 1문항", "m2703-1", 8, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2703-2", "m2703-w", "본운동"),
+      wm("w2703-2m", "신야적지 #03 업로드", "m2703-m", 1, 120, "월", { tier: "required" }),
+      wi("w2703-2ir", 8, "10W 주간 실적발표", "m2703-ir", 30, "토", { tier: "required" })
     ],
     "2027-03-W3": [
-      wr("w2703-3a", 2, "3.1 섭동이론·내부중력파", "m2703-1", 22, "월"),
-      wr("w2703-3b", 2, "3.2 로스비파·지균조절", "m2703-1", 20, "화"),
-      wr("w2703-3c", 2, "3.3 순압·경압 대기불안정", "m2703-1", 24, "목"),
-      wr("w2703-3d", 2, "[조기현출] 5급 기상역학 백지답안 1문항", "m2703-1", 8, "토"),
-      ...makeWorkoutWeek("w2703-3", "m2703-w", "Rec2 본3W"),
-      wh("w2703-3bt6", 4, "Bio-Twin n_21=6 Online Recalibration 해금 점검", "m2703-w", 15, "월"),
-      wf("w2703-3f", "3월 적금+청약", "m2703-f", "saving", 20, "월"),
-      wf("w2703-3mac", "3월 FOMC 점검", "m2703-f", "macro", 30, "수"),
-      wi("w2703-3ir", 8, "11W 주간 실적발표", "m2703-ir", 30, "토")
+      wr("w2703-3a", 2, "3.1 섭동이론·내부중력파", "m2703-1", 22, "월", { tier: "required" }),
+      wr("w2703-3b", 2, "3.2 로스비파·지균조절", "m2703-1", 20, "화", { tier: "required" }),
+      wr("w2703-3c", 2, "3.3 순압·경압 대기불안정", "m2703-1", 24, "목", { tier: "required" }),
+      wr("w2703-3d", 2, "5급 기상역학 백지답안 1문항", "m2703-1", 8, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2703-3", "m2703-w", "본운동"),
+      wh("w2703-3bt6", 4, "인바디 21지표 기반 식단 목표 재설정 점검", "m2703-d", 15, "월", { tier: "optional" }),
+      wf("w2703-3f", "3월 적금+청약", "m2703-f", "saving", 20, "월", { tier: "required" }),
+      wf("w2703-3mac", "3월 FOMC 점검", "m2703-f", "macro", 30, "수", { tier: "required" }),
+      wi("w2703-3ir", 8, "11W 주간 실적발표", "m2703-ir", 30, "토", { tier: "required" })
     ],
     "2027-03-W4": [
-      wr("w2703-4a", 2, "4.1 준지균 방정식계", "m2703-1", 20, "월"),
-      wr("w2703-4b", 2, "4.2 오메가·지위경향방정식", "m2703-1", 22, "수"),
-      wr("w2703-4c", 2, "4.3 중규모역학·전선발생", "m2703-1", 20, "금"),
-      wr("w2703-4d", 2, "[조기현출] 5급 기상역학 백지답안 1문항", "m2703-1", 8, "토"),
-      ...makeWorkoutWeek("w2703-4", "m2703-w", "Rec2 본4W"),
-      wf("w2703-4scr", "3월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2703-f", "screening", 40, "금"),
-      wi("w2703-4ir", 8, "12W 주간 실적발표", "m2703-ir", 30, "토")
+      wr("w2703-4a", 2, "4.1 준지균 방정식계", "m2703-1", 20, "월", { tier: "required" }),
+      wr("w2703-4b", 2, "4.2 오메가·지위경향방정식", "m2703-1", 22, "수", { tier: "required" }),
+      wr("w2703-4c", 2, "4.3 중규모역학·전선발생", "m2703-1", 20, "금", { tier: "required" }),
+      wr("w2703-4d", 2, "5급 기상역학 백지답안 1문항", "m2703-1", 8, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2703-4", "m2703-w", "본운동"),
+      wf("w2703-4scr", "3월 주도주 종목 점검", "m2703-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2703-4ir", 8, "12W 주간 실적발표", "m2703-ir", 30, "토", { tier: "required" })
     ],
     "2027-03-W5": [
-      wr("w2703-5a", 2, "5.1 행성경계층·에크만층", "m2703-1", 22, "월"),
-      wr("w2703-5b", 2, "5.2 대기 대순환", "m2703-1", 18, "수"),
-      wr("w2703-5c", 2, "5.3 열대·중층대기 역학", "m2703-1", 18, "금"),
-      wr("w2703-5d", 2, "[순환복습·조기현출] M2 5D 54 백지답안 1회", "m2703-1", 10, "토"),
-      ...makeWorkoutWeek("w2703-5", "m2703-w", "Rec2 본5W"),
-      wi("w2703-5ir-w", 8, "13W 주간 실적발표", "m2703-ir", 30, "토"),
-      wi("w2703-5ir-m", 8, "3월 월간 실적발표", "m2703-ir", 30, "수"),
-      wi("w2703-5ir-q", 8, "1Q 분기 실적발표", "m2703-ir", 40, "수")
+      wr("w2703-5a", 2, "5.1 행성경계층·에크만층", "m2703-1", 22, "월", { tier: "required" }),
+      wr("w2703-5b", 2, "5.2 대기 대순환", "m2703-1", 18, "수", { tier: "required" }),
+      wr("w2703-5c", 2, "5.3 열대·중층대기 역학", "m2703-1", 18, "금", { tier: "required" }),
+      wr("w2703-5d", 2, "기상역학 5급 기출 54문항 백지답안 1회", "m2703-1", 10, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2703-5", "m2703-w", "본운동"),
+      wi("w2703-5ir-w", 8, "13W 주간 실적발표", "m2703-ir", 30, "토", { tier: "required" }),
+      wi("w2703-5ir-m", 8, "3월 월간 실적발표", "m2703-ir", 30, "수", { tier: "required" }),
+      wi("w2703-5ir-q", 8, "1Q 분기 실적발표", "m2703-ir", 40, "수", { tier: "required" })
     ],
 
     // 2027-04 (물리기상학 13단원)
     "2027-04-W1": [
-      wr("w2704-1a", 2, "1.1 건조공기 열역학 기초", "m2704-1", 18, "월"),
-      wr("w2704-1b", 2, "1.2 수증기·습윤공기 열역학", "m2704-1", 20, "수"),
-      wr("w2704-1c", 2, "1.3 단열선도·대기안정도", "m2704-1", 22, "금"),
-      wr("w2704-1rev", 2, "[순환복습] 기상역학 2단원 + 5급 조기현출 1회", "m2704-1", 12, "토"),
-      ...makeWorkoutWeek("w2704-1", "m2704-w", "Push3 디로딩"),
-      wf("w2704-1dca", "상반기 정기 DCA 4회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2704-f", "dca", 25, "월"),
-      wm("w2704-1m", "신야적지 #04 업로드", "m2704-m", 1, 120, "월"),
-      wi("w2704-1ir", 8, "14W 주간 실적발표", "m2704-ir", 30, "토")
+      wr("w2704-1a", 2, "1.1 건조공기 열역학 기초", "m2704-1", 18, "월", { tier: "required" }),
+      wr("w2704-1b", 2, "1.2 수증기·습윤공기 열역학", "m2704-1", 20, "수", { tier: "required" }),
+      wr("w2704-1c", 2, "1.3 단열선도·대기안정도", "m2704-1", 22, "금", { tier: "required" }),
+      wr("w2704-1rev", 2, "기상역학 2단원 복습 및 5급 백지답안 1회", "m2704-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2704-1", "m2704-w", "디로딩"),
+      wf("w2704-1dca", "상반기 분할매수 4회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2704-f", "dca", 25, "월", { tier: "required" }),
+      wm("w2704-1m", "신야적지 #04 업로드", "m2704-m", 1, 120, "월", { tier: "required" }),
+      wi("w2704-1ir", 8, "14W 주간 실적발표", "m2704-ir", 30, "토", { tier: "required" })
     ],
     "2027-04-W2": [
-      wr("w2704-2a", 2, "2.1 구름입자 생성·응결성장", "m2704-1", 20, "월"),
-      wr("w2704-2b", 2, "2.2 강수발달·인공강우", "m2704-1", 18, "화"),
-      wr("w2704-2c", 2, "2.3 구름·안개·강수유형", "m2704-1", 14, "목"),
-      wr("w2704-2d", 2, "2.4 대류 악기상·대기전기", "m2704-1", 22, "금"),
-      wr("w2704-2rev", 2, "[순환복습] 기상역학 2단원 + 5급 조기현출 1회", "m2704-1", 12, "토"),
-      ...makeWorkoutWeek("w2704-2", "m2704-w", "Push3 본1W"),
-      wf("w2704-2f", "4월 금통위 점검", "m2704-f", "macro", 30, "목"),
-      wi("w2704-2ir", 8, "15W 주간 실적발표", "m2704-ir", 30, "토")
+      wr("w2704-2a", 2, "2.1 구름입자 생성·응결성장", "m2704-1", 20, "월", { tier: "required" }),
+      wr("w2704-2b", 2, "2.2 강수발달·인공강우", "m2704-1", 18, "화", { tier: "required" }),
+      wr("w2704-2c", 2, "2.3 구름·안개·강수유형", "m2704-1", 14, "목", { tier: "required" }),
+      wr("w2704-2d", 2, "2.4 대류 악기상·대기전기", "m2704-1", 22, "금", { tier: "required" }),
+      wr("w2704-2rev", 2, "기상역학 2단원 복습 및 5급 백지답안 1회", "m2704-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2704-2", "m2704-w", "본운동"),
+      wf("w2704-2f", "4월 금통위 점검", "m2704-f", "macro", 30, "목", { tier: "required" }),
+      wi("w2704-2ir", 8, "15W 주간 실적발표", "m2704-ir", 30, "토", { tier: "required" })
     ],
     "2027-04-W3": [
-      wr("w2704-3a", 2, "3.1 기상레이더 기초·변수", "m2704-1", 20, "월"),
-      wr("w2704-3b", 2, "3.2 레이더 강수추정·구조해석", "m2704-1", 18, "수"),
-      wr("w2704-3c", 2, "3.3 대기복사·기상위성 기초", "m2704-1", 24, "금"),
-      wr("w2704-3rev", 2, "[순환복습] 기상역학 2단원 + 5급 조기현출 1회", "m2704-1", 12, "토"),
-      ...makeWorkoutWeek("w2704-3", "m2704-w", "Push3 본2W"),
-      wf("w2704-3f", "4월 적금+청약", "m2704-f", "saving", 20, "목"),
-      wm("w2704-3m", "신야적지 #05 업로드", "m2704-m", 1, 120, "월"),
-      wi("w2704-3ir", 8, "16W 주간 실적발표", "m2704-ir", 30, "토")
+      wr("w2704-3a", 2, "3.1 기상레이더 기초·변수", "m2704-1", 20, "월", { tier: "required" }),
+      wr("w2704-3b", 2, "3.2 레이더 강수추정·구조해석", "m2704-1", 18, "수", { tier: "required" }),
+      wr("w2704-3c", 2, "3.3 대기복사·기상위성 기초", "m2704-1", 24, "금", { tier: "required" }),
+      wr("w2704-3rev", 2, "기상역학 2단원 복습 및 5급 백지답안 1회", "m2704-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2704-3", "m2704-w", "본운동"),
+      wf("w2704-3f", "4월 적금+청약", "m2704-f", "saving", 20, "목", { tier: "required" }),
+      wm("w2704-3m", "신야적지 #05 업로드", "m2704-m", 1, 120, "월", { tier: "required" }),
+      wi("w2704-3ir", 8, "16W 주간 실적발표", "m2704-ir", 30, "토", { tier: "required" })
     ],
     "2027-04-W4": [
-      wr("w2704-4a", 2, "3.4 기상위성 산출물·탐지", "m2704-1", 20, "월"),
-      wr("w2704-4b", 2, "4.1 오존·대기오염·경계층", "m2704-1", 22, "수"),
-      wr("w2704-4c", 2, "4.2 대기광학·기후변화", "m2704-1", 18, "금"),
-      wr("w2704-4rev", 2, "[순환복습] 기상역학 2단원 + M2 5P 51 백지답안 1회", "m2704-1", 12, "토"),
-      ...makeWorkoutWeek("w2704-4", "m2704-w", "Push3 본3W"),
-      wf("w2704-4scr", "4월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2704-f", "screening", 40, "금"),
-      wi("w2704-4ir-w", 8, "17W 주간 실적발표", "m2704-ir", 30, "토"),
-      wi("w2704-4ir-m", 8, "4월 월간 실적발표", "m2704-ir", 30, "토")
+      wr("w2704-4a", 2, "3.4 기상위성 산출물·탐지", "m2704-1", 20, "월", { tier: "required" }),
+      wr("w2704-4b", 2, "4.1 오존·대기오염·경계층", "m2704-1", 22, "수", { tier: "required" }),
+      wr("w2704-4c", 2, "4.2 대기광학·기후변화", "m2704-1", 18, "금", { tier: "required" }),
+      wr("w2704-4rev", 2, "물리기상학 5급 기출 51문항 백지답안 1회", "m2704-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2704-4", "m2704-w", "본운동"),
+      wf("w2704-4scr", "4월 주도주 종목 점검", "m2704-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2704-4ir-w", 8, "17W 주간 실적발표", "m2704-ir", 30, "토", { tier: "required" }),
+      wi("w2704-4ir-m", 8, "4월 월간 실적발표", "m2704-ir", 30, "토", { tier: "required" })
     ],
 
-    // 2027-05 ~ 2027-06-W1 (일기분석 21단원)
+    // 2027-05 ~ 2027-06-W1 (일기분석 21단원 · required <= 86단위)
     "2027-05-W1": [
-      wr("w2705-1a", 2, "1.1 기상관측·원격탐사", "m2705-1", 18, "월"),
-      wr("w2705-1b", 2, "1.2 일기도·단열선도", "m2705-1", 18, "화"),
-      wr("w2705-1c", 2, "1.3 등온위면·잠재와도 분석", "m2705-1", 12, "목"),
-      wr("w2705-1d", 2, "2.1 지배방정식·수치해법", "m2705-1", 16, "금"),
-      wr("w2705-1rev", 2, "[순환복습] 역학·물리 각 1단원 + 일기도 작도", "m2705-1", 12, "토"),
-      ...makeWorkoutWeek("w2705-1", "m2705-w", "Push3 본4W"),
-      wf("w2705-1dca", "상반기 정기 DCA 5회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2705-f", "dca", 25, "월"),
-      wf("w2705-1f", "5월 FOMC 점검", "m2705-f", "macro", 30, "수"),
-      wm("w2705-1m", "신야적지 #06 업로드", "m2705-m", 1, 120, "월"),
-      wi("w2705-1ir", 8, "18W 주간 실적발표", "m2705-ir", 30, "토")
+      wr("w2705-1a", 2, "1.1 기상관측·원격탐사", "m2705-1", 18, "월", { tier: "required" }),
+      wr("w2705-1b", 2, "1.2 일기도·단열선도", "m2705-1", 18, "화", { tier: "required" }),
+      wr("w2705-1c", 2, "1.3 등온위면·잠재와도 분석", "m2705-1", 12, "목", { tier: "required" }),
+      wr("w2705-1d", 2, "2.1 지배방정식·수치해법", "m2705-1", 16, "금", { tier: "required" }),
+      wr("w2705-1rev", 2, "기상역학·물리기상학 각 1단원 복습 및 일기도 작도", "m2705-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2705-1", "m2705-w", "본운동"),
+      wf("w2705-1dca", "상반기 분할매수 5회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2705-f", "dca", 25, "월", { tier: "required" }),
+      wf("w2705-1f", "5월 FOMC 점검", "m2705-f", "macro", 30, "수", { tier: "required" }),
+      wm("w2705-1m", "신야적지 #06 업로드", "m2705-m", 1, 120, "월", { tier: "required" }),
+      wi("w2705-1ir", 8, "18W 주간 실적발표", "m2705-ir", 30, "토", { tier: "required" })
     ],
     "2027-05-W2": [
-      wr("w2705-2a", 2, "2.2 대기물리·모수화", "m2705-1", 16, "월"),
-      wr("w2705-2b", 2, "2.3 자료동화·초기화", "m2705-1", 16, "화"),
-      wr("w2705-2c", 2, "2.4 모델한계·카오스·앙상블", "m2705-1", 14, "목"),
-      wr("w2705-2d", 2, "2.5 현업모델·후처리·검증", "m2705-1", 16, "금"),
-      wr("w2705-2rev", 2, "[순환복습] 역학·물리 각 1단원 + 백지답안 1회", "m2705-1", 12, "토"),
-      ...makeWorkoutWeek("w2705-2", "m2705-w", "Push3 본5W"),
-      wi("w2705-2ir", 8, "19W 주간 실적발표", "m2705-ir", 30, "토")
+      wr("w2705-2a", 2, "2.2 대기물리·모수화", "m2705-1", 16, "월", { tier: "required" }),
+      wr("w2705-2b", 2, "2.3 자료동화·초기화", "m2705-1", 16, "화", { tier: "required" }),
+      wr("w2705-2c", 2, "2.4 모델한계·카오스·앙상블", "m2705-1", 14, "목", { tier: "required" }),
+      wr("w2705-2d", 2, "2.5 현업모델·후처리·검증", "m2705-1", 16, "금", { tier: "required" }),
+      wr("w2705-2rev", 2, "기상역학·물리기상학 각 1단원 복습 및 백지답안 1회", "m2705-1", 12, "토", { tier: "required" }),
+      ...makeWorkoutWeek("w2705-2", "m2705-w", "본운동"),
+      wi("w2705-2ir", 8, "19W 주간 실적발표", "m2705-ir", 30, "토", { tier: "required" })
     ],
     "2027-05-W3": [
-      wr("w2705-3a", 2, "3.1 대기구조·경계층", "m2705-1", 18, "월"),
-      wr("w2705-3b", 2, "3.2 대기역학·균형류 기초", "m2705-1", 20, "화"),
-      wr("w2705-3c", 2, "3.3 상층파동·와도·연직운동", "m2705-1", 22, "목"),
-      wr("w2705-3d", 2, "3.4 전선·온대저기압 발달", "m2705-1", 22, "금"),
-      wr("w2705-3rev", 2, "[순환복습] 역학·물리 각 1단원 + 일기도 작도", "m2705-1", 12, "토"),
-      ...makeWorkoutWeek("w2705-3", "m2705-w", "Hold4 디로딩"),
-      wf("w2705-3f", "5월 적금+청약", "m2705-f", "saving", 20, "토"),
-      wm("w2705-3m", "신야적지 #07 업로드", "m2705-m", 1, 120, "월"),
-      wi("w2705-3ir", 8, "20W 주간 실적발표", "m2705-ir", 30, "토")
+      wr("w2705-3a", 2, "3.1 대기구조·경계층", "m2705-1", 18, "월", { tier: "required" }),
+      wr("w2705-3b", 2, "3.2 대기역학·균형류 기초", "m2705-1", 20, "화", { tier: "required" }),
+      wr("w2705-3c", 2, "3.3 상층파동·와도·연직운동", "m2705-1", 22, "목", { tier: "required" }),
+      wr("w2705-3d", 2, "3.4 전선·온대저기압 발달", "m2705-1", 22, "금", { tier: "required" }),
+      wr("w2705-3rev", 2, "기상역학·물리기상학 각 1단원 복습 및 일기도 작도", "m2705-1", 12, "토", { tier: "optional" }),
+      ...makeWorkoutWeek("w2705-3", "m2705-w", "디로딩"),
+      wf("w2705-3f", "5월 적금+청약", "m2705-f", "saving", 20, "토", { tier: "required" }),
+      wm("w2705-3m", "신야적지 #07 업로드", "m2705-m", 1, 120, "월", { tier: "required" }),
+      wi("w2705-3ir", 8, "20W 주간 실적발표", "m2705-ir", 30, "토", { tier: "required" })
     ],
     "2027-05-W4": [
-      wr("w2705-4a", 2, "3.5 잠재와도·수증기영상", "m2705-1", 20, "월"),
-      wr("w2705-4b", 2, "3.6 종관모델·계절 기압계", "m2705-1", 18, "화"),
-      wr("w2705-4c", 2, "4.1 중규모 대류계·뇌우", "m2705-1", 20, "목"),
-      wr("w2705-4d", 2, "4.2 열대저기압·태풍", "m2705-1", 22, "금"),
-      wr("w2705-4rev", 2, "[순환복습] 역학·물리 각 1단원 + M2 5W 60 백지답안 1회", "m2705-1", 12, "토"),
-      ...makeWorkoutWeek("w2705-4", "m2705-w", "Hold4 본1W"),
-      wf("w2705-4f", "5월 금통위 점검", "m2705-f", "macro", 30, "목"),
-      wf("w2705-4scr", "5월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2705-f", "screening", 40, "금"),
-      wi("w2705-4ir-w", 8, "21W 주간 실적발표", "m2705-ir", 30, "토"),
-      wi("w2705-4ir-m", 8, "5월 월간 실적발표", "m2705-ir", 30, "토")
+      wr("w2705-4a", 2, "3.5 잠재와도·수증기영상", "m2705-1", 20, "월", { tier: "required" }),
+      wr("w2705-4b", 2, "3.6 종관모델·계절 기압계", "m2705-1", 18, "화", { tier: "required" }),
+      wr("w2705-4c", 2, "4.1 중규모 대류계·뇌우", "m2705-1", 20, "목", { tier: "required" }),
+      wr("w2705-4d", 2, "4.2 열대저기압·태풍", "m2705-1", 22, "금", { tier: "required" }),
+      wr("w2705-4rev", 2, "일기분석 5급 기출 60문항 백지답안 1회", "m2705-1", 12, "토", { tier: "optional" }),
+      ...makeWorkoutWeek("w2705-4", "m2705-w", "본운동"),
+      wf("w2705-4f", "5월 금통위 점검", "m2705-f", "macro", 30, "목", { tier: "required" }),
+      wf("w2705-4scr", "5월 주도주 종목 점검", "m2705-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2705-4ir-w", 8, "21W 주간 실적발표", "m2705-ir", 30, "토", { tier: "required" }),
+      wi("w2705-4ir-m", 8, "5월 월간 실적발표", "m2705-ir", 30, "토", { tier: "required" })
     ],
     "2027-06-W1": [
-      wr("w2706-1a", 2, "5.1 집중호우·장마", "m2706-0", 22, "월"),
-      wr("w2706-1b", 2, "5.2 대설·겨울특이기상", "m2706-0", 22, "화"),
-      wr("w2706-1c", 2, "5.3 봄·가을 악기상", "m2706-0", 20, "수"),
-      wr("w2706-1d", 2, "5.4 원격연결·기후", "m2706-0", 18, "목"),
-      wr("w2706-1e", 2, "5.5 단기 현업예보", "m2706-0", 18, "금"),
-      wr("w2706-1rev", 2, "[순환복습] M2 165 완결 · 주 2회 120분 백지답안 착수", "m2706-0", 12, "토"),
-      ...makeWorkoutWeek("w2706-1", "m2706-w", "Hold4 본2W"),
-      wf("w2706-1dca", "상반기 정기 DCA 6회차 (안전 한도 311만 / 유입 시 354만 · 통합현금 ≥12%)", "m2706-f", "dca", 25, "월"),
-      wm("w2706-1m", "신야적지 #08 업로드", "m2706-m", 1, 120, "월"),
-      wi("w2706-1frz2", 8, "2차 실전기 Code Freeze (22W~30W)", "m2706-ir", 15, "일"),
-      wi("w2706-1ir", 8, "22W 주간 실적발표", "m2706-ir", 30, "토")
+      wr("w2706-1a", 2, "5.1 집중호우·장마", "m2706-0", 18, "월", { tier: "required" }),
+      wr("w2706-1b", 2, "5.2 대설·겨울특이기상", "m2706-0", 18, "화", { tier: "required" }),
+      wr("w2706-1c", 2, "5.3 봄·가을 악기상", "m2706-0", 18, "수", { tier: "required" }),
+      wr("w2706-1d", 2, "5.4 원격연결·기후", "m2706-0", 16, "목", { tier: "required" }),
+      wr("w2706-1e", 2, "5.5 단기 현업예보", "m2706-0", 16, "금", { tier: "required" }),
+      wr("w2706-1rev", 2, "5급 기출 165문항 정리 및 주 2회 120분 백지답안 시작", "m2706-0", 12, "토", { tier: "optional" }),
+      ...makeWorkoutWeek("w2706-1", "m2706-w", "본운동"),
+      wf("w2706-1dca", "상반기 분할매수 6회차 (안전 한도 311만 / 유입 시 354만 · 현금 12% 이상)", "m2706-f", "dca", 25, "월", { tier: "required" }),
+      wm("w2706-1m", "신야적지 #08 업로드", "m2706-m", 1, 120, "월", { tier: "required" }),
+      wi("w2706-1ir", 8, "22W 주간 실적발표", "m2706-ir", 30, "토", { tier: "required" })
     ],
     "2027-06-W2": [
-      wr("w2706-2a", 2, "5급 기출 21~23 서술형 현출", "m2706-1", 50, "월"),
-      ...makeWorkoutWeek("w2706-2", "m2706-w", "Hold4 본3W"),
-      wf("w2706-2f", "6월 FOMC 점검", "m2706-f", "macro", 30, "수"),
-      wi("w2706-2ir", 8, "23W 주간 실적발표", "m2706-ir", 30, "토")
+      wr("w2706-2a", 2, "5급 기출 21~23년 서술형 답안 작성", "m2706-1", 50, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2706-2", "m2706-w", "본운동"),
+      wf("w2706-2f", "6월 FOMC 점검", "m2706-f", "macro", 30, "수", { tier: "required" }),
+      wi("w2706-2ir", 8, "23W 주간 실적발표", "m2706-ir", 30, "토", { tier: "required" })
     ],
     "2027-06-W3": [
-      wr("w2706-3a", 2, "5급 기출 24~26 최신기출", "m2706-1", 50, "월"),
-      ...makeWorkoutWeek("w2706-3", "m2706-w", "Hold4 본4W"),
-      wf("w2706-3f", "6월 적금+청약", "m2706-f", "saving", 20, "화"),
-      wm("w2706-3m", "신야적지 #09 업로드", "m2706-m", 1, 120, "월"),
-      wi("w2706-3ir", 8, "24W 주간 실적발표", "m2706-ir", 30, "토")
+      wr("w2706-3a", 2, "5급 기출 24~26년 최신기출 풀이", "m2706-1", 50, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2706-3", "m2706-w", "본운동"),
+      wf("w2706-3f", "6월 적금+청약", "m2706-f", "saving", 20, "화", { tier: "required" }),
+      wm("w2706-3m", "신야적지 #09 업로드", "m2706-m", 1, 120, "월", { tier: "required" }),
+      wi("w2706-3ir", 8, "24W 주간 실적발표", "m2706-ir", 30, "토", { tier: "required" })
     ],
     "2027-06-W4": [
-      wr("w2706-4a", 2, "3과목 답안 현출 최종점검", "m2706-1", 50, "월"),
-      ...makeWorkoutWeek("w2706-4", "m2706-w", "Hold4 본5W"),
-      wf("w2706-4reb", "6월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2706-f", "rebalance", 45, "금"),
-      wi("w2706-4ir", 8, "25W 주간 실적발표", "m2706-ir", 30, "토")
+      wr("w2706-4a", 2, "기상직 3과목 답안 작성 최종 점검", "m2706-1", 50, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2706-4", "m2706-w", "본운동"),
+      wf("w2706-4reb", "6월 주도주 종목 점검 · 비중 조정", "m2706-f", "rebalance", 45, "금", { tier: "required" }),
+      wi("w2706-4ir", 8, "25W 주간 실적발표", "m2706-ir", 30, "토", { tier: "required" })
     ],
     "2027-06-W5": [
-      wr("w2706-5a", 2, "AI 예상문항 · 약점 압축", "m2706-1", 40, "월"),
-      { id: "w2706-5r", pillarId: 3, div: "hc", text: "26W 2Q 운동 완전휴식주간 (예정)", done: false, parentId: "m2706-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월" },
-      wh("w2706-5cut", 4, "하반기 컷팅 분기 확정 (표준 17주 vs 압축 11주)", "m2706-d", 20, "월"),
-      wi("w2706-5ir-w", 8, "26W 주간 실적발표", "m2706-ir", 30, "토"),
-      wi("w2706-5ir-m", 8, "6월 월간 실적발표", "m2706-ir", 30, "수"),
-      wi("w2706-5ir-q", 8, "2Q 분기 실적발표", "m2706-ir", 40, "수")
+      wr("w2706-5a", 2, "기상직 예상문항 풀이 및 약점 정리", "m2706-1", 40, "월", { tier: "required" }),
+      { id: "w2706-5r", pillarId: 3, div: "hc", text: "26W 2Q 운동 완전휴식주간 (예정)", done: false, parentId: "m2706-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월", tier: "required" },
+      wh("w2706-5cut", 4, "하반기 감량 기간 확정 (표준 17주 vs 단축 11주)", "m2706-d", 20, "월", { tier: "required" }),
+      wi("w2706-5ir-w", 8, "26W 주간 실적발표", "m2706-ir", 30, "토", { tier: "required" }),
+      wi("w2706-5ir-m", 8, "6월 월간 실적발표", "m2706-ir", 30, "수", { tier: "required" }),
+      wi("w2706-5ir-q", 8, "2Q 분기 실적발표", "m2706-ir", 40, "수", { tier: "required" })
     ],
 
     // Q3 (27~29W 미디어 수험보호 면제, 30W 완전휴식)
     "2027-07-W1": [
-      wr("w2707-1a", 1, "7급 PSAT 감각 점검 (30% 병행)", "m2707-1", 15, "월"),
-      wr("w2707-1b", 2, "5급 2차 3과목 실전 백지답안 유지 (70% 병행)", "m2707-1", 35, "화"),
-      ...makeWorkoutWeek("w2707-1", "m2707-w", "Rec5 디로딩"),
-      wf("w2707-1dca", "7월 DCA", "m2707-f", "dca", 25, "월"),
-      wi("w2707-1ir", 8, "27W 주간 실적발표", "m2707-ir", 30, "토")
+      wr("w2707-1a", 1, "7급 PSAT 감각 점검 (30% 병행)", "m2707-p1", 15, "월", { tier: "required" }),
+      wr("w2707-1b", 2, "5급 2차 3과목 실전 백지답안 유지 (70% 병행)", "m2707-1", 35, "화", { tier: "required" }),
+      ...makeWorkoutWeek("w2707-1", "m2707-w", "디로딩"),
+      wf("w2707-1dca", "7월 정기 분할매수", "m2707-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2707-1ir", 8, "27W 주간 실적발표", "m2707-ir", 30, "토", { tier: "required" })
     ],
     "2027-07-W2": [
-      wr("w2707-2a", 1, "★ 7/10 7급 PSAT 응시 (30% 병행)", "m2707-1", 15, "토", { isExam: true }),
-      wr("w2707-2b", 2, "5급 2차 D-10 최종 압축·오답 회전 (70% 병행)", "m2707-1", 35, "월"),
-      ...makeWorkoutWeek("w2707-2", "m2707-w", "Rec5 본1W"),
-      wi("w2707-2ir", 8, "28W 주간 실적발표", "m2707-ir", 30, "토")
+      wr("w2707-2a", 1, "★ 7/10 7급 PSAT 응시 (30% 병행)", "m2707-p1", 15, "토", { isExam: true, tier: "required" }),
+      wr("w2707-2b", 2, "5급 2차 D-10 최종 정리·오답 회전 (70% 병행)", "m2707-1", 35, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2707-2", "m2707-w", "본운동"),
+      wi("w2707-2ir", 8, "28W 주간 실적발표", "m2707-ir", 30, "토", { tier: "required" })
     ],
     "2027-07-W3": [
-      wr("w2707-3a", 2, "5급 2차 D-7 전과목 압축", "m2707-1", 50, "월"),
-      ...makeWorkoutWeek("w2707-3", "m2707-w", "Rec5 본2W"),
-      wi("w2707-3ir", 8, "29W 주간 실적발표", "m2707-ir", 30, "토")
+      wr("w2707-3a", 2, "5급 2차 D-7 전과목 최종 정리", "m2707-1", 50, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2707-3", "m2707-w", "본운동"),
+      wi("w2707-3ir", 8, "29W 주간 실적발표", "m2707-ir", 30, "토", { tier: "required" })
     ],
     "2027-07-W4": [
-      wr("w2707-4a", 2, "★ 7/20~23 5급 2차 시험 응시", "m2707-1", 60, "화", { isExam: true }),
-      { id: "w2707-4r", pillarId: 3, div: "hc", text: "30W 3Q 운동 완전휴식주간 · 여행 (예정)", done: false, parentId: "m2707-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "금" },
-      wf("w2707-4f", "7월 적금+청약", "m2707-f", "saving", 20, "목"),
-      wf("w2707-4mac", "7월 FOMC 점검", "m2707-f", "macro", 30, "수"),
-      wf("w2707-4scr", "7월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2707-f", "screening", 40, "금"),
-      wi("w2707-4ir-w", 8, "30W 주간 실적발표", "m2707-ir", 30, "토"),
-      wi("w2707-4ir-m", 8, "7월 월간 실적발표", "m2707-ir", 30, "토")
+      wr("w2707-4a", 2, "★ 7/20~23 5급 2차 시험 응시", "m2707-1", 60, "화", { isExam: true, tier: "required" }),
+      { id: "w2707-4r", pillarId: 3, div: "hc", text: "30W 3Q 운동 완전휴식주간 (예정)", done: false, parentId: "m2707-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "금", tier: "required" },
+      wi("w2707-4trv", 5, "하반기 휴식 주간 및 여행", "m2707-r", 60, "금", { tier: "optional" }),
+      wm("w2707-4m", "신야적지 8월 영상 기획 정리", "m2707-m", 0, 60, "토", { tier: "optional" }),
+      wf("w2707-4f", "7월 적금+청약", "m2707-f", "saving", 20, "목", { tier: "required" }),
+      wf("w2707-4mac", "7월 FOMC 점검", "m2707-f", "macro", 30, "수", { tier: "required" }),
+      wf("w2707-4scr", "7월 주도주 종목 점검", "m2707-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2707-4ir-w", 8, "30W 주간 실적발표", "m2707-ir", 30, "토", { tier: "required" }),
+      wi("w2707-4ir-m", 8, "7월 월간 실적발표", "m2707-ir", 30, "토", { tier: "required" })
     ],
     "2027-08-W1": [
-      wr("w2708-1a", 2, "7급 2차 기출 압축 착수", "m2708-1", 40, "월"),
-      wm("w2708-1m", "신야적지 #10 업로드", "m2708-m", 1, 150, "월"),
-      ...makeWorkoutWeek("w2708-1", "m2708-w", "Rec5 본3W"),
-      wf("w2708-1dca", "8월 DCA", "m2708-f", "dca", 25, "월"),
-      wi("w2708-1ir", 8, "31W 주간 실적발표", "m2708-ir", 30, "토")
+      wr("w2708-1a", 2, "7급 2차 기출 정리 시작", "m2708-1", 40, "월", { tier: "required" }),
+      wm("w2708-1m", "신야적지 #10 업로드", "m2708-m", 1, 150, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2708-1", "m2708-w", "본운동"),
+      wf("w2708-1dca", "8월 정기 분할매수", "m2708-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2708-1ir", 8, "31W 주간 실적발표", "m2708-ir", 30, "토", { tier: "required" })
     ],
     "2027-08-W2": [
-      wr("w2708-2a", 2, "7급 2차 기출 · AI 약점보완", "m2708-1", 40, "월"),
-      wm("w2708-2m", "신야적지 #11 업로드", "m2708-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2708-2", "m2708-w", "Rec5 본4W"),
-      wi("w2708-2ir", 8, "32W 주간 실적발표", "m2708-ir", 30, "토")
+      wr("w2708-2a", 2, "7급 2차 기출 풀이 및 약점 보완", "m2708-1", 40, "월", { tier: "required" }),
+      wm("w2708-2m", "신야적지 #11 업로드", "m2708-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2708-2", "m2708-w", "본운동"),
+      wi("w2708-2ir", 8, "32W 주간 실적발표", "m2708-ir", 30, "토", { tier: "required" })
     ],
     "2027-08-W3": [
-      wr("w2708-3a", 2, "7급 1차 발표(8/20) · 2차 집중", "m2708-1", 40, "월"),
-      wm("w2708-3m", "신야적지 #12 업로드", "m2708-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2708-3", "m2708-w", "Rec5 본5W"),
-      wf("w2708-3f", "8월 적금+청약", "m2708-f", "saving", 20, "일"),
-      wf("w2708-3mac", "8월 금통위 점검", "m2708-f", "macro", 30, "목"),
-      wi("w2708-3ir", 8, "33W 주간 실적발표", "m2708-ir", 30, "토")
+      wr("w2708-3a", 2, "7급 1차 발표(8/20) · 2차 집중 학습", "m2708-1", 40, "월", { tier: "required" }),
+      wm("w2708-3m", "신야적지 #12 업로드", "m2708-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2708-3", "m2708-w", "본운동"),
+      wf("w2708-3f", "8월 적금+청약", "m2708-f", "saving", 20, "일", { tier: "required" }),
+      wf("w2708-3mac", "8월 금통위 점검", "m2708-f", "macro", 30, "목", { tier: "required" }),
+      wi("w2708-3ir", 8, "33W 주간 실적발표", "m2708-ir", 30, "토", { tier: "required" })
     ],
     "2027-08-W4": [
-      wr("w2708-4a", 2, "7급 2차 전범위 1차 회독", "m2708-1", 40, "월"),
-      ...makeWorkoutWeek("w2708-4", "m2708-w", "Push6 디로딩"),
-      wf("w2708-4scr", "8월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2708-f", "screening", 40, "금"),
-      wi("w2708-4ir-w", 8, "34W 주간 실적발표", "m2708-ir", 30, "토"),
-      wi("w2708-4ir-m", 8, "8월 월간 실적발표", "m2708-ir", 30, "토")
+      wr("w2708-4a", 2, "7급 2차 전범위 1회독", "m2708-1", 40, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2708-4", "m2708-w", "디로딩"),
+      wf("w2708-4scr", "8월 주도주 종목 점검", "m2708-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2708-4ir-w", 8, "34W 주간 실적발표", "m2708-ir", 30, "토", { tier: "required" }),
+      wi("w2708-4ir-m", 8, "8월 월간 실적발표", "m2708-ir", 30, "토", { tier: "required" })
     ],
     "2027-09-W1": [
-      wr("w2709-1a", 2, "7급 2차 실전모의 1~2회", "m2709-1", 45, "월"),
-      wm("w2709-1m", "신야적지 #13 업로드", "m2709-m", 1, 150, "월"),
-      ...makeWorkoutWeek("w2709-1", "m2709-w", "Push6 본1W"),
-      wf("w2709-1dca", "9월 DCA", "m2709-f", "dca", 25, "월"),
-      wi("w2709-1ir", 8, "35W 주간 실적발표", "m2709-ir", 30, "토")
+      wr("w2709-1a", 2, "7급 2차 실전모의 1~2회", "m2709-1", 45, "월", { tier: "required" }),
+      wm("w2709-1m", "신야적지 #13 업로드", "m2709-m", 1, 150, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2709-1", "m2709-w", "본운동"),
+      wf("w2709-1dca", "9월 정기 분할매수", "m2709-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2709-1ir", 8, "35W 주간 실적발표", "m2709-ir", 30, "토", { tier: "required" })
     ],
     "2027-09-W2": [
-      wr("w2709-2a", 2, "7급 2차 실전모의 3~4회", "m2709-1", 45, "월"),
-      wm("w2709-2m", "신야적지 #14 업로드", "m2709-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2709-2", "m2709-w", "Push6 본2W"),
-      wf("w2709-2f", "9월 FOMC 점검", "m2709-f", "macro", 30, "수"),
-      wi("w2709-2ir", 8, "36W 주간 실적발표", "m2709-ir", 30, "토")
+      wr("w2709-2a", 2, "7급 2차 실전모의 3~4회", "m2709-1", 45, "월", { tier: "required" }),
+      wm("w2709-2m", "신야적지 #14 업로드", "m2709-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2709-2", "m2709-w", "본운동"),
+      wf("w2709-2f", "9월 FOMC 점검", "m2709-f", "macro", 30, "수", { tier: "required" }),
+      wi("w2709-2ir", 8, "36W 주간 실적발표", "m2709-ir", 30, "토", { tier: "required" })
     ],
     "2027-09-W3": [
-      wr("w2709-3a", 2, "7급 2차 전과목 고속회독", "m2709-1", 48, "월"),
-      wm("w2709-3m", "신야적지 #15 업로드", "m2709-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2709-3", "m2709-w", "Push6 본3W"),
-      wf("w2709-3f", "9월 적금+청약", "m2709-f", "saving", 20, "수"),
-      wi("w2709-3ir", 8, "37W 주간 실적발표", "m2709-ir", 30, "토")
+      wr("w2709-3a", 2, "7급 2차 전과목 고속 회독", "m2709-1", 48, "월", { tier: "required" }),
+      wm("w2709-3m", "신야적지 #15 업로드", "m2709-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2709-3", "m2709-w", "본운동"),
+      wf("w2709-3f", "9월 적금+청약", "m2709-f", "saving", 20, "수", { tier: "required" }),
+      wi("w2709-3ir", 8, "37W 주간 실적발표", "m2709-ir", 30, "토", { tier: "required" })
     ],
     "2027-09-W4": [
-      wr("w2709-4a", 2, "★ 9/24 5급 2차 발표 · 면접 착수", "m2709-1", 45, "금"),
-      ...makeWorkoutWeek("w2709-4", "m2709-w", "Push6 본4W"),
-      wf("w2709-4scr", "9월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2709-f", "screening", 40, "금"),
-      wi("w2709-4ir", 8, "38W 주간 실적발표", "m2709-ir", 30, "토")
+      wr("w2709-4a", 2, "★ 9/24 5급 2차 발표 · 면접 준비 시작", "m2709-1", 45, "금", { tier: "required" }),
+      ...makeWorkoutWeek("w2709-4", "m2709-w", "본운동"),
+      wf("w2709-4scr", "9월 주도주 종목 점검", "m2709-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2709-4ir", 8, "38W 주간 실적발표", "m2709-ir", 30, "토", { tier: "required" })
     ],
     "2027-09-W5": [
-      wr("w2709-5a", 2, "7급 2차 파이널 오답정리", "m2709-1", 40, "월"),
-      ...makeWorkoutWeek("w2709-5", "m2709-w", "Push6 본5W"),
-      wi("w2709-5ir-w", 8, "39W 주간 실적발표", "m2709-ir", 30, "토"),
-      wi("w2709-5ir-m", 8, "9월 월간 실적발표", "m2709-ir", 30, "목"),
-      wi("w2709-5ir-q", 8, "3Q 분기 실적발표", "m2709-ir", 40, "목")
+      wr("w2709-5a", 2, "7급 2차 최종 오답 정리", "m2709-1", 40, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2709-5", "m2709-w", "본운동"),
+      wi("w2709-5ir-w", 8, "39W 주간 실적발표", "m2709-ir", 30, "토", { tier: "required" }),
+      wi("w2709-5ir-m", 8, "9월 월간 실적발표", "m2709-ir", 30, "목", { tier: "required" }),
+      wi("w2709-5ir-q", 8, "3Q 분기 실적발표", "m2709-ir", 40, "목", { tier: "required" })
     ],
 
     // Q4
     "2027-10-W1": [
-      wr("w2710-1a", 2, "★ 10/2 7급 2차 시험 응시", "m2710-1", 50, "토", { isExam: true }),
-      wm("w2710-1m", "신야적지 #16 업로드", "m2710-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2710-1", "m2710-w", "Hold7 디로딩"),
-      wf("w2710-1dca", "10월 DCA", "m2710-f", "dca", 25, "월"),
-      wi("w2710-1ir", 8, "40W 주간 실적발표", "m2710-ir", 30, "토")
+      wr("w2710-1a", 2, "★ 10/2 7급 2차 시험 응시", "m2710-1", 50, "토", { isExam: true, tier: "required" }),
+      wm("w2710-1m", "신야적지 #16 업로드", "m2710-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2710-1", "m2710-w", "디로딩"),
+      wf("w2710-1dca", "10월 정기 분할매수", "m2710-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2710-1ir", 8, "40W 주간 실적발표", "m2710-ir", 30, "토", { tier: "required" })
     ],
     "2027-10-W2": [
-      wr("w2710-2a", 2, "5급 3차 면접 발표·토의 실전", "m2710-1", 48, "월"),
-      ...makeWorkoutWeek("w2710-2", "m2710-w", "Hold7 본1W"),
-      wi("w2710-2ir", 8, "41W 주간 실적발표", "m2710-ir", 30, "토")
+      wr("w2710-2a", 2, "5급 3차 면접 발표·토의 실전 연습", "m2710-1", 48, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2710-2", "m2710-w", "본운동"),
+      wi("w2710-2ir", 8, "41W 주간 실적발표", "m2710-ir", 30, "토", { tier: "required" })
     ],
     "2027-10-W3": [
-      wr("w2710-3a", 2, "5급 면접 파이널 리허설", "m2710-1", 48, "월"),
-      wm("w2710-3m", "신야적지 #17 업로드", "m2710-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2710-3", "m2710-w", "Hold7 본2W"),
-      wf("w2710-3f", "10월 적금+청약", "m2710-f", "saving", 20, "금"),
-      wf("w2710-3mac", "10월 금통위 점검", "m2710-f", "macro", 30, "목"),
-      wf("w2710-3scr", "10월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2710-f", "screening", 40, "금"),
-      wi("w2710-3ir", 8, "42W 주간 실적발표", "m2710-ir", 30, "토")
+      wr("w2710-3a", 2, "5급 면접 모의 연습", "m2710-1", 48, "월", { tier: "required" }),
+      wm("w2710-3m", "신야적지 #17 업로드", "m2710-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2710-3", "m2710-w", "본운동"),
+      wf("w2710-3f", "10월 적금+청약", "m2710-f", "saving", 20, "금", { tier: "required" }),
+      wf("w2710-3mac", "10월 금통위 점검", "m2710-f", "macro", 30, "목", { tier: "required" }),
+      wf("w2710-3scr", "10월 주도주 종목 점검", "m2710-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2710-3ir", 8, "42W 주간 실적발표", "m2710-ir", 30, "토", { tier: "required" })
     ],
     "2027-10-W4": [
-      wr("w2710-4a", 2, "★ 10/23 5급 3차 면접 응시", "m2710-1", 50, "토", { isExam: true }),
-      ...makeWorkoutWeek("w2710-4", "m2710-w", "Hold7 본3W"),
-      wi("w2710-4ir-w", 8, "43W 주간 실적발표", "m2710-ir", 30, "토"),
-      wi("w2710-4ir-m", 8, "10월 월간 실적발표", "m2710-ir", 30, "토")
+      wr("w2710-4a", 2, "★ 10/23 5급 3차 면접 응시", "m2710-1", 50, "토", { isExam: true, tier: "required" }),
+      ...makeWorkoutWeek("w2710-4", "m2710-w", "본운동"),
+      wi("w2710-4ir-w", 8, "43W 주간 실적발표", "m2710-ir", 30, "토", { tier: "required" }),
+      wi("w2710-4ir-m", 8, "10월 월간 실적발표", "m2710-ir", 30, "토", { tier: "required" })
     ],
     "2027-11-W1": [
-      wr("w2711-1a", 2, "★ 11/5 5급 최종합격 발표", "m2711-1", 20, "금"),
-      wm("w2711-1m", "신야적지 #18 업로드", "m2711-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2711-1", "m2711-w", "Hold7 본4W"),
-      wf("w2711-1dca", "11월 DCA", "m2711-f", "dca", 25, "월"),
-      wi("w2711-1ir", 8, "44W 주간 실적발표", "m2711-ir", 30, "토")
+      wr("w2711-1a", 2, "★ 11/5 5급 최종합격 발표", "m2711-1", 20, "금", { tier: "required" }),
+      wm("w2711-1m", "신야적지 #18 업로드", "m2711-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2711-1", "m2711-w", "본운동"),
+      wf("w2711-1dca", "11월 정기 분할매수", "m2711-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2711-1ir", 8, "44W 주간 실적발표", "m2711-ir", 30, "토", { tier: "required" })
     ],
     "2027-11-W2": [
-      wr("w2711-2a", 2, "11/9 7급 발표 · 면접 집중", "m2711-1", 40, "화"),
-      ...makeWorkoutWeek("w2711-2", "m2711-w", "Hold7 본5W"),
-      wf("w2711-2f", "11월 FOMC 점검", "m2711-f", "macro", 30, "수"),
-      wi("w2711-2ir", 8, "45W 주간 실적발표", "m2711-ir", 30, "토")
+      wr("w2711-2a", 2, "11/9 7급 발표 · 면접 집중 연습", "m2711-1", 40, "화", { tier: "required" }),
+      ...makeWorkoutWeek("w2711-2", "m2711-w", "본운동"),
+      wf("w2711-2f", "11월 FOMC 점검", "m2711-f", "macro", 30, "수", { tier: "required" }),
+      wi("w2711-2ir", 8, "45W 주간 실적발표", "m2711-ir", 30, "토", { tier: "required" })
     ],
     "2027-11-W3": [
-      wr("w2711-3a", 2, "7급 3차 면접 파이널", "m2711-1", 40, "월"),
-      wm("w2711-3m", "신야적지 #19 업로드", "m2711-m", 1, 120, "월"),
-      ...makeWorkoutWeek("w2711-3", "m2711-w", "Rec8 디로딩"),
-      wf("w2711-3f", "11월 적금+청약", "m2711-f", "saving", 20, "월"),
-      wf("w2711-3scr", "11월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2711-f", "screening", 40, "금"),
-      wi("w2711-3ir", 8, "46W 주간 실적발표", "m2711-ir", 30, "토")
+      wr("w2711-3a", 2, "7급 3차 면접 최종 점검", "m2711-1", 40, "월", { tier: "required" }),
+      wm("w2711-3m", "신야적지 #19 업로드", "m2711-m", 1, 120, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2711-3", "m2711-w", "디로딩"),
+      wf("w2711-3f", "11월 적금+청약", "m2711-f", "saving", 20, "월", { tier: "required" }),
+      wf("w2711-3scr", "11월 주도주 종목 점검", "m2711-f", "screening", 40, "금", { tier: "required" }),
+      wi("w2711-3ir", 8, "46W 주간 실적발표", "m2711-ir", 30, "토", { tier: "required" })
     ],
     "2027-11-W4": [
-      wr("w2711-4a", 2, "★ 11/24~27 7급 3차 면접", "m2711-1", 45, "수", { isExam: true }),
-      ...makeWorkoutWeek("w2711-4", "m2711-w", "Rec8 본1W"),
-      wi("w2711-4ir-w", 8, "47W 주간 실적발표", "m2711-ir", 30, "토"),
-      wi("w2711-4ir-m", 8, "11월 월간 실적발표", "m2711-ir", 30, "토")
+      wr("w2711-4a", 2, "★ 11/24~27 7급 3차 면접", "m2711-1", 45, "수", { isExam: true, tier: "required" }),
+      ...makeWorkoutWeek("w2711-4", "m2711-w", "본운동"),
+      wi("w2711-4ir-w", 8, "47W 주간 실적발표", "m2711-ir", 30, "토", { tier: "required" }),
+      wi("w2711-4ir-m", 8, "11월 월간 실적발표", "m2711-ir", 30, "토", { tier: "required" })
     ],
     "2027-12-W1": [
-      wm("w2712-1a", "신야적지 #20 업로드", "m2712-m", 1, 180, "월"),
-      ...makeWorkoutWeek("w2712-1", "m2712-w", "Rec8 본2W"),
-      wf("w2712-1dca", "12월 DCA", "m2712-f", "dca", 25, "월"),
-      wi("w2712-1ir", 8, "48W 주간 실적발표", "m2712-ir", 30, "토")
+      wm("w2712-1a", "신야적지 #20 업로드", "m2712-m", 1, 180, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2712-1", "m2712-w", "본운동"),
+      wf("w2712-1dca", "12월 정기 분할매수", "m2712-f", "dca", 25, "월", { tier: "required" }),
+      wi("w2712-1ir", 8, "48W 주간 실적발표", "m2712-ir", 30, "토", { tier: "required" })
     ],
     "2027-12-W2": [
-      wr("w2712-2a", 2, "★ 12/9 7급 최종합격 발표", "m2712-1", 20, "목"),
-      ...makeWorkoutWeek("w2712-2", "m2712-w", "Rec8 본3W"),
-      wf("w2712-2f", "12월 FOMC 점검", "m2712-f", "macro", 30, "수"),
-      wi("w2712-2ir", 8, "49W 주간 실적발표", "m2712-ir", 30, "토")
+      wr("w2712-2a", 2, "★ 12/9 7급 최종합격 발표", "m2712-1", 20, "목", { tier: "required" }),
+      ...makeWorkoutWeek("w2712-2", "m2712-w", "본운동"),
+      wf("w2712-2f", "12월 FOMC 점검", "m2712-f", "macro", 30, "수", { tier: "required" }),
+      wi("w2712-2ir", 8, "49W 주간 실적발표", "m2712-ir", 30, "토", { tier: "required" })
     ],
     "2027-12-W3": [
-      wf("w2712-3a", "12월 적금+청약", "m2712-f", "saving", 20, "수"),
-      wf("w2712-3reb", "12월 주도주 스크리닝 · SWING_HYBRID_V3 점검", "m2712-f", "rebalance", 60, "금"),
-      ...makeWorkoutWeek("w2712-3", "m2712-w", "Rec8 본4W"),
-      wi("w2712-3ir", 8, "50W 주간 실적발표", "m2712-ir", 30, "토")
+      wf("w2712-3a", "12월 적금+청약", "m2712-f", "saving", 20, "수", { tier: "required" }),
+      wf("w2712-3reb", "12월 주도주 종목 점검 · 비중 조정", "m2712-f", "rebalance", 60, "금", { tier: "required" }),
+      ...makeWorkoutWeek("w2712-3", "m2712-w", "본운동"),
+      wi("w2712-3ir", 8, "50W 주간 실적발표", "m2712-ir", 30, "토", { tier: "required" })
     ],
     "2027-12-W4": [
-      wi("w2712-4a", 8, "28년 디벨롭 플랜 최종 확정", "m2712-ir", 90, "월"),
-      ...makeWorkoutWeek("w2712-4", "m2712-w", "Rec8 본5W"),
-      wi("w2712-4ir", 8, "51W 주간 실적발표", "m2712-ir", 30, "토")
+      wi("w2712-4a", 8, "2028년 연간 계획 최종 확정", "m2712-ir", 90, "월", { tier: "required" }),
+      ...makeWorkoutWeek("w2712-4", "m2712-w", "본운동"),
+      wi("w2712-4ir", 8, "51W 주간 실적발표", "m2712-ir", 30, "토", { tier: "required" })
     ],
     "2027-12-W5": [
-      { id: "w2712-5r", pillarId: 3, div: "hc", text: "52W 4Q 운동 완전휴식주간 (예정)", done: false, parentId: "m2712-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월" },
-      wi("w2712-5ir-w", 8, "52W 주간 실적발표", "m2712-ir", 30, "토"),
-      wi("w2712-5ir-m", 8, "12월 월간 실적발표", "m2712-ir", 30, "금"),
-      wi("w2712-5ir-q", 8, "4Q 분기 실적발표", "m2712-ir", 40, "금"),
-      wi("w2712-5ir-y", 8, "2027 연간 실적발표", "m2712-ir", 90, "금")
+      { id: "w2712-5r", pillarId: 3, div: "hc", text: "52W 4Q 운동 완전휴식주간 (예정)", done: false, parentId: "m2712-w", targetVolumeKg: 0, workoutPhase: "rest", dayHint: "월", tier: "required" },
+      wi("w2712-5ir-w", 8, "52W 주간 실적발표", "m2712-ir", 30, "토", { tier: "required" }),
+      wi("w2712-5ir-m", 8, "12월 월간 실적발표", "m2712-ir", 30, "금", { tier: "required" }),
+      wi("w2712-5ir-q", 8, "4Q 분기 실적발표", "m2712-ir", 40, "금", { tier: "required" }),
+      wi("w2712-5ir-y", 8, "2027 연간 실적발표", "m2712-ir", 90, "금", { tier: "required" })
     ]
   };
 
@@ -827,15 +831,24 @@ window.HSPC.create2027MasterCascade = function () {
     if (!Array.isArray(arr)) return;
     const mKey = wk.slice(0, 7);
     const mList = months[mKey] || [];
+    const metaInfo = window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[wk];
+    const isFuture = Boolean(metaInfo && metaInfo.startDate && metaInfo.startDate > "2026-12-30");
+
     if (!arr.some((it) => it && String(it.text || "").includes("알바"))) {
-      const finParent = mList.find((mn) => mn && mn.pillarId === 6) || mList.find((mn) => mn && mn.pillarId === 8) || null;
+      const finParent = mList.find((mn) => mn && mn.pillarId === 6) || null;
       arr.push(makePartTime(wk.replace(/[^a-zA-Z0-9]/g, ""), finParent ? finParent.id : null));
     }
-    const metaInfo = window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[wk];
+
     const canonMatch = metaInfo && String(metaInfo.canonicalKey || "").match(/^2027-(\d{2})W$/);
-    if (canonMatch && Number(canonMatch[1]) % 2 === 1 && !arr.some((it) => it && String(it.text || "").includes("Bio-Twin 격주"))) {
-      const hcParent = mList.find((mn) => mn && mn.pillarId === 4) || mList.find((mn) => mn && mn.pillarId === 3) || null;
-      arr.push(wh(`${wk.replace(/[^a-zA-Z0-9]/g, "")}-bt`, 4, "Bio-Twin 격주 인바디 21지표 + 브랜치 처방(D>B>C>A)", hcParent ? hcParent.id : null, 15, "월"));
+    if (canonMatch && Number(canonMatch[1]) % 2 === 1 && !arr.some((it) => it && String(it.text || "").includes("격주 인바디"))) {
+      const hcParent = mList.find((mn) => mn && mn.pillarId === 4) || null;
+      arr.push(wh(`${wk.replace(/[^a-zA-Z0-9]/g, "")}-bt`, 4, "격주 인바디 측정 및 식단 목표 조정", hcParent ? hcParent.id : null, 15, "월", { tier: "required" }));
+    }
+
+    if (isFuture) {
+      arr.forEach((it) => {
+        if (it && !it.tier) it.tier = "required";
+      });
     }
   });
 

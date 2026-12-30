@@ -44,6 +44,7 @@ window.HSPC.PlanController = (function () {
   let lastAutoDate = "";
   let activePillarFilter = "all";
   let activeWeekOnly = false;
+  let habitWeekDateStr = window.HSPC.getTodayLocalStr();
 
   function resolvePeriodForDate(dateStr, state) {
     const dt = dateStr || window.HSPC.getTodayLocalStr();
@@ -81,6 +82,7 @@ window.HSPC.PlanController = (function () {
   let openPartialKey = null; // `${taskId}|${dayShort}`
   let openMoveKey = null; // `${taskId}|${dayShort}` (모바일 요일 이동)
   const collapsedIds = new Set();
+  const unlockedFrozenWeeks = new Set();
   let linkSource = null; // { level: "Q"|"M", id, text }
   let hooks = null;
 
@@ -164,7 +166,7 @@ window.HSPC.PlanController = (function () {
     const wKey = getCurrentPlanWeekKey(todayStr);
     const wList = (plan.cascade && plan.cascade.weeks && plan.cascade.weeks[wKey]) || [];
     const divPct = (dk) => {
-      const sub = wList.filter((t) => t && getNodePillar(t).div === dk);
+      const sub = wList.filter((t) => t && getNodePillar(t).div === dk && getNodeTier(t) === "required");
       if (!sub.length) return null;
       if (dk === "rnd") {
         const k = computeWeekUnitKpi(sub);
@@ -396,6 +398,129 @@ window.HSPC.PlanController = (function () {
     return 0;
   }
 
+  function getNodeTier(node) {
+    return (node && node.tier === "optional") ? "optional" : "required";
+  }
+
+  function isWeekFrozenKey(wKey) {
+    if (window.HSPC && typeof window.HSPC.isFrozenWeekKey === "function") {
+      return window.HSPC.isFrozenWeekKey(wKey);
+    }
+    return wKey === "2026-12-W51" || wKey === "2026-12-W52";
+  }
+
+  function isWeekLocked(wKey) {
+    return isWeekFrozenKey(wKey) && !unlockedFrozenWeeks.has(wKey);
+  }
+
+  function isNodeLocked(node, wKey) {
+    return (isWeekFrozenKey(wKey) || Boolean(node && node.frozen === true)) && !unlockedFrozenWeeks.has(wKey);
+  }
+
+  function setFreezeUnlock(wKey, unlocked) {
+    if (!wKey) return false;
+    if (unlocked) unlockedFrozenWeeks.add(wKey);
+    else unlockedFrozenWeeks.delete(wKey);
+    return unlockedFrozenWeeks.has(wKey);
+  }
+
+  function notifyFreezeBlocked() {
+    const msg = "확정(동결) 기록입니다. 수정하려면 '잠금 해제'를 먼저 눌러주세요.";
+    if (window.HSPC && typeof window.HSPC.showToast === "function") window.HSPC.showToast(msg);
+    else alert(msg);
+  }
+
+  function renderWeekSummaryBar(barId, anchorEl, state, wKey, wList) {
+    if (!anchorEl || !anchorEl.parentNode) return;
+    let bar = $(barId);
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = barId;
+      bar.className = "plan-week-summary-bar tabular";
+      anchorEl.parentNode.insertBefore(bar, anchorEl);
+    }
+    const wKpi = computeWeekUnitKpi(wList);
+    const hasFreeze = isWeekFrozenKey(wKey) || (wList || []).some((x) => x && x.frozen === true);
+    const isUnlocked = unlockedFrozenWeeks.has(wKey);
+    bar.innerHTML = `
+      <span class="plan-week-summary-text">${wKpi.summaryLine}</span>
+      ${hasFreeze ? `
+        <span class="plan-week-summary-actions">
+          <span class="plan-freeze-badge ${isUnlocked ? "is-unlocked" : ""}">${isUnlocked ? "잠금 해제됨" : "확정(동결)"}</span>
+          <button type="button" class="pt-mini-btn plan-unlock-btn" data-freeze-toggle="${wKey}">${isUnlocked ? "다시 잠금" : "잠금 해제"}</button>
+        </span>` : ""}
+    `;
+    const tBtn = bar.querySelector("[data-freeze-toggle]");
+    if (tBtn) {
+      tBtn.addEventListener("click", () => {
+        setFreezeUnlock(wKey, !unlockedFrozenWeeks.has(wKey));
+        render(state);
+      });
+    }
+  }
+
+  function toggleNodeTier(state, wKey, nodeId, opts) {
+    const wList = state?.plans?.["2027"]?.cascade?.weeks?.[wKey];
+    if (!Array.isArray(wList)) return false;
+    const node = wList.find((x) => x && x.id === nodeId);
+    if (!node) return false;
+    if (isNodeLocked(node, wKey)) {
+      if (!(opts && opts.silent)) notifyFreezeBlocked();
+      return false;
+    }
+    node.tier = getNodeTier(node) === "optional" ? "required" : "optional";
+    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate();
+    if (!(opts && opts.skipRender)) render(state);
+    return true;
+  }
+
+  function guardedDeleteWeekNode(state, wKey, nodeId, opts) {
+    const wList = state?.plans?.["2027"]?.cascade?.weeks?.[wKey];
+    if (!Array.isArray(wList)) return false;
+    const node = wList.find((x) => x && x.id === nodeId);
+    if (!node) return false;
+    if (isNodeLocked(node, wKey)) {
+      if (!(opts && opts.silent)) notifyFreezeBlocked();
+      return false;
+    }
+    state.plans["2027"].cascade.weeks[wKey] = wList.filter((x) => x && x.id !== nodeId);
+    if (!(opts && opts.skipSave) && hooks && typeof hooks.onMutate === "function") hooks.onMutate();
+    if (!(opts && opts.skipRender)) render(state);
+    return true;
+  }
+
+  function fillMasterCascade(state) {
+    if (activeYear !== "2027" || !window.HSPC.create2027MasterCascade || !state) return 0;
+    const plan = getPlan(state);
+    plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    const master = window.HSPC.create2027MasterCascade();
+    const meta = window.HSPC.WEEK_META_2027 || {};
+    let added = 0;
+    Object.entries(master.quarters).forEach(([qk, list]) => {
+      if (!Array.isArray(plan.cascade.quarters[qk]) || plan.cascade.quarters[qk].length === 0) {
+        plan.cascade.quarters[qk] = JSON.parse(JSON.stringify(list));
+        added += list.length;
+      }
+    });
+    Object.entries(master.months).forEach(([mk, list]) => {
+      if (mk <= "2026-12") return;
+      if (!Array.isArray(plan.cascade.months[mk]) || plan.cascade.months[mk].length === 0) {
+        plan.cascade.months[mk] = JSON.parse(JSON.stringify(list));
+        added += list.length;
+      }
+    });
+    Object.entries(master.weeks).forEach(([wk, list]) => {
+      if (isWeekFrozenKey(wk) || wk === "2026-12-W53") return;
+      const startDate = meta[wk] && meta[wk].startDate;
+      if (startDate && startDate <= "2026-12-30") return;
+      if (!Array.isArray(plan.cascade.weeks[wk]) || plan.cascade.weeks[wk].length === 0) {
+        plan.cascade.weeks[wk] = JSON.parse(JSON.stringify(list));
+        added += list.length;
+      }
+    });
+    return added;
+  }
+
   function hasDailyLogs(task) {
     if (!task || !task.dailyLogs || typeof task.dailyLogs !== "object") return false;
     return Object.values(task.dailyLogs).some((v) => Number(v) > 0);
@@ -532,16 +657,29 @@ window.HSPC.PlanController = (function () {
   }
 
   function computeWeekUnitKpi(wList) {
-    const list = Array.isArray(wList) ? wList : [];
-    const totalU = list.reduce((s, w) => s + getNodeEstPages(w), 0);
-    const doneU = list.reduce((s, w) => s + getTaskDoneUnits(w), 0);
-    const doneCnt = list.filter((w) => w.done).length;
+    const list = (Array.isArray(wList) ? wList : []).filter(Boolean);
+    const reqList = list.filter((w) => getNodeTier(w) === "required");
+    const optList = list.filter((w) => getNodeTier(w) === "optional");
+    const totalU = reqList.reduce((s, w) => s + getNodeEstPages(w), 0);
+    const doneU = reqList.reduce((s, w) => s + getTaskDoneUnits(w), 0);
+    const doneCnt = reqList.filter((w) => w.done).length;
+    const optCnt = optList.length;
+    const optTotalU = optList.reduce((s, w) => s + getNodeEstPages(w), 0);
+    const optSuf = optCnt > 0 ? ` · 선택 +${optCnt}` : "";
     if (totalU > 0) {
       const pct = Math.min(100, Math.round((doneU / totalU) * 100));
-      return { pct, doneU, totalU, doneCnt, totalCnt: list.length, hasUnits: true, text: `${pct}% (${doneU.toLocaleString()}/${totalU.toLocaleString()}단위)` };
+      return {
+        pct, doneU, totalU, doneCnt, totalCnt: reqList.length, optCnt, optTotalU, hasUnits: true,
+        text: `${pct}% (${doneU.toLocaleString()}/${totalU.toLocaleString()}단위)${optSuf}`,
+        summaryLine: `필수 ${doneU.toLocaleString()}/${totalU.toLocaleString()}단위 (${pct}%)${optSuf}`
+      };
     }
-    const pct = list.length ? Math.round((doneCnt / list.length) * 100) : 0;
-    return { pct, doneU: 0, totalU: 0, doneCnt, totalCnt: list.length, hasUnits: false, text: `${pct}% (${doneCnt}/${list.length})` };
+    const pct = reqList.length ? Math.round((doneCnt / reqList.length) * 100) : 0;
+    return {
+      pct, doneU: 0, totalU: 0, doneCnt, totalCnt: reqList.length, optCnt, optTotalU, hasUnits: false,
+      text: `${pct}% (${doneCnt}/${reqList.length})${optSuf}`,
+      summaryLine: `필수 ${doneCnt}/${reqList.length} (${pct}%)${optSuf}`
+    };
   }
 
   function computeMonthUnitKpi(plan, monthKey) {
@@ -601,16 +739,18 @@ window.HSPC.PlanController = (function () {
 
     allM.forEach((m) => {
       const children = allW.filter((w) => w.parentId === m.id);
+      const reqChildren = children.filter((c) => getNodeTier(c) === "required");
+      const effChildren = reqChildren.length > 0 ? reqChildren : children;
       if (children.length > 0) {
-        const totalP = children.reduce((s, c) => s + getNodeEstPages(c), 0);
+        const totalP = effChildren.reduce((s, c) => s + getNodeEstPages(c), 0);
         if (totalP > 0) {
-          const doneP = children.reduce((s, c) => s + getTaskDoneUnits(c), 0);
+          const doneP = effChildren.reduce((s, c) => s + getTaskDoneUnits(c), 0);
           const pct = Math.min(100, Math.round((doneP / totalP) * 100));
-          metrics.set(m.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: children.length, hasKpi: false, doneP, totalP });
+          metrics.set(m.id, { pct, label: `${doneP.toLocaleString()}/${totalP.toLocaleString()}단위 · ${pct}%`, childCount: effChildren.length, hasKpi: false, doneP, totalP });
         } else {
-          const avg = Math.round(children.reduce((s, c) => s + (metrics.get(c.id)?.pct || 0), 0) / children.length);
-          const doneCnt = children.filter((c) => (metrics.get(c.id)?.pct || 0) >= 100).length;
-          metrics.set(m.id, { pct: avg, label: `${doneCnt}/${children.length} · ${avg}%`, childCount: children.length, hasKpi: false, doneP: 0, totalP: 0 });
+          const avg = Math.round(effChildren.reduce((s, c) => s + (metrics.get(c.id)?.pct || 0), 0) / effChildren.length);
+          const doneCnt = effChildren.filter((c) => (metrics.get(c.id)?.pct || 0) >= 100).length;
+          metrics.set(m.id, { pct: avg, label: `${doneCnt}/${effChildren.length} · ${avg}%`, childCount: effChildren.length, hasKpi: false, doneP: 0, totalP: 0 });
         }
       } else {
         const hasKpi = Number(m.kpiTarget) > 0;
@@ -738,18 +878,22 @@ window.HSPC.PlanController = (function () {
     const hasChildren = (level === "Q" && (state._visM || []).some((m) => m.parentId === node.id)) ||
                         (level === "M" && (state._visW || []).some((w) => w.parentId === node.id));
     const isCollapsed = collapsedIds.has(node.id);
+    const wKey = `${activeM}-${activeW}`;
+    const isFrozenFlag = level === "W" && (isWeekFrozenKey(wKey) || Boolean(node.frozen === true));
+    const isLocked = level === "W" && isNodeLocked(node, wKey);
+    const tier = getNodeTier(node);
     return `
-      <div class="pt-node pt-div-${pm.div} ${extraClass} ${isDone ? "is-done" : ""} ${isSrc ? "is-link-source" : ""} ${isTargetCol ? "is-link-target" : ""}" ${posStyle} draggable="true" data-node-id="${node.id}" data-level="${level}">
+      <div class="pt-node pt-div-${pm.div} ${extraClass} ${isDone ? "is-done" : ""} ${isFrozenFlag ? "is-frozen" : ""} ${isSrc ? "is-link-source" : ""} ${isTargetCol ? "is-link-target" : ""}" ${posStyle} draggable="${isLocked ? "false" : "true"}" data-node-id="${node.id}" data-level="${level}">
         ${!hidePillarTag ? `
         <div class="pt-node-top">
-          <span class="pt-pillar-tag"><span class="pt-div-dot" style="background:${divInfo.color};"></span>${pm.label}</span>
+          <span class="pt-pillar-tag"><span class="pt-div-dot" style="background:${divInfo.color};"></span>${pm.label}${isFrozenFlag ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
           <span style="display:inline-flex;align-items:center;gap:2px;">
             ${hasChildren ? `<button class="plan-task-del" data-act="collapse" data-level="${level}" data-id="${node.id}" title="${isCollapsed ? "펼치기" : "접기"}">${isCollapsed ? "▸" : "▾"}</button>` : ""}
-            <button class="plan-task-del" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제">×</button>
+            <button class="plan-task-del" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제" ${isLocked ? "disabled" : ""}>×</button>
           </span>
-        </div>` : `<button class="plan-task-del" style="position:absolute;top:6px;right:6px;" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제">×</button>`}
+        </div>` : `${isFrozenFlag ? `<span class="plan-freeze-badge is-xs" style="position:absolute;top:5px;right:24px;">확정(동결)</span>` : ""}<button class="plan-task-del" style="position:absolute;top:6px;right:6px;" data-act="del" data-level="${level}" data-id="${node.id}" title="삭제" ${isLocked ? "disabled" : ""}>×</button>`}
         <div class="pt-node-body">
-          <input type="checkbox" ${node.done ? "checked" : ""} data-act="toggle" data-level="${level}" data-id="${node.id}" style="width:auto;margin-top:3px;" />
+          <input type="checkbox" ${node.done ? "checked" : ""} ${isLocked ? "disabled" : ""} data-act="toggle" data-level="${level}" data-id="${node.id}" style="width:auto;margin-top:3px;" />
           <span>${node.text}</span>
         </div>
         ${level !== "W" || met.hasKpi ? `
@@ -764,17 +908,18 @@ window.HSPC.PlanController = (function () {
           const progHtml = du > 0 && !node.done
             ? `<span class="badge badge-info tabular" style="font-size:10px;padding:1px 5px;margin-left:4px;">진행 ${du}${ep > 0 ? "/" + ep : ""}단위</span>`
             : "";
-          return `<div class="pt-est-row"><label class="pt-est-wrap tabular">예상 <input type="number" min="0" max="9999" value="${ep > 0 ? ep : ""}" placeholder="0" data-act="est-pages" data-level="${level}" data-id="${node.id}" />단위</label>${progHtml}</div>`;
+          return `<div class="pt-est-row"><label class="pt-est-wrap tabular">예상 <input type="number" min="0" max="9999" value="${ep > 0 ? ep : ""}" placeholder="0" ${isLocked ? "disabled" : ""} data-act="est-pages" data-level="${level}" data-id="${node.id}" />단위</label>${progHtml}</div>`;
         })() : ""}
         <div class="pt-node-actions">
-          ${met.hasKpi ? `<button class="pt-mini-btn" data-act="kpi-inc" data-level="${level}" data-id="${node.id}">+1</button>` : ""}
-          <button class="pt-mini-btn" data-act="move-up" data-level="${level}" data-id="${node.id}" title="위로">▲</button>
-          <button class="pt-mini-btn" data-act="move-down" data-level="${level}" data-id="${node.id}" title="아래로">▼</button>
-          <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}">편집</button>
+          ${met.hasKpi ? `<button class="pt-mini-btn" data-act="kpi-inc" data-level="${level}" data-id="${node.id}" ${isLocked ? "disabled" : ""}>+1</button>` : ""}
+          ${level === "W" && !isLocked ? `<button class="pt-mini-btn plan-tier-btn ${tier === "optional" ? "is-opt" : "is-req"}" data-act="toggle-tier" data-level="W" data-id="${node.id}">${tier === "optional" ? "선택→필수" : "필수→선택"}</button>` : ""}
+          <button class="pt-mini-btn" data-act="move-up" data-level="${level}" data-id="${node.id}" title="위로" ${isLocked ? "disabled" : ""}>▲</button>
+          <button class="pt-mini-btn" data-act="move-down" data-level="${level}" data-id="${node.id}" title="아래로" ${isLocked ? "disabled" : ""}>▼</button>
+          <button class="pt-mini-btn" data-act="edit" data-level="${level}" data-id="${node.id}" ${isLocked ? "disabled" : ""}>편집</button>
           ${level === "W" ? `<button class="pt-mini-btn" data-act="jump" data-level="${level}" data-id="${node.id}" title="실행 화면 이동">${node.div === "rnd" ? "학습→" : node.div === "hc" ? "운동→" : node.div === "fin" ? "자산→" : node.div === "media" ? "기록→" : "실적→"}</button>` : ""}
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="spawn" data-level="${level}" data-id="${node.id}">+ 하위</button>` : ""}
           ${level !== "W" ? `<button class="pt-mini-btn" data-act="link" data-level="${level}" data-id="${node.id}">${isSrc ? "연결 중..." : "연결"}</button>` : ""}
-          ${level !== "Q" && node.parentId ? `<button class="pt-mini-btn" data-act="unlink" data-level="${level}" data-id="${node.id}">선 해제</button>` : ""}
+          ${level !== "Q" && node.parentId ? `<button class="pt-mini-btn" data-act="unlink" data-level="${level}" data-id="${node.id}" ${isLocked ? "disabled" : ""}>선 해제</button>` : ""}
         </div>
       </div>`;
   }
@@ -783,7 +928,9 @@ window.HSPC.PlanController = (function () {
     const grid = $("plan-tree-grid");
     if (!grid) return;
 
-    const rowMap = computeTreeRowLayout(qList, mList, wList);
+    const reqW = wList.filter((w) => getNodeTier(w) === "required");
+    const optW = wList.filter((w) => getNodeTier(w) === "optional");
+    const rowMap = computeTreeRowLayout(qList, mList, reqW);
     const plan = getPlan(state);
     const qKpi = computeQuarterUnitKpi(plan, activeQ);
     const mKpi = computeMonthUnitKpi(plan, activeM);
@@ -794,12 +941,12 @@ window.HSPC.PlanController = (function () {
     const headersHtml = `
       <div class="plan-tree-col-head" style="grid-column:1;grid-row:1;">분기 <span class="badge badge-neutral" id="plan-cnt-q">${qList.length}</span>${qBadge}</div>
       <div class="plan-tree-col-head" style="grid-column:2;grid-row:1;">월간 <span class="badge badge-neutral" id="plan-cnt-m">${mList.length}</span>${mBadge}</div>
-      <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 <span class="badge badge-neutral" id="plan-cnt-w">${wList.length}</span>${wBadge}</div>
+      <div class="plan-tree-col-head" style="grid-column:3;grid-row:1;">주간 필수 <span class="badge badge-neutral" id="plan-cnt-w">${reqW.length}</span>${wBadge}</div>
     `;
 
     const wGroupHtml = [];
     mList.forEach((m) => {
-      const wChildren = wList.filter((w) => w.parentId === m.id);
+      const wChildren = reqW.filter((w) => w.parentId === m.id);
       if (!wChildren.length) return;
       const r = rowMap.get(m.id) || 2;
       const borderColor = (DIVS[getNodePillar(m).div] || DIVS.rnd).color;
@@ -813,7 +960,7 @@ window.HSPC.PlanController = (function () {
     });
 
     const mIds = new Set(mList.map((m) => m.id));
-    const orphanWs = wList.filter((w) => !w.parentId || !mIds.has(w.parentId));
+    const orphanWs = reqW.filter((w) => !w.parentId || !mIds.has(w.parentId));
     if (orphanWs.length) {
       const r = rowMap.get("__orphan_w__") || 2;
       wGroupHtml.push(`
@@ -832,6 +979,43 @@ window.HSPC.PlanController = (function () {
 
     grid.innerHTML = headersHtml + nodesHtml.join("");
 
+    // 선택 (여유 시) 하단 접힘 섹션 (#plan-tree-board 형제 컨테이너로 SVG 분리)
+    const board = $("plan-tree-board");
+    let optWrap = $("plan-cascade-opt-wrap");
+    if (board && board.parentNode && !optWrap) {
+      optWrap = document.createElement("div");
+      optWrap.id = "plan-cascade-opt-wrap";
+      board.parentNode.insertBefore(optWrap, board.nextSibling);
+    }
+    if (optWrap) {
+      if (optW.length > 0) {
+        const optU = optW.reduce((s, w) => s + getNodeEstPages(w), 0);
+        optWrap.innerHTML = `
+          <details class="plan-opt-section">
+            <summary class="plan-opt-summary tabular">선택 (여유 시) <span class="badge badge-neutral">+${optW.length}${optU > 0 ? ` · ${optU}단위` : ""}</span></summary>
+            <div class="plan-opt-grid">
+              ${optW.map((w) => renderNodeCard(w, "W", null, null, metrics, state, "is-weekly-mini is-optional-card", false)).join("")}
+            </div>
+          </details>`;
+      } else {
+        optWrap.innerHTML = "";
+      }
+    }
+
+    const bindActs = (root) => {
+      if (!root) return;
+      root.querySelectorAll("[data-act]").forEach((ctrl) => {
+        const act = ctrl.dataset.act;
+        const id = ctrl.dataset.id;
+        const lvl = ctrl.dataset.level;
+        const evtName = act === "toggle" || act === "est-pages" ? "change" : "click";
+        ctrl.addEventListener(evtName, (e) => {
+          e.stopPropagation();
+          handleNodeAction(state, lvl, id, act, ctrl.checked, ctrl.value);
+        });
+      });
+    };
+
     if (linkSource) {
       const targetLevel = linkSource.level === "Q" ? "M" : "W";
       const targetList = targetLevel === "M" ? mList : wList;
@@ -840,6 +1024,7 @@ window.HSPC.PlanController = (function () {
           if (e.target.closest("button, input")) return;
           const node = targetList.find((n) => n.id === card.dataset.nodeId);
           if (!node) return;
+          if (targetLevel === "W" && isNodeLocked(node, `${activeM}-${activeW}`)) { notifyFreezeBlocked(); return; }
           node.parentId = node.parentId === linkSource.id ? null : linkSource.id;
           linkSource = null;
           hooks.onMutate();
@@ -848,16 +1033,8 @@ window.HSPC.PlanController = (function () {
       });
     }
 
-    grid.querySelectorAll("[data-act]").forEach((ctrl) => {
-      const act = ctrl.dataset.act;
-      const id = ctrl.dataset.id;
-      const lvl = ctrl.dataset.level;
-      const evtName = act === "toggle" || act === "est-pages" ? "change" : "click";
-      ctrl.addEventListener(evtName, (e) => {
-        e.stopPropagation();
-        handleNodeAction(state, lvl, id, act, ctrl.checked, ctrl.value);
-      });
-    });
+    bindActs(grid);
+    bindActs(optWrap);
 
     // 드래그 앤 드롭 순서 변경 (같은 열 내 이동 및 주간 그룹 이동)
     let dragInfo = null;
@@ -921,6 +1098,10 @@ window.HSPC.PlanController = (function () {
         if (!dragInfo || dragInfo.level !== "W") return;
         const targetParentId = grp.dataset.groupParent || null;
         const wKey = `${activeM}-${activeW}`;
+        if (isWeekLocked(wKey)) {
+          notifyFreezeBlocked();
+          return;
+        }
         const srcArr = plan.cascade.weeks[wKey] || [];
         const node = srcArr.find((n) => n && n.id === dragInfo.id);
         if (node) {
@@ -1004,6 +1185,21 @@ window.HSPC.PlanController = (function () {
     const node = targetArr.find((n) => n.id === id);
     if (!node) return;
 
+    if (act === "toggle-tier" && level === "W") {
+      toggleNodeTier(state, wKey, id);
+      return;
+    }
+    const mutatingActs = ["toggle", "est-pages", "move-up", "move-down", "edit", "kpi-inc", "unlink", "del"];
+    if (level === "W" && mutatingActs.includes(act) && isNodeLocked(node, wKey)) {
+      notifyFreezeBlocked();
+      renderCascade(state);
+      return false;
+    }
+    if (level === "M" && act === "spawn" && isWeekLocked(wKey)) {
+      notifyFreezeBlocked();
+      return false;
+    }
+
     if (act === "toggle") {
       node.done = !!checked;
       if (level === "W" && getNodeEstPages(node) > 0) {
@@ -1086,7 +1282,7 @@ window.HSPC.PlanController = (function () {
         plan.cascade.months[activeM] = mList.filter((n) => n.id !== id);
         wList.forEach((w) => { if (w.parentId === id) w.parentId = null; });
       } else {
-        plan.cascade.weeks[wKey] = wList.filter((n) => n.id !== id);
+        if (!guardedDeleteWeekNode(state, wKey, id, { skipSave: true, skipRender: true })) return false;
       }
       if (linkSource && linkSource.id === id) linkSource = null;
     }
@@ -1162,6 +1358,7 @@ window.HSPC.PlanController = (function () {
       }
     }
 
+    renderWeekSummaryBar("plan-cascade-week-bar", $("plan-tree-board"), state, wKey, allW);
     renderTreeGrid(qList, visM, visW, metrics, state);
 
     drawTreeConnectors(qList, visM, visW);
@@ -1293,40 +1490,41 @@ window.HSPC.PlanController = (function () {
     const todayTpl = tpl.find((d) => d.short === todayShort) || tpl[0];
     const todayTasks = byDay[todayShort] || [];
     const todayStatsList = todayTasks.map((t) => ({ t, ds: getDayUnitStats(t, todayShort) }));
-    const doneToday = todayStatsList.filter((x) => x.ds.isDayDone).length;
-    const todayDoneUnits = todayStatsList.reduce((s, x) => s + x.ds.dayDone, 0);
-    const todayTargetUnits = todayStatsList.reduce((s, x) => s + x.ds.dayTarget, 0);
+    const buildDailyChipHtml = ({ t, ds }) => {
+      const pm = getNodePillar(t);
+      const col = (DIVS[pm.div] || DIVS.rnd).color;
+      const locked = isNodeLocked(t, wKey);
+      const showFrz = isWeekFrozenKey(wKey) || t.frozen === true;
+      const tier = getNodeTier(t);
+      const badgeTxt = ds.est <= 0 ? "" : ds.isCarryOverSource ? `+${ds.logged}단위` : ds.isPartialDone ? `${ds.logged}/${ds.est}` : `${ds.dayTarget}`;
+      return `
+        <label class="daily-task-chip ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial" : ""} ${showFrz ? "is-frozen" : ""}">
+          <input type="checkbox" ${ds.isDayDone ? "checked" : ""} ${locked ? "disabled" : ""} data-daily-task-id="${t.id}" data-daily-day="${todayShort}" />
+          <span class="pt-div-dot" style="background:${col};"></span>
+          <span class="daily-task-text">${t.text}${ds.isCarryOverSource ? " (일부)" : (ds.remaining > 0 && hasDailyLogs(t) ? " (잔여)" : "")}${showFrz ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
+          ${!locked ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : ""}
+          ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${todayShort}" title="부분 수행 기록">${badgeTxt}</span>` : ""}
+        </label>`;
+    };
+    const reqToday = todayStatsList.filter((x) => getNodeTier(x.t) === "required");
+    const optToday = todayStatsList.filter((x) => getNodeTier(x.t) === "optional");
+    const doneToday = reqToday.filter((x) => x.ds.isDayDone).length;
+    const todayDoneUnits = reqToday.reduce((s, x) => s + x.ds.dayDone, 0);
+    const todayTargetUnits = reqToday.reduce((s, x) => s + x.ds.dayTarget, 0);
 
+    renderWeekSummaryBar("plan-daily-week-bar", hero, state, wKey, wList);
     hero.innerHTML = `
       <div class="daily-hero-head">
         <div>
           <span class="badge badge-info" style="margin-right:6px;">${todayTpl ? todayTpl.label : todayShort + "요일"}</span>
           <strong>오늘 핵심 액션</strong>
         </div>
-        <span class="tabular" style="font-size:13px;color:var(--text-secondary);"><strong>${doneToday}/${todayTasks.length}</strong>${todayTargetUnits > 0 ? ` · ${todayDoneUnits}/${todayTargetUnits}단위` : ""}</span>
+        <span class="tabular" style="font-size:13px;color:var(--text-secondary);"><strong>${doneToday}/${reqToday.length}</strong>${todayTargetUnits > 0 ? ` · ${todayDoneUnits}/${todayTargetUnits}단위` : ""}${optToday.length ? ` · 선택 +${optToday.length}` : ""}</span>
       </div>
       <div class="daily-hero-tasks">
-        ${todayTasks.length
-          ? todayStatsList.map(({ t, ds }) => {
-              const pm = getNodePillar(t);
-              const col = (DIVS[pm.div] || DIVS.rnd).color;
-              const badgeTxt = ds.est <= 0
-                ? ""
-                : ds.isCarryOverSource
-                  ? `+${ds.logged}단위`
-                  : ds.isPartialDone
-                    ? `${ds.logged}/${ds.est}`
-                    : `${ds.dayTarget}`;
-              return `
-                <label class="daily-task-chip ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial" : ""}">
-                  <input type="checkbox" ${ds.isDayDone ? "checked" : ""} data-daily-task-id="${t.id}" data-daily-day="${todayShort}" />
-                  <span class="pt-div-dot" style="background:${col};"></span>
-                  <span class="daily-task-text">${t.text}${ds.isCarryOverSource ? " (일부)" : (ds.remaining > 0 && hasDailyLogs(t) ? " (잔여)" : "")}</span>
-                  ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${todayShort}" title="부분 수행 기록">${badgeTxt}</span>` : ""}
-                </label>`;
-            }).join("")
-          : `<div class="page-subtitle">배정된 과제가 없습니다.</div>`}
+        ${reqToday.length ? reqToday.map(buildDailyChipHtml).join("") : `<div class="page-subtitle">배정된 필수 과제가 없습니다.</div>`}
       </div>
+      ${optToday.length ? `<details class="plan-opt-section is-compact"><summary class="plan-opt-summary tabular">선택 (여유 시) +${optToday.length}</summary><div class="daily-hero-tasks">${optToday.map(buildDailyChipHtml).join("")}</div></details>` : ""}
     `;
 
     // 일~토 7일 카드 + 8번째 칸: 주간 KPI 달성률 (전부 단위 기준 · 이중 집계 0%)
@@ -1351,16 +1549,51 @@ window.HSPC.PlanController = (function () {
         </div>`;
     }).filter(Boolean).join("");
 
+    const buildDailyTaskRow = ({ t, ds }, day) => {
+      const pm = getNodePillar(t);
+      const col = (DIVS[pm.div] || DIVS.rnd).color;
+      const locked = isNodeLocked(t, wKey);
+      const showFrz = isWeekFrozenKey(wKey) || t.frozen === true;
+      const tier = getNodeTier(t);
+      const nextD = getNextDayShort(day.short);
+      const pKey = `${t.id}|${day.short}`;
+      const showPartial = !locked && openPartialKey === pKey && ds.est > 0;
+      const showMove = !locked && openMoveKey === pKey;
+      const badgeTxt = ds.est <= 0 ? "" : ds.isCarryOverSource ? `+${ds.logged}` : ds.isPartialDone ? `${ds.logged}/${ds.est}` : `${ds.dayTarget}`;
+      const labelSuffix = ds.isCarryOverSource
+        ? `<span class="daily-part-tag">부분완료</span>`
+        : (ds.est > 0 && ds.remaining > 0 && hasDailyLogs(t) && !ds.isCarryOverSource
+            ? `<span class="daily-part-tag is-rem">잔여 ${ds.remaining}</span>`
+            : "");
+      const moveBarHtml = showMove ? `<div class="daily-move-bar" data-move-box="${t.id}" data-move-from="${day.short}">${DAY_ORDER.map((dOpt) => `<button type="button" class="pt-mini-btn ${dOpt === day.short ? "is-primary" : ""}" data-move-to="${dOpt}">${dOpt}</button>`).join("")}<button type="button" class="pt-mini-btn" data-move-cancel="1">×</button></div>` : "";
+      const partialBarHtml = showPartial ? `<div class="daily-partial-bar" data-partial-box="${t.id}" data-partial-day="${day.short}"><div class="daily-partial-row"><input type="number" min="0" max="${ds.est}" class="daily-partial-input tabular" id="dp-inp-${t.id}-${day.short}" value="${ds.logged > 0 ? ds.logged : ""}" placeholder="수행 단위 (최대 ${ds.logged + ds.remaining})" /><button type="button" class="pt-mini-btn" data-dp-add="5">+5</button><button type="button" class="pt-mini-btn" data-dp-add="10">+10</button><button type="button" class="pt-mini-btn" data-dp-fill="${ds.logged + ds.remaining}">전량</button></div><div class="daily-partial-row" style="justify-content:flex-end;"><button type="button" class="pt-mini-btn" data-dp-cancel="1">닫기</button><button type="button" class="pt-mini-btn is-primary" data-dp-save="0">저장</button>${nextD ? `<button type="button" class="pt-mini-btn is-accent" data-dp-save="1">저장+잔여 ${nextD} 이월</button>` : ""}</div></div>` : "";
+      return `
+        <div class="daily-task-wrap">
+          <label class="daily-task-row ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial-done" : ""} ${showFrz ? "is-frozen" : ""}" draggable="${locked ? "false" : "true"}" data-drag-task-id="${t.id}" data-from-day="${day.short}">
+            <input type="checkbox" ${ds.isDayDone ? "checked" : ""} ${locked ? "disabled" : ""} data-daily-task-id="${t.id}" data-daily-day="${day.short}" />
+            <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
+            <span class="daily-task-text">${t.text} ${labelSuffix}${showFrz ? ` <span class="plan-freeze-badge is-xs">확정(동결)</span>` : ""}</span>
+            ${!locked ? `<button type="button" class="plan-tier-pill ${tier === "optional" ? "is-opt" : "is-req"}" data-daily-tier="${t.id}">${tier === "optional" ? "선택" : "필수"}</button>` : ""}
+            ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${day.short}" title="부분 수행 입력">${badgeTxt}</span>` : ""}
+            ${!locked ? `<button type="button" class="daily-move-trigger" data-move-trigger="${t.id}" data-move-day="${day.short}" title="요일 이동">⇄</button>` : ""}
+          </label>
+          ${moveBarHtml}
+          ${partialBarHtml}
+        </div>`;
+    };
+
     const dayCardsHtml = tpl.map((day) => {
       const isToday = day.short === todayShort;
       const tasks = byDay[day.short] || [];
       const rowStats = tasks.map((t) => ({ t, ds: getDayUnitStats(t, day.short) }));
-      const doneCnt = rowStats.filter((x) => x.ds.isDayDone).length;
-      const dayDoneUnits = rowStats.reduce((s, x) => s + x.ds.dayDone, 0);
-      const dayTargetUnits = rowStats.reduce((s, x) => s + x.ds.dayTarget, 0);
+      const reqRows = rowStats.filter((x) => getNodeTier(x.t) === "required");
+      const optRows = rowStats.filter((x) => getNodeTier(x.t) === "optional");
+      const doneCnt = reqRows.filter((x) => x.ds.isDayDone).length;
+      const dayDoneUnits = reqRows.reduce((s, x) => s + x.ds.dayDone, 0);
+      const dayTargetUnits = reqRows.reduce((s, x) => s + x.ds.dayTarget, 0);
       const headMetric = dayTargetUnits > 0
-        ? (dayDoneUnits > 0 && dayDoneUnits < dayTargetUnits ? `${doneCnt}/${tasks.length} · ${dayDoneUnits}/${dayTargetUnits}단위` : `${doneCnt}/${tasks.length} · ${dayTargetUnits}단위`)
-        : `${doneCnt}/${tasks.length}`;
+        ? (dayDoneUnits > 0 && dayDoneUnits < dayTargetUnits ? `${doneCnt}/${reqRows.length} · ${dayDoneUnits}/${dayTargetUnits}단위` : `${doneCnt}/${reqRows.length} · ${dayTargetUnits}단위`)
+        : `${doneCnt}/${reqRows.length}`;
 
       return `
         <div class="daily-day-card ${isToday ? "is-today" : ""}" data-drop-day="${day.short}">
@@ -1369,62 +1602,11 @@ window.HSPC.PlanController = (function () {
               <strong>${day.label}</strong>
               ${isToday ? `<span class="badge badge-info" style="font-size:10px;padding:1px 6px;">TODAY</span>` : ""}
             </div>
-            <span class="tabular" style="font-size:11.5px;font-weight:700;color:var(--text-secondary);">${headMetric}</span>
+            <span class="tabular" style="font-size:11.5px;font-weight:700;color:var(--text-secondary);">${headMetric}${optRows.length ? ` · +${optRows.length}` : ""}</span>
           </div>
           <div class="daily-day-tasks" style="margin-top:0;padding-top:0;border-top:none;">
-            ${tasks.length
-              ? rowStats.map(({ t, ds }) => {
-                  const pm = getNodePillar(t);
-                  const col = (DIVS[pm.div] || DIVS.rnd).color;
-                  const nextD = getNextDayShort(day.short);
-                  const pKey = `${t.id}|${day.short}`;
-                  const showPartial = openPartialKey === pKey && ds.est > 0;
-                  const showMove = openMoveKey === pKey;
-                  const badgeTxt = ds.est <= 0
-                    ? ""
-                    : ds.isCarryOverSource
-                      ? `+${ds.logged}`
-                      : ds.isPartialDone
-                        ? `${ds.logged}/${ds.est}`
-                        : `${ds.dayTarget}`;
-                  const labelSuffix = ds.isCarryOverSource
-                    ? `<span class="daily-part-tag">부분완료</span>`
-                    : (ds.est > 0 && ds.remaining > 0 && hasDailyLogs(t) && !ds.isCarryOverSource
-                        ? `<span class="daily-part-tag is-rem">잔여 ${ds.remaining}</span>`
-                        : (t.carriedTo ? `<span class="daily-part-tag">이월됨</span>` : ""));
-                  const moveBarHtml = showMove ? `
-                    <div class="daily-move-bar" data-move-box="${t.id}" data-move-from="${day.short}">
-                      ${DAY_ORDER.map((dOpt) => `<button type="button" class="pt-mini-btn ${dOpt === day.short ? "is-primary" : ""}" data-move-to="${dOpt}">${dOpt}</button>`).join("")}
-                      <button type="button" class="pt-mini-btn" data-move-cancel="1">×</button>
-                    </div>` : "";
-                  const partialBarHtml = showPartial ? `
-                    <div class="daily-partial-bar" data-partial-box="${t.id}" data-partial-day="${day.short}">
-                      <div class="daily-partial-row">
-                        <input type="number" min="0" max="${ds.est}" class="daily-partial-input tabular" id="dp-inp-${t.id}-${day.short}" value="${ds.logged > 0 ? ds.logged : ""}" placeholder="수행 단위 (최대 ${ds.logged + ds.remaining})" />
-                        <button type="button" class="pt-mini-btn" data-dp-add="5">+5</button>
-                        <button type="button" class="pt-mini-btn" data-dp-add="10">+10</button>
-                        <button type="button" class="pt-mini-btn" data-dp-fill="${ds.logged + ds.remaining}">전량</button>
-                      </div>
-                      <div class="daily-partial-row" style="justify-content:flex-end;">
-                        <button type="button" class="pt-mini-btn" data-dp-cancel="1">닫기</button>
-                        <button type="button" class="pt-mini-btn is-primary" data-dp-save="0">저장</button>
-                        ${nextD ? `<button type="button" class="pt-mini-btn is-accent" data-dp-save="1">저장+잔여 ${nextD} 이월</button>` : ""}
-                      </div>
-                    </div>` : "";
-                  return `
-                    <div class="daily-task-wrap">
-                      <label class="daily-task-row ${ds.isDayDone ? "is-done" : ""} ${ds.isPartialDone ? "is-partial-done" : ""}" draggable="true" data-drag-task-id="${t.id}" data-from-day="${day.short}">
-                        <input type="checkbox" ${ds.isDayDone ? "checked" : ""} data-daily-task-id="${t.id}" data-daily-day="${day.short}" />
-                        <span class="pt-div-dot" style="background:${col};flex-shrink:0;"></span>
-                        <span class="daily-task-text">${t.text} ${labelSuffix}</span>
-                        ${badgeTxt ? `<span class="daily-task-unit tabular is-clickable" data-partial-trigger="${t.id}" data-partial-day="${day.short}" title="부분 수행 입력">${badgeTxt}</span>` : ""}
-                        <button type="button" class="daily-move-trigger" data-move-trigger="${t.id}" data-move-day="${day.short}" title="요일 이동">⇄</button>
-                      </label>
-                      ${moveBarHtml}
-                      ${partialBarHtml}
-                    </div>`;
-                }).join("")
-              : `<div class="daily-empty-drop">과제 없음</div>`}
+            ${reqRows.length ? reqRows.map((x) => buildDailyTaskRow(x, day)).join("") : `<div class="daily-empty-drop">필수 과제 없음</div>`}
+            ${optRows.length ? `<details class="plan-opt-section is-compact"><summary class="plan-opt-summary tabular">선택 (여유 시) +${optRows.length}</summary><div class="daily-day-tasks" style="margin-top:6px;padding-top:0;border-top:none;">${optRows.map((x) => buildDailyTaskRow(x, day)).join("")}</div></details>` : ""}
           </div>
         </div>`;
     }).join("");
@@ -1436,7 +1618,7 @@ window.HSPC.PlanController = (function () {
         </div>
         <div class="daily-kpi-big tabular">
           <div class="daily-kpi-pct">${weekPct}%</div>
-          <div class="page-subtitle">${doneWUnits}/${totalWUnits}단위 · 과제 ${doneWCnt}/${wList.length}</div>
+          <div class="page-subtitle">${wKpi.summaryLine}</div>
           <div class="page-subtitle">예상 ${estHours}시간 ${estRemMins}분</div>
         </div>
         <div class="pt-kpi-bar" style="height:8px;"><div class="pt-kpi-fill" style="width:${weekPct}%;background:var(--primary);"></div></div>
@@ -1464,6 +1646,7 @@ window.HSPC.PlanController = (function () {
         const target = wList.find((x) => x.id === tid);
         const inp = $(`dp-inp-${tid}-${dayS}`);
         if (!target || !inp) return;
+        if (isNodeLocked(target, wKey)) { notifyFreezeBlocked(); openPartialKey = null; renderDailyGuide(state); return; }
         const est = getNodeEstPages(target);
         const curLogged = Math.max(0, Number(target.dailyLogs?.[dayS]) || 0);
         const otherSum = Object.entries(target.dailyLogs || {}).reduce((s, [d, v]) => d === dayS ? s : s + Math.max(0, Number(v) || 0), 0);
@@ -1685,6 +1868,7 @@ window.HSPC.PlanController = (function () {
           const dayS = chk.dataset.dailyDay || todayShort;
           const target = wList.find((x) => x.id === tid);
           if (!target) return;
+          if (isNodeLocked(target, wKey)) { chk.checked = !chk.checked; notifyFreezeBlocked(); return; }
           const est = getNodeEstPages(target);
           if (est <= 0) {
             target.done = !!chk.checked;
@@ -1748,15 +1932,35 @@ window.HSPC.PlanController = (function () {
       });
     });
 
+    const bindTierBtns = (root) => {
+      root.querySelectorAll("[data-daily-tier]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleNodeTier(state, wKey, btn.dataset.dailyTier);
+        });
+      });
+    };
     bindChecks(hero);
     bindChecks(grid);
+    bindTierBtns(hero);
+    bindTierBtns(grid);
   }
 
-  function collectCurrentWeekRecords(state) {
-    const todayStr = window.HSPC.getTodayLocalStr();
+  function shiftHabitDate(dateStr, deltaDays) {
+    if (window.HSPC.WeekUtils && typeof window.HSPC.WeekUtils.addDaysStr === "function") {
+      return window.HSPC.WeekUtils.addDaysStr(dateStr, deltaDays);
+    }
+    const dt = new Date(`${dateStr}T09:00:00`);
+    dt.setDate(dt.getDate() + deltaDays);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  }
+
+  function collectCurrentWeekRecords(state, refDateStr) {
+    const baseStr = refDateStr || window.HSPC.getTodayLocalStr();
     const meta = window.HSPC.WeekUtils
-      ? window.HSPC.WeekUtils.getWeekMetaForDate(todayStr)
-      : { startDate: todayStr, endDate: todayStr, weekCode: "W", monthKey: todayStr.slice(0, 7) };
+      ? window.HSPC.WeekUtils.getWeekMetaForDate(baseStr)
+      : { startDate: baseStr, endDate: baseStr, weekCode: "W", monthKey: baseStr.slice(0, 7) };
     const byDate = new Map();
     (state.dailyRecords || []).forEach((r) => {
       if (r && r.date && r.date >= meta.startDate && r.date <= meta.endDate) {
@@ -1779,7 +1983,51 @@ window.HSPC.PlanController = (function () {
       if (hasAny) byDate.set(d.date, d);
     }
     const recs = Array.from(byDate.values()).sort((x, y) => String(x.date).localeCompare(String(y.date)));
-    return { meta, recs };
+    return { meta, recs, byDate };
+  }
+
+  function evalAutoHabitDayStatus(state, autoKey, rec) {
+    if (!rec) return "empty";
+    const hc = rec?.actuals?.healthcare || {};
+    const inf = rec?.actuals?.infra || {};
+    const f = rec?.actuals?.finance || {};
+    const hasDiet = Number(hc.kcal || 0) > 0 || Number(hc.proteinG || 0) > 0 || Number(hc.carbG || 0) > 0 || Number(hc.fatG || 0) > 0;
+    const hasSleep = (Array.isArray(inf.sleepSlots) && inf.sleepSlots.some(Boolean)) || Number(inf.totalSleepMinutes || 0) > 0;
+    const hasFin = (f.income !== null && f.income !== undefined) || (f.expense !== null && f.expense !== undefined);
+    if (autoKey === "protein2x") {
+      if (!hasDiet) return "empty";
+      const w = Number(hc.weightKg || 68);
+      return Number(hc.proteinG || 0) >= w * 1.8 ? "pass" : "miss";
+    }
+    if (autoKey === "carbTarget") {
+      if (!hasDiet) return "empty";
+      const tgt = Number(state.weeklyGuidance?.healthcare?.targetCarbG || 300);
+      return Number(hc.carbG || 0) >= tgt * 0.8 ? "pass" : "miss";
+    }
+    if (autoKey === "fatRange") {
+      if (!hasDiet || Number(hc.kcal || 0) <= 0) return "empty";
+      const ratio = (Number(hc.fatG || 0) * 9) / Number(hc.kcal || 1);
+      return ratio >= 0.18 && ratio <= 0.35 ? "pass" : "miss";
+    }
+    if (autoKey === "sleep79") {
+      if (!hasSleep) return "empty";
+      const m = Number(inf.totalSleepMinutes || 0);
+      return m >= 420 && m <= 540 ? "pass" : "miss";
+    }
+    if (autoKey === "sleepReg") {
+      if (!hasSleep || inf.regularityScore === null || inf.regularityScore === undefined) return "empty";
+      return Number(inf.regularityScore || 0) >= 50 ? "pass" : "miss";
+    }
+    if (autoKey === "wakeFixed") {
+      if (!hasSleep) return "empty";
+      return Array.isArray(inf.sleepSlots) && inf.sleepSlots.some(Boolean) ? "pass" : "miss";
+    }
+    if (autoKey === "netZero") {
+      if (!hasFin) return "empty";
+      const net = Number(f.income || 0) - Math.max(0, Number(f.expense || 0) - Number(f.fixedExpense || 0));
+      return net >= 0 ? "pass" : "miss";
+    }
+    return "empty";
   }
 
   function evalAutoHabitMetric(state, autoKey, weekPack) {
@@ -1875,88 +2123,151 @@ window.HSPC.PlanController = (function () {
     const manDefs = defs.filter((d) => d.mode === "manual");
     const plan = getPlan(state);
     plan.habitLogs = plan.habitLogs || {};
-    const weekPack = collectCurrentWeekRecords(state);
+    const todayStr = window.HSPC.getTodayLocalStr();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(habitWeekDateStr || ""))) habitWeekDateStr = todayStr;
+    const WU = window.HSPC.WeekUtils;
+    const todayMeta = WU ? WU.getWeekMetaForDate(todayStr) : { startDate: todayStr, endDate: todayStr, weekCode: "W" };
+    if (habitWeekDateStr > todayStr) habitWeekDateStr = todayStr;
+    const weekPack = collectCurrentWeekRecords(state, habitWeekDateStr);
     const meta = weekPack.meta;
-    const wKey = getCurrentPlanWeekKey(window.HSPC.getTodayLocalStr());
+    const weekDates = WU && typeof WU.getDatesInWeek === "function" ? WU.getDatesInWeek(meta.startDate) : [meta.startDate];
+    const isCurrentWeek = meta.startDate >= todayMeta.startDate;
+    const wKey = getCurrentPlanWeekKey(meta.startDate);
     plan.habitLogs[wKey] = plan.habitLogs[wKey] || {};
-    if ($("plan-habit-week-label")) {
-      $("plan-habit-week-label").textContent = `${meta.weekCode} (${meta.startDate.slice(5)}~${meta.endDate.slice(5)})`;
+
+    const autoMap = (window.HSPC.MandalaRules && typeof window.HSPC.MandalaRules.evaluateAll === "function")
+      ? window.HSPC.MandalaRules.evaluateAll(state, plan)
+      : {};
+    const rc = (state && state.routineChecks) || {};
+    const offMap = (state && state.offDays) || {};
+    const weekRangeTxt = `${meta.weekCode} (${meta.startDate.slice(5)}~${meta.endDate.slice(5)})`;
+
+    const navEl = $("plan-habit-week-nav");
+    if (navEl) {
+      navEl.innerHTML = `
+        <button type="button" class="btn btn-sm" data-habit-week-nav="prev">‹ 이전 주</button>
+        <span class="habit-week-current tabular">${weekRangeTxt}</span>
+        <button type="button" class="btn btn-sm" data-habit-week-nav="next" ${isCurrentWeek ? "disabled" : ""}>다음 주 ›</button>
+        <button type="button" class="btn btn-sm ${isCurrentWeek ? "is-active" : ""}" data-habit-week-nav="today" ${isCurrentWeek ? "disabled" : ""}>이번 주</button>`;
     }
-    if ($("plan-habit-auto-badge")) $("plan-habit-auto-badge").textContent = `자동 연동 ${autoDefs.length}개`;
+    if ($("plan-habit-week-label")) $("plan-habit-week-label").textContent = weekRangeTxt;
+    if ($("plan-habit-auto-badge")) $("plan-habit-auto-badge").textContent = `자동 집계 ${autoDefs.length}개`;
+
+    const mandalaBadgeHtml = (mId) => {
+      if (!mId) return "";
+      const ruleRes = autoMap[mId];
+      const pctTxt = ruleRes ? (ruleRes.isNa ? "N/A" : `${ruleRes.pct}%`) : "0%";
+      return `<button type="button" class="mandala-link-badge tabular" data-mandala-jump="${mId}" title="만다라트 ${mId.toUpperCase()} 셀로 이동 (${pctTxt})">${mId.toUpperCase()} · ${pctTxt}</button>`;
+    };
+
+    manGrid.innerHTML = manDefs.map((h) => {
+      const col = (DIVS[h.div] || DIVS.infra).color;
+      const rKey = h.routineKey || h.id;
+      const cells = weekDates.map((dStr, idx) => {
+        const dow = DAY_ORDER[idx] || "";
+        const dayNum = parseInt(dStr.slice(8, 10), 10) || "";
+        const isToday = dStr === todayStr;
+        const isFuture = dStr > todayStr;
+        const hasExp = Boolean(rc[dStr] && Object.prototype.hasOwnProperty.call(rc[dStr], rKey));
+        const isDone = hasExp
+          ? Boolean(rc[dStr][rKey] && rc[dStr][rKey].done)
+          : (rKey === "hb-off" ? Boolean(offMap[dStr] && offMap[dStr].enabled) : false);
+        return { dStr, dow, dayNum, isToday, isFuture, isDone };
+      });
+      const doneCnt = cells.filter((c) => c.isDone).length;
+      const targetCnt = h.freq === "weekly_once" ? 1 : (Number(h.maxCount) || 7);
+      const isMet = doneCnt >= targetCnt;
+      return `
+        <div class="habit-card" style="border-left:4px solid ${col};" data-habit-card="${h.id}">
+          <div class="habit-card-head">
+            <div class="habit-title-wrap">
+              <span class="habit-title">${h.title}</span>
+              ${mandalaBadgeHtml(h.mandalaId)}
+            </div>
+            <span class="badge ${isMet ? "badge-up" : "badge-neutral"} tabular">${doneCnt}/${targetCnt}${h.freq === "weekly_once" ? "주" : "일"}</span>
+          </div>
+          <div class="page-subtitle habit-desc">${h.desc}</div>
+          <div class="habit-days-row" role="group" aria-label="${h.title} 일~토 체크">
+            ${cells.map((c) => `
+              <button type="button" class="habit-day-btn habit-day-cell ${c.isDone ? "is-done" : ""} ${c.isToday ? "is-today" : ""} ${c.isFuture ? "is-future" : ""}" data-habit-id="${h.id}" data-routine-key="${rKey}" data-habit-date="${c.dStr}" ${c.isFuture ? "disabled" : ""} aria-pressed="${c.isDone}" title="${c.dStr} (${c.dow}) ${c.isFuture ? "미래일" : (c.isDone ? "완료 — 탭하여 해제" : "미완료 — 탭하여 체크")}">
+                <span class="hd-dow">${c.dow}</span>
+                <small class="hd-val tabular">${c.isDone ? "✓" : c.dayNum}</small>
+              </button>`).join("")}
+          </div>
+        </div>`;
+    }).join("");
 
     autoGrid.innerHTML = autoDefs.map((h) => {
       const col = (DIVS[h.div] || DIVS.infra).color;
       const ev = evalAutoHabitMetric(state, h.autoKey, weekPack);
+      const stripHtml = weekDates.map((dStr, idx) => {
+        const dow = DAY_ORDER[idx] || "";
+        const st = dStr > todayStr ? "future" : evalAutoHabitDayStatus(state, h.autoKey, dStr, weekPack.byDate.get(dStr));
+        const mark = st === "pass" ? "✓" : (st === "miss" ? "·" : "-");
+        return `<span class="habit-auto-dot is-${st}" data-auto-only="1" title="${dStr} (${dow}) 자동 집계 전용: ${st === "pass" ? "달성" : (st === "miss" ? "미달" : "기록 없음")}"><span>${dow}</span><small>${mark}</small></span>`;
+      }).join("");
       return `
-        <div class="habit-card" style="border-left:4px solid ${col};">
+        <div class="habit-card is-auto-card" style="border-left:4px solid ${col};">
           <div class="habit-card-head">
-            <span class="habit-title">${h.title}</span>
-            <span class="badge ${ev.pct >= 70 ? "badge-up" : "badge-neutral"} tabular">${ev.pct}%</span>
+            <div class="habit-title-wrap">
+              <span class="habit-title">${h.title}</span>
+              ${mandalaBadgeHtml(h.mandalaId)}
+            </div>
+            <div class="habit-badge-group">
+              <span class="badge badge-auto-tag" title="데이터 입력 실적으로 자동 집계됩니다 (직접 토글 불가)">자동 집계</span>
+              <span class="badge ${ev.pct >= 70 ? "badge-up" : "badge-neutral"} tabular">${ev.pct}%</span>
+            </div>
           </div>
-          <div class="page-subtitle" style="margin-bottom:6px;">${h.desc}</div>
+          <div class="page-subtitle habit-desc">${h.desc}</div>
           <div class="pt-kpi-row tabular" style="margin-bottom:4px;">
-            <span>이번 주 (${meta.weekCode})</span><strong>${ev.label}</strong>
+            <span>${meta.weekCode}</span><strong>${ev.label}</strong>
           </div>
           <div class="pt-kpi-bar"><div class="pt-kpi-fill" style="width:${ev.pct}%;background:${col};"></div></div>
+          <div class="habit-days-row is-auto" aria-label="${h.title} 자동 집계 현황">${stripHtml}</div>
         </div>`;
     }).join("");
+  }
 
-    manGrid.innerHTML = manDefs.map((h) => {
-      const col = (DIVS[h.div] || DIVS.infra).color;
-      const curVal = plan.habitLogs[wKey][h.id];
-      if (h.freq === "weekly_count") {
-        const cnt = typeof curVal === "number" ? curVal : (Array.isArray(curVal) ? curVal.length : 0);
-        const maxC = h.maxCount || 5;
-        return `
-          <div class="habit-card" style="border-left:4px solid ${col};">
-            <div class="habit-card-head">
-              <span class="habit-title">${h.title}</span>
-              <span class="badge ${cnt > 0 ? "badge-up" : "badge-neutral"} tabular">${cnt} / ${maxC}회</span>
-            </div>
-            <div class="page-subtitle" style="margin-bottom:8px;">${h.desc}</div>
-            <div class="btn-row">
-              ${Array.from({ length: maxC }, (_, i) => i + 1).map((n) => `
-                <button type="button" class="habit-day-btn ${cnt >= n ? "is-done" : ""}" style="flex:1;" data-habit-id="${h.id}" data-habit-cnt="${n}">${n}회</button>
-              `).join("")}
-            </div>
-          </div>`;
-      }
-      const isDone = curVal === true || (Array.isArray(curVal) && curVal.length > 0);
-      return `
-        <div class="habit-card" style="border-left:4px solid ${col};">
-          <div class="habit-card-head">
-            <span class="habit-title">${h.title}</span>
-            <span class="badge ${isDone ? "badge-up" : "badge-neutral"}">${isDone ? "이번 주 완료" : "미완료"}</span>
-          </div>
-          <div class="page-subtitle" style="margin-bottom:8px;">${h.desc}</div>
-          <button type="button" class="btn ${isDone ? "btn-primary" : ""} btn-sm" style="width:100%;" data-habit-id="${h.id}" data-habit-once="1">
-            ${isDone ? "✓ 이번 주 점검 완료 (취소하려면 클릭)" : "이번 주 완료 체크"}
-          </button>
-        </div>`;
-    }).join("");
+  function focusMandalaCell(cellId, state) {
+    const m = String(cellId || "").trim().match(/^p(\d+)-(\d+)$/i);
+    if (!m) return false;
+    const pillarId = parseInt(m[1], 10);
+    const itemIdx = parseInt(m[2], 10);
+    const st = state || (hooks && hooks.getState ? hooks.getState() : null);
+    if (!st) return false;
 
-    manGrid.querySelectorAll("[data-habit-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const hid = btn.dataset.habitId;
-        if (btn.dataset.habitCnt) {
-          const targetCnt = parseInt(btn.dataset.habitCnt, 10) || 0;
-          const prev = typeof plan.habitLogs[wKey][hid] === "number" ? plan.habitLogs[wKey][hid] : 0;
-          plan.habitLogs[wKey][hid] = prev === targetCnt ? targetCnt - 1 : targetCnt;
-        } else {
-          const prev = plan.habitLogs[wKey][hid] === true;
-          plan.habitLogs[wKey][hid] = !prev;
-          // hb-off <-> state.offDays 1:1 양방향 동기화
-          if (hid === "hb-off") {
-            const todayStr = window.HSPC.getTodayLocalStr();
-            state.offDays = state.offDays || {};
-            state.offDays[todayStr] = { enabled: !prev, updatedAt: Date.now() };
-            if (hooks && typeof hooks.onOffDayToggle === "function") hooks.onOffDayToggle(todayStr, !prev);
-          }
-        }
-        hooks.onMutate();
-        render(state);
-      });
+    activeSubPane = "plan-pane-manda";
+    document.querySelectorAll("#plan-sub-tabs .div-tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.planPane === "plan-pane-manda");
     });
+    ["plan-pane-manda", "plan-pane-gantt", "plan-pane-cascade", "plan-pane-daily", "plan-pane-habits"].forEach((id) => {
+      if ($(id)) $(id).classList.toggle("active", id === "plan-pane-manda");
+    });
+    typeFilter = "all";
+    document.querySelectorAll("#plan-type-filter .tf-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mtype === "all");
+    });
+    selectedCell = { pillarId, itemIdx };
+    renderMandalart(st);
+    openCellEditor(st);
+
+    const targetEl = document.querySelector(`.manda-cell[data-pid="${pillarId}"][data-idx="${itemIdx}"]`);
+    if (targetEl) {
+      targetEl.classList.remove("is-jump-highlight");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("is-jump-highlight");
+      setTimeout(() => targetEl.classList.remove("is-jump-highlight"), 2000);
+      try { targetEl.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {}
+    }
+    return true;
+  }
+
+  function renderHabitsAndMandalart(state) {
+    if (!state) return;
+    renderStrategyHud(state);
+    renderPlanStats(state);
+    renderMandalart(state);
+    renderHabits(state);
   }
 
   function renderCarryOverTray(state) {
@@ -2001,6 +2312,7 @@ window.HSPC.PlanController = (function () {
           if (idx < 0) return;
           const it = state.carryOverTray[idx];
           if (act === "adopt") {
+            if (isWeekLocked(curWKey)) { notifyFreezeBlocked(); return; }
             const plan = getPlan(state);
             plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
             plan.cascade.weeks[curWKey] = plan.cascade.weeks[curWKey] || [];
@@ -2091,6 +2403,50 @@ window.HSPC.PlanController = (function () {
     hooks = callbacks;
     syncPeriodToTodayIfAuto(hooks.getState ? hooks.getState() : null);
 
+    const habitPane = $("plan-pane-habits");
+    if (habitPane && !habitPane._habitDelegated) {
+      habitPane._habitDelegated = true;
+      habitPane.addEventListener("click", (e) => {
+        const target = e.target;
+        if (!target || !target.closest) return;
+
+        const mBtn = target.closest("[data-mandala-jump]");
+        if (mBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const mId = mBtn.dataset.mandalaJump;
+          if (window.HSPC.jumpToMandalaCell) window.HSPC.jumpToMandalaCell(mId);
+          else focusMandalaCell(mId, hooks.getState());
+          return;
+        }
+
+        const navBtn = target.closest("[data-habit-week-nav]");
+        if (navBtn) {
+          const act = navBtn.dataset.habitWeekNav;
+          const todayStr = window.HSPC.getTodayLocalStr();
+          if (act === "prev") habitWeekDateStr = shiftHabitDate(habitWeekDateStr, -7);
+          else if (act === "next") {
+            const nxt = shiftHabitDate(habitWeekDateStr, 7);
+            habitWeekDateStr = nxt > todayStr ? todayStr : nxt;
+          } else if (act === "today") {
+            habitWeekDateStr = todayStr;
+          }
+          renderHabits(hooks.getState());
+          return;
+        }
+
+        const dayBtn = target.closest(".habit-day-cell[data-habit-id][data-habit-date]");
+        if (dayBtn && !dayBtn.disabled) {
+          e.preventDefault();
+          const hid = dayBtn.dataset.habitId;
+          const dStr = dayBtn.dataset.habitDate;
+          if (typeof window.HSPC.toggleHabitCheck === "function") {
+            window.HSPC.toggleHabitCheck(hid, dStr);
+          }
+        }
+      });
+    }
+
     $("plan-year-select").addEventListener("change", (e) => {
       activeYear = e.target.value;
       userManuallySelectedPeriod = true;
@@ -2171,6 +2527,10 @@ window.HSPC.PlanController = (function () {
         plan.cascade.months[activeM].push(task);
       } else {
         const wKey = `${activeM}-${activeW}`;
+      if (lvl === "W" && isWeekLocked(wKey)) {
+        notifyFreezeBlocked();
+        return;
+      }
         plan.cascade.weeks[wKey] = plan.cascade.weeks[wKey] || [];
         plan.cascade.weeks[wKey].push(task);
       }
@@ -2253,9 +2613,13 @@ window.HSPC.PlanController = (function () {
       const plan = getPlan(state);
       plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       const fromWKey = `${activeM}-${activeW}`;
+      if (isWeekLocked(fromWKey)) {
+        notifyFreezeBlocked();
+        return false;
+      }
       const fromList = plan.cascade.weeks[fromWKey] || [];
       const candidates = fromList.filter((t) => {
-        if (!t) return false;
+        if (!t || isNodeLocked(t, fromWKey)) return false;
         const est = getNodeEstPages(t);
         const rem = getTaskRemainingUnits(t);
         return (!t.done || (est > 0 && rem > 0));
@@ -2329,6 +2693,9 @@ window.HSPC.PlanController = (function () {
         }
         const nextOn = !curOn;
         state.offDays[todayStr] = { enabled: nextOn, updatedAt: Date.now() };
+        state.routineChecks = state.routineChecks || {};
+        state.routineChecks[todayStr] = state.routineChecks[todayStr] || {};
+        state.routineChecks[todayStr]["hb-off"] = { done: nextOn, updatedAt: Date.now() };
         const plan = getPlan(state);
         plan.habitLogs = plan.habitLogs || {};
         plan.habitLogs[curWKey] = plan.habitLogs[curWKey] || {};
@@ -2348,33 +2715,12 @@ window.HSPC.PlanController = (function () {
           return alert("2027년 마스터 플랜 보충만 지원됩니다.");
         }
         const state = hooks.getState();
-    const plan = getPlan(state);
-        plan.cascade = plan.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
-        const master = window.HSPC.create2027MasterCascade();
-        let added = 0;
-        Object.entries(master.quarters).forEach(([qk, list]) => {
-          if (!Array.isArray(plan.cascade.quarters[qk]) || plan.cascade.quarters[qk].length === 0) {
-            plan.cascade.quarters[qk] = list;
-            added += list.length;
-          }
-        });
-        Object.entries(master.months).forEach(([mk, list]) => {
-          if (!Array.isArray(plan.cascade.months[mk]) || plan.cascade.months[mk].length === 0) {
-            plan.cascade.months[mk] = list;
-            added += list.length;
-          }
-        });
-        Object.entries(master.weeks).forEach(([wk, list]) => {
-          if (!Array.isArray(plan.cascade.weeks[wk]) || plan.cascade.weeks[wk].length === 0) {
-            plan.cascade.weeks[wk] = list;
-            added += list.length;
-          }
-        });
-        hooks.onMutate();
+        const added = fillMasterCascade(state);
+        if (added > 0) hooks.onMutate();
         render(state);
         alert(added > 0
-          ? `비어있던 2027 분기/월간/주간 계획 ${added}건이 채워졌습니다. (기존 수정 내역은 보존됨)`
-          : "이미 모든 2027 분기/월간/주간 계획이 채워져 있습니다.");
+          ? `비어있던 미래 2027 계획 ${added}건이 채워졌습니다. (동결·기존 수정 내역 보존)`
+          : "보충할 빈 미래 주차가 없습니다.");
       });
     }
 
@@ -2404,6 +2750,10 @@ window.HSPC.PlanController = (function () {
       const pid = parseInt($("plan-node-pillar").value, 10) || 1;
       const pm = PILLAR_META[pid] || PILLAR_META[1];
       const wKey = `${activeM}-${activeW}`;
+      if (lvl === "W" && isWeekLocked(wKey)) {
+        notifyFreezeBlocked();
+        return;
+      }
       if (lvl === "W" && wKey === "2027-02-W4" && pm.id === 1 && /1[7-9]|2[0-6]\s*(년|회|PSAT|언어|자료|상황|기출)/.test(text)) {
         return alert("2027-08W(2/21~27) Hard Guard: 시험 주간에는 신규 PSAT 회차 배정이 금지됩니다.");
       }
@@ -2433,6 +2783,10 @@ window.HSPC.PlanController = (function () {
         plan.cascade.months[activeM].push(node);
       } else {
         const wKey = `${activeM}-${activeW}`;
+      if (lvl === "W" && isWeekLocked(wKey)) {
+        notifyFreezeBlocked();
+        return;
+      }
         plan.cascade.weeks[wKey] = plan.cascade.weeks[wKey] || [];
         plan.cascade.weeks[wKey].push(node);
       }
@@ -2501,7 +2855,8 @@ window.HSPC.PlanController = (function () {
     const plan = state?.plans?.["2027"];
     if (!plan || !plan.cascade || !plan.cascade.weeks) return null;
     const todayStr = window.HSPC.getTodayLocalStr();
-    const wKey = getCurrentPlanWeekKey(todayStr);
+    const wKey = (opts && opts.weekKeyOverride) || getCurrentPlanWeekKey((opts && opts.dateStr) || todayStr);
+    if (isWeekFrozenKey(wKey)) return null;
     if (!Array.isArray(plan.cascade.weeks[wKey])) {
       plan.cascade.weeks[wKey] = [];
     }
@@ -2569,6 +2924,7 @@ window.HSPC.PlanController = (function () {
       };
     }
 
+    if (matched && matched.frozen === true) return null;
     const prevDone = !!matched.done;
     const prevDoneUnits = getTaskDoneUnits(matched);
     const prevDailyLogs = matched.dailyLogs ? JSON.parse(JSON.stringify(matched.dailyLogs)) : null;
@@ -2627,5 +2983,5 @@ window.HSPC.PlanController = (function () {
     if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
   }
 
-  return { init, render, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup };
+  return { init, render, renderHabitsAndMandalart, focusMandalaCell, getAllAnnualEvents, getCurrentPlanWeekKey, applyProgressToCurrentWeek, undoWeekProgress, syncTaskDoneFlag, getTaskDoneUnits, reorderNodeInSource, swapNodeInSiblingGroup, computeWeekUnitKpi, getNodeTier, toggleNodeTier, setFreezeUnlock, isNodeLocked, fillMasterCascade, guardedDeleteWeekNode, setHabitWeekDate: (d) => { habitWeekDateStr = d; } };
 })();

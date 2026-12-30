@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.2";
+  const APP_VERSION = "v10.2.4";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -21,8 +21,12 @@
     approvalKeyFn,
     hasMeaningfulDraftInput,
     hasNonWeightDraftInput,
+    PLAN_FREEZE_CUTOFF,
+    FROZEN_WEEKS_BASE,
+    isFrozenWeekKey,
     migratePlanMasterV11,
     migratePlanMasterV12,
+    migratePlanMasterV13,
     normalizeState,
     getInbodyPairForWeek,
     ensureClosedPastWeeks,
@@ -2028,7 +2032,7 @@
     }
 
     const isDraftToday = appState.activeDraft.date === todayStr;
-    renderDailyRoutineSpectrum(todayStr);
+    renderDailyRoutineSpectrum();
     const isPreMarketToday = !todayClosed && liveInfo && liveInfo.sessionStatus === "PRE_MARKET";
     const isDraftPreMarket = isPreMarketToday && isDraftToday;
     const hasLiveIntradayToday = !todayClosed && Intraday && liveInfo && liveInfo.barCount > 0;
@@ -3420,6 +3424,8 @@
   }
 
   let activeRoutineBlockId = null;
+  let spectrumDateStr = window.HSPC.getTodayLocalStr();
+  let spectrumTimelineRef = [];
   let finFiscalYear = "ALL";
 
   const RS_TRACK_START = 420;
@@ -3664,11 +3670,263 @@
     resolveMoveWithRipple: rsResolveMoveWithRipple
   };
 
-  // v10.0.3 일간 루틴 스펙트럼 자유 타임블록 플래너 (7~24 · 일정/이동 대체 · Ripple/Reorder · 개별 삭제 · reset:true 툼스톤)
+  function normalizeLocalDateStr(dateStr) {
+    const raw = String(dateStr || "").trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    return window.HSPC.getTodayLocalStr();
+  }
+
+  function shiftLocalDateStr(dateStr, deltaDays) {
+    const base = normalizeLocalDateStr(dateStr);
+    if (WeekUtils && typeof WeekUtils.addDaysStr === "function") {
+      return WeekUtils.addDaysStr(base, deltaDays);
+    }
+    const dt = new Date(`${base}T09:00:00`);
+    dt.setDate(dt.getDate() + deltaDays);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  }
+
+  function resolveHabitMeta(idOrKey) {
+    const key = String(idOrKey || "").trim();
+    const defs = Array.isArray(window.HSPC.HABIT_TRACKER_DEFS) ? window.HSPC.HABIT_TRACKER_DEFS : [];
+    const blocks = (Calendar && Array.isArray(Calendar.ROUTINE_BLOCKS)) ? Calendar.ROUTINE_BLOCKS : [];
+    let habitDef = defs.find((d) => d && (d.id === key || (d.routineKey && d.routineKey === key))) || null;
+    let blockItem = null;
+    for (let i = 0; i < blocks.length && !blockItem; i++) {
+      const items = Array.isArray(blocks[i].items) ? blocks[i].items : [];
+      blockItem = items.find((it) => it && (it.id === key || (it.habitId && it.habitId === key))) || null;
+    }
+    if (!habitDef && blockItem && blockItem.habitId) {
+      habitDef = defs.find((d) => d && d.id === blockItem.habitId) || null;
+    }
+    const routineKey = (habitDef && habitDef.routineKey)
+      ? habitDef.routineKey
+      : (blockItem ? blockItem.id : (key || null));
+    const mandalaId = (habitDef && habitDef.mandalaId)
+      ? habitDef.mandalaId
+      : (blockItem && blockItem.mandalaId ? blockItem.mandalaId : null);
+    return { routineKey, habitDef, blockItem, mandalaId };
+  }
+
+  function recomputeWeeklyHabitMirror(targetState, dateStr, habitDef) {
+    if (!habitDef || !habitDef.id || !habitDef.routineKey) return;
+    if (!targetState.plans || !targetState.plans["2027"]) return;
+    if (!PlanController || typeof PlanController.getCurrentPlanWeekKey !== "function") return;
+    if (!WeekUtils || typeof WeekUtils.getWeekMetaForDate !== "function" || typeof WeekUtils.getDatesInWeek !== "function") return;
+    const meta = WeekUtils.getWeekMetaForDate(dateStr);
+    const dates = WeekUtils.getDatesInWeek(meta.startDate);
+    const wk = PlanController.getCurrentPlanWeekKey(dateStr);
+    const rc = targetState.routineChecks || {};
+    const offMap = targetState.offDays || {};
+    let doneCnt = 0;
+    dates.forEach((d) => {
+      const dayObj = rc[d];
+      if (dayObj && Object.prototype.hasOwnProperty.call(dayObj, habitDef.routineKey)) {
+        if (dayObj[habitDef.routineKey] && dayObj[habitDef.routineKey].done) doneCnt += 1;
+      } else if (habitDef.routineKey === "hb-off" && offMap[d] && offMap[d].enabled) {
+        doneCnt += 1;
+      }
+    });
+    const p27 = targetState.plans["2027"];
+    p27.habitLogs = p27.habitLogs || {};
+    p27.habitLogs[wk] = p27.habitLogs[wk] || {};
+    if (habitDef.freq === "weekly_once") {
+      p27.habitLogs[wk][habitDef.id] = doneCnt > 0;
+    } else {
+      const maxC = Number(habitDef.maxCount) || 7;
+      p27.habitLogs[wk][habitDef.id] = Math.max(0, Math.min(maxC, doneCnt));
+    }
+  }
+
+  function toggleHabitCheck(idOrKey, dateStr, forcedVal, opts) {
+    const options = opts && typeof opts === "object" ? opts : {};
+    const targetState = options.stateOverride || appState;
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const dStr = normalizeLocalDateStr(dateStr || spectrumDateStr || todayStr);
+    if (dStr > todayStr) return { ok: false, reason: "future", dateStr: dStr };
+
+    const meta = resolveHabitMeta(idOrKey);
+    if (meta.habitDef && meta.habitDef.mode === "auto") {
+      return { ok: false, reason: "auto", habitId: meta.habitDef.id };
+    }
+    if (!meta.routineKey) return { ok: false, reason: "unknown" };
+
+    targetState.routineChecks = targetState.routineChecks || {};
+    targetState.routineChecks[dStr] = targetState.routineChecks[dStr] || {};
+    const hasExplicit = Object.prototype.hasOwnProperty.call(targetState.routineChecks[dStr], meta.routineKey);
+    const prevDone = hasExplicit
+      ? Boolean(targetState.routineChecks[dStr][meta.routineKey] && targetState.routineChecks[dStr][meta.routineKey].done)
+      : (meta.routineKey === "hb-off" ? Boolean(targetState.offDays && targetState.offDays[dStr] && targetState.offDays[dStr].enabled) : false);
+    const nextDone = typeof forcedVal === "boolean" ? forcedVal : !prevDone;
+
+    targetState.routineChecks[dStr][meta.routineKey] = { done: nextDone, updatedAt: Date.now() };
+    if (meta.routineKey === "hb-off") {
+      targetState.offDays = targetState.offDays || {};
+      targetState.offDays[dStr] = { enabled: nextDone, updatedAt: Date.now() };
+    }
+    if (meta.routineKey === "bed_media" && nextDone !== prevDone) {
+      targetState.mediaMeta = targetState.mediaMeta || {};
+      targetState.mediaMeta.investedMin = Math.max(0, Number(targetState.mediaMeta.investedMin || 0) + (nextDone ? 30 : -30));
+    }
+    recomputeWeeklyHabitMirror(targetState, dStr, meta.habitDef);
+
+    if (!options.skipSave && targetState === appState) {
+      saveState(["settings", "plans"]);
+    }
+    if (!options.skipRender && targetState === appState) {
+      renderDailyRoutineSpectrum();
+      if (PlanController) {
+        if ($("view-plan")?.classList.contains("active")) {
+          PlanController.render(appState);
+        } else if (typeof PlanController.renderHabitsAndMandalart === "function") {
+          PlanController.renderHabitsAndMandalart(appState);
+        }
+      }
+    }
+    return {
+      ok: true,
+      dateStr: dStr,
+      routineKey: meta.routineKey,
+      habitId: meta.habitDef ? meta.habitDef.id : null,
+      mandalaId: meta.mandalaId || null,
+      done: nextDone,
+      prevDone
+    };
+  }
+
+  function jumpToMandalaCell(cellId) {
+    if (!cellId) return;
+    switchView("view-plan");
+    if (PlanController && typeof PlanController.focusMandalaCell === "function") {
+      PlanController.focusMandalaCell(cellId, appState);
+    }
+  }
+
+  window.HSPC.toggleHabitCheck = toggleHabitCheck;
+  window.HSPC.jumpToMandalaCell = jumpToMandalaCell;
+
+  function ensureSpectrumDelegation(mount) {
+    if (!mount || mount._rsDelegated) return;
+    mount._rsDelegated = true;
+
+    mount.addEventListener("change", (e) => {
+      const target = e.target;
+      if (!target || !target.closest) return;
+      const chk = target.closest("input[data-rs-chk]");
+      if (chk) {
+        toggleHabitCheck(chk.dataset.rsChk, chk.dataset.rsDate || spectrumDateStr, !!chk.checked);
+        return;
+      }
+      const picker = target.closest("#rs-date-picker");
+      if (picker) {
+        const todayStr = window.HSPC.getTodayLocalStr();
+        const minDateStr = shiftLocalDateStr(todayStr, -90);
+        let picked = normalizeLocalDateStr(picker.value || todayStr);
+        if (picked > todayStr) picked = todayStr;
+        if (picked < minDateStr) picked = minDateStr;
+        spectrumDateStr = picked;
+        activeRoutineBlockId = null;
+        renderDailyRoutineSpectrum(spectrumDateStr);
+      }
+    });
+
+    mount.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!target || !target.closest) return;
+
+      const mandalaBtn = target.closest("[data-mandala-jump]");
+      if (mandalaBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToMandalaCell(mandalaBtn.dataset.mandalaJump);
+        return;
+      }
+
+      const todayStr = window.HSPC.getTodayLocalStr();
+      const minDateStr = shiftLocalDateStr(todayStr, -90);
+
+      if (target.closest("[data-rs-date-prev]")) {
+        const prev = shiftLocalDateStr(spectrumDateStr, -1);
+        spectrumDateStr = prev < minDateStr ? minDateStr : prev;
+        activeRoutineBlockId = null;
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("[data-rs-date-next]")) {
+        if (spectrumDateStr >= todayStr) return;
+        const next = shiftLocalDateStr(spectrumDateStr, 1);
+        spectrumDateStr = next > todayStr ? todayStr : next;
+        activeRoutineBlockId = null;
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("[data-rs-date-today]")) {
+        spectrumDateStr = todayStr;
+        activeRoutineBlockId = null;
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("#btn-rs-reset")) {
+        appState.routineLayouts = appState.routineLayouts || {};
+        appState.routineLayouts[spectrumDateStr] = { blocks: null, reset: true, updatedAt: Date.now() };
+        activeRoutineBlockId = null;
+        saveState(["settings"]);
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("#btn-rs-delete")) {
+        const selBlk = spectrumTimelineRef.find((b) => !b.locked && b.id === activeRoutineBlockId) || null;
+        if (!selBlk) return;
+        const remaining = spectrumTimelineRef
+          .filter((b) => !b.locked && b.id !== selBlk.id)
+          .map((b) => ({
+            id: b.id,
+            baseId: b.baseId || b.id,
+            startMin: b.startMin,
+            endMin: b.endMin,
+            label: b.label,
+            kind: b.kind,
+            drift: b.drift
+          }))
+          .sort((a, b) => a.startMin - b.startMin);
+        appState.routineLayouts = appState.routineLayouts || {};
+        appState.routineLayouts[spectrumDateStr] = { blocks: remaining, reset: false, updatedAt: Date.now() };
+        activeRoutineBlockId = null;
+        saveState(["settings"]);
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("#btn-rs-close")) {
+        activeRoutineBlockId = null;
+        renderDailyRoutineSpectrum(spectrumDateStr);
+        return;
+      }
+      if (target.closest("[data-rs-locked]")) {
+        const dt = new Date(`${spectrumDateStr}T09:00:00`);
+        calYear = dt.getFullYear();
+        calMonth = dt.getMonth() + 1;
+        calSelectedDate = spectrumDateStr;
+        switchView("view-calendar");
+        renderCalendar();
+      }
+    });
+  }
+
+  // v10.2.1 일간 루틴 스펙트럼 자유 타임블록 플래너 (과거일 소급 체크 · 루트 이벤트 위임 · 만다라트 배지)
   function renderDailyRoutineSpectrum(dateStr) {
     const mount = $("daily-routine-spectrum");
     if (!mount || !Calendar || !Array.isArray(Calendar.ROUTINE_BLOCKS)) return;
-    const dStr = dateStr || window.HSPC.getTodayLocalStr();
+    ensureSpectrumDelegation(mount);
+    const todayStr = window.HSPC.getTodayLocalStr();
+    const minDateStr = shiftLocalDateStr(todayStr, -90);
+    if (typeof dateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+      spectrumDateStr = dateStr.trim();
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(spectrumDateStr)) spectrumDateStr = todayStr;
+    if (spectrumDateStr > todayStr) spectrumDateStr = todayStr;
+    const dStr = spectrumDateStr;
+    const isToday = dStr === todayStr;
+    const isPast = dStr < todayStr;
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
     const isOff = Boolean(appState.offDays && appState.offDays[dStr] && appState.offDays[dStr].enabled);
@@ -3679,6 +3937,7 @@
     const timeline = Calendar.buildEffectiveDayTimeline
       ? Calendar.buildEffectiveDayTimeline(dStr, appState)
       : Calendar.ROUTINE_BLOCKS.map((b) => Object.assign({}, b, { baseId: b.id, locked: false }));
+    spectrumTimelineRef = timeline;
 
     const gridLinesHtml = [];
     for (let h = 8; h <= 23; h++) {
@@ -3696,7 +3955,7 @@
     const barsHtml = timeline.map((blk) => {
       const leftPct = ((blk.startMin - RS_TRACK_START) / RS_TRACK_SPAN) * 100;
       const widthPct = ((blk.endMin - blk.startMin) / RS_TRACK_SPAN) * 100;
-      const isActive = nowMins >= blk.startMin && nowMins < blk.endMin;
+      const isActive = isToday && nowMins >= blk.startMin && nowMins < blk.endMin;
       const rangeTitle = `${blk.label} (${rsFmtHHMM(blk.startMin)}~${rsFmtHHMM(blk.endMin)})`;
       if (blk.locked) {
         return `<button type="button" class="rs-seg rs-${blk.kind} is-locked ${isActive ? "is-now" : ""}" style="left:${leftPct.toFixed(4)}%;width:${widthPct.toFixed(4)}%;" data-rs-locked="${escapeHtmlSafe(blk.eventId || "")}" title="${escapeHtmlSafe(rangeTitle)}"><span class="rs-lbl">${escapeHtmlSafe(blk.label)}</span></button>`;
@@ -3709,7 +3968,7 @@
       return `<div role="button" tabindex="0" class="rs-seg rs-${blk.kind} ${isActive ? "is-now" : ""} ${isSel ? "is-sel" : ""} ${isComplete ? "is-done" : ""}" style="left:${leftPct.toFixed(4)}%;width:${widthPct.toFixed(4)}%;" data-rs-block="${escapeHtmlSafe(blk.id)}" title="${escapeHtmlSafe(rangeTitle)}"><span class="rs-handle rs-handle-l" data-rs-resize="l"></span><span class="rs-lbl">${escapeHtmlSafe(blk.label)}</span><span class="rs-handle rs-handle-r" data-rs-resize="r"></span></div>`;
     }).join("");
 
-    const nowMarker = nowMins >= RS_TRACK_START && nowMins <= RS_TRACK_END
+    const nowMarker = isToday && nowMins >= RS_TRACK_START && nowMins <= RS_TRACK_END
       ? `<div class="rs-now-pin" style="left:${(((nowMins - RS_TRACK_START) / RS_TRACK_SPAN) * 100).toFixed(4)}%;"></div>`
       : "";
 
@@ -3718,7 +3977,7 @@
     const popHtml = selBlk ? `
       <div class="rs-popover">
         <div class="rs-pop-head">
-          <strong>${escapeHtmlSafe(selBlk.label)} (${rsFmtHHMM(selBlk.startMin)}~${rsFmtHHMM(selBlk.endMin)})</strong>
+          <strong>${escapeHtmlSafe(selBlk.label)} (${rsFmtHHMM(selBlk.startMin)}~${rsFmtHHMM(selBlk.endMin)})${isPast ? ` · ${escapeHtmlSafe(dStr.slice(5))}` : ""}</strong>
           <div class="rs-pop-actions">
             <button type="button" class="pt-mini-btn btn-danger-ghost" id="btn-rs-delete">삭제</button>
             <button type="button" class="pt-mini-btn" id="btn-rs-close">닫기</button>
@@ -3727,16 +3986,28 @@
         ${selItems.length > 0 ? `<div class="rs-pop-list">
           ${selItems.map((it) => {
             const checked = Boolean(rcDay[it.id] && rcDay[it.id].done);
-            return `<label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${it.id}" data-rs-habit="${it.habitId || ""}" /><span>${escapeHtmlSafe(it.label)}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>`;
+            const mId = it.mandalaId || "";
+            const mBadge = mId
+              ? `<button type="button" class="mandala-link-badge" data-mandala-jump="${escapeHtmlSafe(mId)}" title="만다라트 ${escapeHtmlSafe(mId.toUpperCase())} 셀로 이동">${escapeHtmlSafe(mId.toUpperCase())}</button>`
+              : "";
+            return `<div class="rs-chk-item"><label class="rs-chk-row ${it.optional ? "is-opt" : ""}"><input type="checkbox" ${checked ? "checked" : ""} data-rs-chk="${escapeHtmlSafe(it.id)}" data-rs-habit="${escapeHtmlSafe(it.habitId || "")}" data-rs-date="${escapeHtmlSafe(dStr)}" /><span>${escapeHtmlSafe(it.label)}</span>${it.optional ? `<em class="badge badge-neutral" style="font-size:10px;">선택</em>` : ""}</label>${mBadge}</div>`;
           }).join("")}
         </div>` : ""}
       </div>` : "";
 
     mount.innerHTML = `
       <div class="rs-head">
-        <strong>일간 루틴 스펙트럼</strong>
+        <div class="rs-head-title-wrap">
+          <strong>일간 루틴 스펙트럼</strong>
+          ${isExam ? `<span class="badge badge-warn">시험일</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : isPast ? `<span class="badge badge-warn">소급</span>` : ""}
+        </div>
         <div class="rs-head-actions">
-          ${isExam ? `<span class="badge badge-warn">시험일</span>` : isOff ? `<span class="badge badge-info">Off-day</span>` : ""}
+          <div class="rs-date-nav" role="group" aria-label="스펙트럼 날짜 선택">
+            <button type="button" class="pt-mini-btn rs-date-btn" data-rs-date-prev="1" title="이전일" ${dStr <= minDateStr ? "disabled" : ""}>‹ 이전일</button>
+            <input type="date" id="rs-date-picker" class="rs-date-input tabular" min="${escapeHtmlSafe(minDateStr)}" max="${escapeHtmlSafe(todayStr)}" value="${escapeHtmlSafe(dStr)}" aria-label="스펙트럼 대상 일자" />
+            <button type="button" class="pt-mini-btn rs-date-btn" data-rs-date-next="1" title="다음일" ${isToday ? "disabled" : ""}>다음일 ›</button>
+            <button type="button" class="pt-mini-btn rs-date-btn ${isToday ? "is-active" : ""}" data-rs-date-today="1" ${isToday ? "disabled" : ""}>오늘</button>
+          </div>
           ${isCustomLayout ? `<button type="button" class="pt-mini-btn" id="btn-rs-reset">기본값</button>` : ""}
         </div>
       </div>
@@ -3745,52 +4016,6 @@
       </div>
       <div class="rs-scale tabular">${scaleTicksHtml.join("")}</div>
       ${popHtml}`;
-
-    // [기본값] 클릭 시 reset: true 툼스톤 유지 (멀티디바이스 병합 시 이전 레이아웃 부활 차단)
-    const resetBtn = $("btn-rs-reset");
-    if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        appState.routineLayouts = appState.routineLayouts || {};
-        appState.routineLayouts[dStr] = { blocks: null, reset: true, updatedAt: Date.now() };
-        activeRoutineBlockId = null;
-        saveState(["settings"]);
-        renderDailyRoutineSpectrum(dStr);
-      });
-    }
-
-    const delBtn = $("btn-rs-delete");
-    if (delBtn && selBlk) {
-      delBtn.addEventListener("click", () => {
-        const remaining = timeline
-          .filter((b) => !b.locked && b.id !== selBlk.id)
-          .map((b) => ({
-            id: b.id,
-            baseId: b.baseId || b.id,
-            startMin: b.startMin,
-            endMin: b.endMin,
-            label: b.label,
-            kind: b.kind,
-            drift: b.drift
-          }))
-          .sort((a, b) => a.startMin - b.startMin);
-        appState.routineLayouts = appState.routineLayouts || {};
-        appState.routineLayouts[dStr] = { blocks: remaining, reset: false, updatedAt: Date.now() };
-        activeRoutineBlockId = null;
-        saveState(["settings"]);
-        renderDailyRoutineSpectrum(dStr);
-      });
-    }
-
-    mount.querySelectorAll("[data-rs-locked]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const dt = new Date(`${dStr}T09:00:00`);
-        calYear = dt.getFullYear();
-        calMonth = dt.getMonth() + 1;
-        calSelectedDate = dStr;
-        switchView("view-calendar");
-        renderCalendar();
-      });
-    });
 
     const trackWrap = mount.querySelector(".rs-track-wrap");
     const trackEl = mount.querySelector(".rs-track");
@@ -3964,33 +4189,6 @@
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onCancel);
-      });
-    });
-
-    const closeBtn = $("btn-rs-close");
-    if (closeBtn) closeBtn.addEventListener("click", () => { activeRoutineBlockId = null; renderDailyRoutineSpectrum(dStr); });
-    mount.querySelectorAll("[data-rs-chk]").forEach((chk) => {
-      chk.addEventListener("change", () => {
-        const iid = chk.dataset.rsChk;
-        const hid = chk.dataset.rsHabit;
-        appState.routineChecks = appState.routineChecks || {};
-        appState.routineChecks[dStr] = appState.routineChecks[dStr] || {};
-        appState.routineChecks[dStr][iid] = { done: !!chk.checked, updatedAt: Date.now() };
-        // 습관 트래커 1:1 연동 (취침 [미디어] 선택 체크 시 +30m 누적)
-        if (hid && appState.plans && appState.plans["2027"] && PlanController && PlanController.getCurrentPlanWeekKey) {
-          const wk = PlanController.getCurrentPlanWeekKey(dStr);
-          const p27 = appState.plans["2027"];
-          p27.habitLogs = p27.habitLogs || {};
-          p27.habitLogs[wk] = p27.habitLogs[wk] || {};
-          const prev = Number(p27.habitLogs[wk][hid] || 0);
-          p27.habitLogs[wk][hid] = Math.max(0, Math.min(7, prev + (chk.checked ? 1 : -1)));
-        }
-        if (iid === "bed_media" && chk.checked) {
-          appState.mediaMeta = appState.mediaMeta || {};
-          appState.mediaMeta.investedMin = Number(appState.mediaMeta.investedMin || 0) + 30;
-        }
-        saveState(["settings", "plans"]);
-        renderDailyRoutineSpectrum(dStr);
       });
     });
   }
@@ -6014,7 +6212,7 @@
       });
     }
 
-    // v10.0 설정: 사전 백업 복원/다운로드, 에이전트 칼럼 주입, 자가진단 실행
+    // v10.0 설정: 사전 백업 복원/다운로드, 자가진단 실행
     renderStorageGauge();
     if ($("btn-backup-pre-v10-dl")) {
       $("btn-backup-pre-v10-dl").addEventListener("click", () => {
@@ -6038,25 +6236,6 @@
         saveState(SECTION_KEYS);
         renderAll();
         alert("v10.0 사전 백업을 복원했습니다.");
-      });
-    }
-    if ($("btn-inject-agent-col")) {
-      $("btn-inject-agent-col").addEventListener("click", () => {
-        const msgEl = $("agent-col-json-msg");
-        try {
-          const obj = JSON.parse(($("agent-col-json-input")?.value || "").trim());
-          if (!obj || !obj.headline) throw new Error("headline 필드 필수");
-          appState.agentColumns = Array.isArray(appState.agentColumns) ? appState.agentColumns : [];
-          const col = Object.assign({ id: `col-${Date.now()}`, date: window.HSPC.getTodayLocalStr(), category: "column", author: "에이전트", impact: "neutral", highlights: [] }, obj);
-          appState.agentColumns.unshift(col);
-          appState.agentColumns = appState.agentColumns.slice(0, 60);
-          saveState("news");
-          if (msgEl) msgEl.textContent = `등록 완료: ${col.headline}`;
-          $("agent-col-json-input").value = "";
-          if ($("view-news")?.classList.contains("active")) renderNewsView();
-        } catch (err) {
-          if (msgEl) msgEl.textContent = `오류: ${err.message}`;
-        }
       });
     }
     if ($("btn-run-smoke-v10")) {
@@ -6327,7 +6506,12 @@
     getMediaStatusSummary,
     renderPublishedReportsIrView,
     buildBrokerReportText,
-    buildBioTwinLayer1CardHtml
+    buildBioTwinLayer1CardHtml,
+    toggleHabitCheck,
+    jumpToMandalaCell,
+    getSpectrumDate: () => spectrumDateStr,
+    setSpectrumDate: (d) => { spectrumDateStr = normalizeLocalDateStr(d); },
+    renderDailyRoutineSpectrum
   };
 
   // v9.8: APP_VERSION 단일 상수 배지 연동 + 삭제된 인앱 비서 채팅 잔여 키 1회 정리

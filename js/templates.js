@@ -53,7 +53,7 @@ window.HSPC.Templates = (function () {
       }
       if (an.key === "infra") {
         return `  ${idx + 1}) 경영지원 부문: 총 수면 ${formatDurationKo(a.infra.totalSleepMinutes)}, 규칙성 ${a.infra.regularityScore || 0}점.${
-          divEval.infraShock ? " (4시간 미만 수면 쇼크로 장전 하방 압력 반영)" : ""
+          divisionEval.infraShock ? " (4시간 미만 수면 쇼크로 장전 하방 압력 반영)" : ""
         }`;
       }
       return `  ${idx + 1}) 미디어 부문: ${a.media.workSummary || "보류"}`;

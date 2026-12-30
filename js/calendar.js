@@ -29,19 +29,19 @@ window.HSPC.Calendar = (function () {
 
   const ROUTINE_BLOCKS = [
     { id: "wake", startMin: 420, endMin: 480, label: "기상", kind: "routine", drift: "off", items: [
-      { id: "wake_bed", label: "침대 정리 및 방향제", optional: false, habitId: null },
-      { id: "supp_am", label: "아르기닌+유산균+물 300ml", optional: false, habitId: "hb-supp-am" },
-      { id: "wake_weigh", label: "체중 측정", optional: false, habitId: "hb-weigh" },
-      { id: "wake_data", label: "데이터 입력 (체중·수면시간·전일 주식 변동)", optional: false, habitId: "hb-stock" },
-      { id: "wake_body", label: "바디 체크", optional: false, habitId: null },
-      { id: "wake_shower", label: "샤워", optional: false, habitId: null },
-      { id: "wake_smoothie", label: "프로틴 스무디", optional: false, habitId: "hb-prot" }
+      { id: "wake_bed", label: "침대 정리 및 방향제", optional: false, habitId: null, mandalaId: "p5-0" },
+      { id: "supp_am", label: "아르기닌+유산균+물 300ml", optional: false, habitId: "hb-supp-am", mandalaId: "p3-7" },
+      { id: "wake_weigh", label: "체중 측정", optional: false, habitId: "hb-weigh", mandalaId: "p4-0" },
+      { id: "wake_data", label: "데이터 입력 (체중·수면시간·전일 주식 변동)", optional: false, habitId: "hb-stock", mandalaId: "p6-2" },
+      { id: "wake_body", label: "바디 체크", optional: false, habitId: null, mandalaId: "p4-2" },
+      { id: "wake_shower", label: "샤워", optional: false, habitId: null, mandalaId: "p5-0" },
+      { id: "wake_smoothie", label: "프로틴 스무디", optional: false, habitId: null, mandalaId: "p4-6" }
     ]},
     { id: "s1", startMin: 480, endMin: 600, label: "공부1", kind: "study", drift: "on", items: [] },
     { id: "brk", startMin: 600, endMin: 660, label: "아침", kind: "meal", drift: "pause", items: [
-      { id: "brk_meal", label: "아침", optional: false, habitId: null },
-      { id: "supp_brk", label: "비타민+실리마린+오메가3", optional: false, habitId: "hb-supp-brk" },
-      { id: "brk_brush", label: "양치질", optional: false, habitId: null }
+      { id: "brk_meal", label: "아침", optional: false, habitId: null, mandalaId: "p4-5" },
+      { id: "supp_brk", label: "비타민+실리마린+오메가3", optional: false, habitId: "hb-supp-brk", mandalaId: "p3-7" },
+      { id: "brk_brush", label: "양치질", optional: false, habitId: null, mandalaId: "p5-1" }
     ]},
     { id: "s2", startMin: 660, endMin: 780, label: "공부2", kind: "study", drift: "on", items: [] },
     { id: "snk1", startMin: 780, endMin: 810, label: "간식", kind: "meal", drift: "pause", items: [] },
@@ -49,22 +49,22 @@ window.HSPC.Calendar = (function () {
     { id: "snk2", startMin: 930, endMin: 960, label: "간식", kind: "meal", drift: "pause", items: [] },
     { id: "s4", startMin: 960, endMin: 1050, label: "공부4", kind: "study", drift: "on", items: [] },
     { id: "din", startMin: 1050, endMin: 1110, label: "저녁", kind: "meal", drift: "pause", items: [
-      { id: "din_meal", label: "저녁", optional: false, habitId: null },
-      { id: "din_brush", label: "양치질", optional: false, habitId: null }
+      { id: "din_meal", label: "저녁", optional: false, habitId: null, mandalaId: "p4-6" },
+      { id: "din_brush", label: "양치질", optional: false, habitId: null, mandalaId: "p5-1" }
     ]},
     { id: "s5", startMin: 1110, endMin: 1200, label: "공부5", kind: "study", drift: "on", items: [] },
     { id: "wo", startMin: 1200, endMin: 1320, label: "운동+샤워", kind: "workout", drift: "off", items: [
-      { id: "wo_ex", label: "운동", optional: false, habitId: null },
-      { id: "wo_shower", label: "샤워", optional: false, habitId: null }
+      { id: "wo_ex", label: "운동", optional: false, habitId: null, mandalaId: "p3-3" },
+      { id: "wo_shower", label: "샤워", optional: false, habitId: null, mandalaId: "p3-7" }
     ]},
     { id: "bed", startMin: 1320, endMin: 1440, label: "취침", kind: "routine", drift: "off", items: [
-      { id: "bed_pocari", label: "[포카리]", optional: true, habitId: null },
-      { id: "supp_pm", label: "크레아틴", optional: false, habitId: "hb-supp-pm" },
-      { id: "bed_commit", label: "데이터 입력 실적 확정", optional: false, habitId: null },
-      { id: "bed_brush", label: "양치질", optional: false, habitId: null },
-      { id: "bed_plan", label: "계획 및 패치사항 정리", optional: false, habitId: null },
-      { id: "bed_media", label: "[미디어]", optional: true, habitId: "hb-media" },
-      { id: "bed_read", label: "[독서]", optional: true, habitId: null }
+      { id: "bed_pocari", label: "[포카리]", optional: true, habitId: null, mandalaId: "p4-5" },
+      { id: "supp_pm", label: "크레아틴", optional: false, habitId: "hb-supp-pm", mandalaId: "p3-7" },
+      { id: "bed_commit", label: "데이터 입력 실적 확정", optional: false, habitId: null, mandalaId: "p8-1" },
+      { id: "bed_brush", label: "양치질", optional: false, habitId: null, mandalaId: "p5-1" },
+      { id: "bed_plan", label: "계획 및 패치사항 정리", optional: false, habitId: null, mandalaId: "p8-0" },
+      { id: "bed_media", label: "[미디어]", optional: true, habitId: "hb-media", mandalaId: "p7-7" },
+      { id: "bed_read", label: "[독서]", optional: true, habitId: null, mandalaId: "p8-7" }
     ]}
   ];
 

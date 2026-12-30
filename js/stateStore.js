@@ -10,6 +10,11 @@ window.HSPC = window.HSPC || {};
 
 (function () {
   const LOCAL_SCHEMA_VERSION = 10;
+  const PLAN_FREEZE_CUTOFF = "2026-12-30";
+  const FROZEN_WEEKS_BASE = Object.freeze(["2026-12-W51", "2026-12-W52"]);
+  const PLAN_V13_VERSION = 13;
+  const W53_CONTAMINATION_IDS = Object.freeze(["w2653-r2a1", "w2653-pre"]);
+  const W53_PRE_CUTOFF_DAYS = Object.freeze(["일", "월", "화", "수"]);
   const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
   const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
   const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
@@ -353,13 +358,78 @@ window.HSPC = window.HSPC || {};
     return p27;
   }
 
+  function isFrozenWeekKey(wKey) {
+    const k = String(wKey || "");
+    if (!k) return false;
+    if (FROZEN_WEEKS_BASE.includes(k)) return true;
+    const meta = window.HSPC && window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[k];
+    if (meta && meta.endDate && String(meta.endDate) <= PLAN_FREEZE_CUTOFF) return true;
+    return false;
+  }
+
+  function isFutureWeekAfterCutoff(wKey) {
+    const k = String(wKey || "");
+    if (!k || isFrozenWeekKey(k)) return false;
+    const meta = window.HSPC && window.HSPC.WEEK_META_2027 && window.HSPC.WEEK_META_2027[k];
+    if (meta && meta.startDate) return String(meta.startDate) > PLAN_FREEZE_CUTOFF;
+    return k > "2026-12-W53";
+  }
+
+  function hasAnyDailyLog(item) {
+    return Boolean(
+      item &&
+      item.dailyLogs &&
+      typeof item.dailyLogs === "object" &&
+      Object.values(item.dailyLogs).some((v) => Number(v) > 0)
+    );
+  }
+
+  function hasW53PreCutoffProgress(item) {
+    if (!item || typeof item !== "object") return false;
+    if (item.frozen === true || Boolean(item.done) || Number(item.doneUnits || 0) > 0) return true;
+    if (item.dailyLogs && typeof item.dailyLogs === "object") {
+      return Object.entries(item.dailyLogs).some(([k, v]) => {
+        if (!(Number(v) > 0)) return false;
+        if (W53_PRE_CUTOFF_DAYS.includes(k)) return true;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k <= PLAN_FREEZE_CUTOFF) return true;
+        return false;
+      });
+    }
+    return false;
+  }
+
+  function ensurePlanFreezeLayer(p27) {
+    if (!p27 || typeof p27 !== "object") return p27;
+    p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    p27.cascade.quarters = p27.cascade.quarters || { Q1: [], Q2: [], Q3: [], Q4: [] };
+    p27.cascade.months = p27.cascade.months || {};
+    p27.cascade.weeks = p27.cascade.weeks || {};
+    p27.frozenWeeks = (p27.frozenWeeks && typeof p27.frozenWeeks === "object") ? p27.frozenWeeks : {};
+    p27.freezeCutoff = PLAN_FREEZE_CUTOFF;
+
+    const candidateKeys = new Set([
+      ...FROZEN_WEEKS_BASE,
+      ...Object.keys(p27.frozenWeeks),
+      ...Object.keys(p27.cascade.weeks).filter((wk) => isFrozenWeekKey(wk))
+    ]);
+    candidateKeys.forEach((wk) => {
+      if (!isFrozenWeekKey(wk)) return;
+      if (Array.isArray(p27.frozenWeeks[wk])) {
+        p27.cascade.weeks[wk] = JSON.parse(JSON.stringify(p27.frozenWeeks[wk]));
+      } else if (Array.isArray(p27.cascade.weeks[wk])) {
+        p27.frozenWeeks[wk] = JSON.parse(JSON.stringify(p27.cascade.weeks[wk]));
+      }
+    });
+    return p27;
+  }
+
   // v10.2: v11 -> v12 비파괴 마이그레이션 (사용자 실기입 estPages·done:true·헌법 제3편 304단위 100% 보존)
   function migratePlanMasterV12(p27) {
     if (!p27 || typeof p27 !== "object" || !window.HSPC.create2027MasterCascade) return p27;
     if ((Number(p27.planMasterVersion) || 0) < 11) {
       migratePlanMasterV11(p27);
     }
-    const targetVer = window.HSPC.PLAN_MASTER_VERSION || 12;
+    const targetVer = 12;
     const splitMap = window.HSPC.PLAN_V11_SPLIT_IR_MAP || {};
     const nextCascade = window.HSPC.create2027MasterCascade();
     const prevCascade = p27.cascade || { quarters: {}, months: {}, weeks: {} };
@@ -519,6 +589,165 @@ window.HSPC = window.HSPC || {};
 
     p27.cascade = nextCascade;
     p27.planMasterVersion = targetVer;
+    return p27;
+  }
+
+  // v10.2.2 (Plan-A): Diff-Only 미래 주차 업서트 + <= 2026-12-30 영구 동결 + 53W 오염 2건 정밀 적출
+  function migratePlanMasterV13(p27) {
+    if (!p27 || typeof p27 !== "object") return p27;
+    p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    p27.cascade.quarters = p27.cascade.quarters || { Q1: [], Q2: [], Q3: [], Q4: [] };
+    p27.cascade.months = p27.cascade.months || {};
+    p27.cascade.weeks = p27.cascade.weeks || {};
+
+    ensurePlanFreezeLayer(p27);
+
+    // 1) 53W 오염 2건(w2653-r2a1, w2653-pre) 정밀 적출 + 진행/완료 항목 frozen: true 스냅샷 고정
+    const w53 = p27.cascade.weeks["2026-12-W53"];
+    if (Array.isArray(w53)) {
+      const cleaned = [];
+      w53.forEach((it) => {
+        if (!it || typeof it !== "object") return;
+        const isContam = W53_CONTAMINATION_IDS.includes(String(it.id || ""));
+        const isProtected = it.frozen === true || Boolean(it.done) || Number(it.doneUnits || 0) > 0 || Boolean(it.isCustom) || hasAnyDailyLog(it);
+        if (isContam && !isProtected) return;
+        if (hasW53PreCutoffProgress(it)) it.frozen = true;
+        cleaned.push(it);
+      });
+      p27.cascade.weeks["2026-12-W53"] = cleaned;
+    }
+
+    // 2) 기존 사용자 제3편(3.1~3.5) 보유 섹션 수집 (미래 주차 중복 삽입 차단)
+    const part3Re = /^3\.([1-5])\s/;
+    const isPart3Card = (it) => it && Number(it.pillarId) === 1 && part3Re.test(String(it.text || "").trim());
+    const userPart3Secs = new Set();
+    Object.values(p27.cascade.weeks || {}).forEach((arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach((it) => {
+        if (!isPart3Card(it)) return;
+        const m = String(it.text || "").trim().match(part3Re);
+        if (m) userPart3Secs.add(`3.${m[1]}`);
+      });
+    });
+
+    // 3) 전체 cascade 교체 금지 — 미래 시드 id 기준 Diff-Only 업서트
+    const stripNonRnd = (it) => {
+      if (it && it.div && it.div !== "rnd" && Object.prototype.hasOwnProperty.call(it, "estPages")) {
+        delete it.estPages;
+      }
+      return it;
+    };
+    const seedCascade = typeof window.HSPC.create2027MasterCascade === "function"
+      ? window.HSPC.create2027MasterCascade()
+      : null;
+
+    if (seedCascade) {
+      Object.entries(seedCascade.quarters || {}).forEach(([qk, seedArr]) => {
+        if (!Array.isArray(seedArr)) return;
+        if (!Array.isArray(p27.cascade.quarters[qk])) {
+          p27.cascade.quarters[qk] = seedArr.map((s) => stripNonRnd(JSON.parse(JSON.stringify(s))));
+          return;
+        }
+        const curArr = p27.cascade.quarters[qk];
+        const existingIds = new Set(curArr.map((x) => x && x.id).filter(Boolean));
+        const hasLegacyQ1Fin = qk === "Q1" && curArr.some((x) => x && x.id === "q1-7" && Number(x.pillarId) === 6);
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          if (sItem.id === "q1-fin" && hasLegacyQ1Fin) return;
+          if (!existingIds.has(sItem.id)) {
+            curArr.push(stripNonRnd(JSON.parse(JSON.stringify(sItem))));
+            existingIds.add(sItem.id);
+          }
+        });
+      });
+
+      Object.entries(seedCascade.months || {}).forEach(([mk, seedArr]) => {
+        if (!Array.isArray(seedArr) || mk <= "2026-12") return;
+        if (!Array.isArray(p27.cascade.months[mk])) {
+          p27.cascade.months[mk] = seedArr.map((s) => stripNonRnd(JSON.parse(JSON.stringify(s))));
+          return;
+        }
+        const curArr = p27.cascade.months[mk];
+        const byId = new Map();
+        curArr.forEach((x) => { if (x && x.id) byId.set(x.id, x); });
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          const existing = byId.get(sItem.id);
+          if (!existing) {
+            const copy = stripNonRnd(JSON.parse(JSON.stringify(sItem)));
+            curArr.push(copy);
+            byId.set(copy.id, copy);
+            return;
+          }
+          if (existing.frozen === true || existing.done === true || Number(existing.doneUnits || 0) > 0 || existing.isCustom === true || hasAnyDailyLog(existing)) {
+            return;
+          }
+          existing.text = sItem.text;
+          existing.pillarId = sItem.pillarId;
+          existing.div = sItem.div;
+          existing.parentId = sItem.parentId;
+          if (sItem.estVideos !== undefined) existing.estVideos = sItem.estVideos;
+          if (sItem.estMinutes !== undefined) existing.estMinutes = sItem.estMinutes;
+          stripNonRnd(existing);
+        });
+      });
+
+      Object.entries(seedCascade.weeks || {}).forEach(([wk, seedArr]) => {
+        if (!Array.isArray(seedArr) || !isFutureWeekAfterCutoff(wk)) return;
+        if (!Array.isArray(p27.cascade.weeks[wk])) {
+          p27.cascade.weeks[wk] = seedArr
+            .filter((sItem) => {
+              if (!isPart3Card(sItem)) return true;
+              const m = String(sItem.text || "").trim().match(part3Re);
+              return !(m && userPart3Secs.has(`3.${m[1]}`));
+            })
+            .map((s) => stripNonRnd(JSON.parse(JSON.stringify(s))));
+          return;
+        }
+        const curArr = p27.cascade.weeks[wk];
+        const byId = new Map();
+        curArr.forEach((x) => { if (x && x.id) byId.set(x.id, x); });
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          const existing = byId.get(sItem.id);
+          if (!existing) {
+            if (isPart3Card(sItem)) {
+              const m = String(sItem.text || "").trim().match(part3Re);
+              if (m && userPart3Secs.has(`3.${m[1]}`)) return;
+            }
+            const copy = stripNonRnd(JSON.parse(JSON.stringify(sItem)));
+            curArr.push(copy);
+            byId.set(copy.id, copy);
+            return;
+          }
+          if (existing.frozen === true || existing.done === true || Number(existing.doneUnits || 0) > 0 || existing.isCustom === true || hasAnyDailyLog(existing)) {
+            return;
+          }
+          existing.text = sItem.text;
+          existing.pillarId = sItem.pillarId;
+          existing.div = sItem.div;
+          existing.parentId = sItem.parentId;
+          if (sItem.dayHint !== undefined) existing.dayHint = sItem.dayHint;
+          if (sItem.finType !== undefined) existing.finType = sItem.finType;
+          if (sItem.estMinutes !== undefined) existing.estMinutes = sItem.estMinutes;
+          if (sItem.estVideos !== undefined) existing.estVideos = sItem.estVideos;
+          if (sItem.targetVolumeKg !== undefined) existing.targetVolumeKg = sItem.targetVolumeKg;
+          if (sItem.workoutPhase !== undefined) existing.workoutPhase = sItem.workoutPhase;
+          if (sItem.isExam !== undefined) existing.isExam = sItem.isExam;
+          if (existing.div === "rnd") {
+            if (!(Number(existing.estPages) > 0) && Number(sItem.estPages) > 0) {
+              existing.estPages = sItem.estPages;
+            }
+          } else {
+            delete existing.estPages;
+          }
+        });
+      });
+    }
+
+    p27.planMasterVersion = PLAN_V13_VERSION;
+    p27.freezeCutoff = PLAN_FREEZE_CUTOFF;
+    ensurePlanFreezeLayer(p27);
     return p27;
   }
 
@@ -784,23 +1013,26 @@ window.HSPC = window.HSPC || {};
     parsed.plans = parsed.plans || {};
     if (!parsed.plans["2027"] && seed.plans && seed.plans["2027"]) {
       parsed.plans["2027"] = seed.plans["2027"];
-      parsed.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 12;
+      parsed.plans["2027"].planMasterVersion = PLAN_V13_VERSION;
+      ensurePlanFreezeLayer(parsed.plans["2027"]);
       parsed.migrations.v20261219_planMasterV7 = true;
       parsed.migrations.v20261226_planMasterV10 = true;
       parsed.migrations.v20261230_planMasterV11 = true;
       parsed.migrations.v20261230_planMasterV12 = true;
-    } else if (parsed.plans["2027"] && window.HSPC.create2027MasterCascade) {
+      parsed.migrations.v20261231_planMasterV13 = true;
+    } else if (parsed.plans["2027"]) {
       const p27 = parsed.plans["2027"];
-      const targetVer = window.HSPC.PLAN_MASTER_VERSION || 12;
-      if ((p27.planMasterVersion || 0) < targetVer || !parsed.migrations.v20261226_planMasterV10 || !parsed.migrations.v20261230_planMasterV11 || !parsed.migrations.v20261230_planMasterV12) {
-        migratePlanMasterV12(p27);
+      if ((Number(p27.planMasterVersion) || 0) < PLAN_V13_VERSION || !parsed.migrations.v20261231_planMasterV13) {
+        migratePlanMasterV13(p27);
         parsed.migrations.v20261219_planMasterV7 = true;
         parsed.migrations.v20261226_planMasterV10 = true;
         parsed.migrations.v20261230_planMasterV11 = true;
         parsed.migrations.v20261230_planMasterV12 = true;
+        parsed.migrations.v20261231_planMasterV13 = true;
       } else {
         p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       }
+      ensurePlanFreezeLayer(p27);
     }
 
     const ibMap = new Map(seed.inbodySeries.map((i) => [i.date, i]));
@@ -950,9 +1182,10 @@ window.HSPC = window.HSPC || {};
       const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
       if (weeksObj) {
         const woRe = /^(Pull|Push|Legs|Upper|Lower)\b/i;
-        Object.values(weeksObj).forEach((arr) => {
+        Object.entries(weeksObj).forEach(([wk, arr]) => {
+          if (isFrozenWeekKey(wk)) return;
           (arr || []).forEach((it) => {
-            if (!it) return;
+            if (!it || it.frozen === true) return;
             if (Number(it.pillarId) === 3 && woRe.test(String(it.text || "").trim())) {
               it.targetVolumeKg = 10000;
               if (it.estPages !== undefined) delete it.estPages;
@@ -968,14 +1201,14 @@ window.HSPC = window.HSPC || {};
       if (Array.isArray(w53)) {
         const normT = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
         const dupRe = /^w2652-[4-8]$/;
-        const survivors = w53.filter((it) => !(it && dupRe.test(String(it.id || ""))));
-        const dups = w53.filter((it) => it && dupRe.test(String(it.id || "")));
+        const survivors = w53.filter((it) => !(it && it.frozen !== true && dupRe.test(String(it.id || ""))));
+        const dups = w53.filter((it) => it && it.frozen !== true && dupRe.test(String(it.id || "")));
         dups.forEach((d) => {
           const match = survivors.find((s) => s && (
             (normT(s.text) && normT(s.text) === normT(d.text)) ||
             (/^w2653-[3-7]$/.test(String(s.id || "")) && Number(String(s.id).slice(-1)) === Number(String(d.id).slice(-1)) - 1)
           ));
-          if (match) {
+          if (match && match.frozen !== true) {
             if (d.done) match.done = true;
             if (Number(d.doneUnits || 0) > Number(match.doneUnits || 0)) match.doneUnits = Number(d.doneUnits);
           }
@@ -990,7 +1223,7 @@ window.HSPC = window.HSPC || {};
       const stripEst = (arr) => {
         if (!Array.isArray(arr)) return;
         arr.forEach((it) => {
-          if (!it || it.estPages === undefined) return;
+          if (!it || it.frozen === true || it.estPages === undefined) return;
           const div = it.div || (Number(it.pillarId) === 1 || Number(it.pillarId) === 2 ? "rnd" : "other");
           if (div !== "rnd") delete it.estPages;
         });
@@ -998,7 +1231,10 @@ window.HSPC = window.HSPC || {};
       if (cas) {
         Object.values(cas.quarters || {}).forEach(stripEst);
         Object.values(cas.months || {}).forEach(stripEst);
-        Object.values(cas.weeks || {}).forEach(stripEst);
+        Object.entries(cas.weeks || {}).forEach(([wk, arr]) => {
+          if (isFrozenWeekKey(wk)) return;
+          stripEst(arr);
+        });
       }
       parsed.migrations.v20261228_stripNonRndEstPages = true;
     }
@@ -1058,11 +1294,12 @@ window.HSPC = window.HSPC || {};
         };
         const weekKeys = Object.keys(weeksObj);
         weekKeys.forEach((fromWKey) => {
+          if (isFrozenWeekKey(fromWKey)) return;
           const fromList = weeksObj[fromWKey];
           if (!Array.isArray(fromList)) return;
           const removeIds = new Set();
           fromList.forEach((t) => {
-            if (!t || !t.carriedTo) return;
+            if (!t || t.frozen === true || !t.carriedTo || isFrozenWeekKey(t.carriedTo)) return;
             const toWKey = t.carriedTo;
             weeksObj[toWKey] = Array.isArray(weeksObj[toWKey]) ? weeksObj[toWKey] : [];
             const targetList = weeksObj[toWKey];
@@ -1125,11 +1362,11 @@ window.HSPC = window.HSPC || {};
       const monthsObj = (parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.months) || {};
       if (weeksObj) {
         Object.entries(weeksObj).forEach(([wk, arr]) => {
-          if (!Array.isArray(arr)) return;
+          if (isFrozenWeekKey(wk) || !Array.isArray(arr)) return;
           const mList = Array.isArray(monthsObj[wk.slice(0, 7)]) ? monthsObj[wk.slice(0, 7)] : [];
           const mIdSet = new Set(mList.map((m) => m && m.id).filter(Boolean));
           arr.forEach((w) => {
-            if (!w || !w.parentId) return;
+            if (!w || w.frozen === true || !w.parentId) return;
             if (!mIdSet.has(w.parentId)) {
               const matchM = mList.length > 0 ? mList.find((m) => m && m.pillarId === w.pillarId) : null;
               w.parentId = matchM ? matchM.id : null;
@@ -1183,7 +1420,8 @@ window.HSPC = window.HSPC || {};
     const stripCarryTag = (arr) => {
       if (!Array.isArray(arr)) return;
       arr.forEach((it) => {
-        if (it && typeof it.text === "string" && /\(\uC774\uC6D4\)/.test(it.text)) {
+        if (!it || it.frozen === true) return;
+        if (typeof it.text === "string" && /\(\uC774\uC6D4\)/.test(it.text)) {
           it.text = it.text.replace(/\s*\(\uC774\uC6D4\)\s*/g, " ").trim();
         }
       });
@@ -1192,7 +1430,10 @@ window.HSPC = window.HSPC || {};
     if (p27Strip) {
       Object.values(p27Strip.quarters || {}).forEach(stripCarryTag);
       Object.values(p27Strip.months || {}).forEach(stripCarryTag);
-      Object.values(p27Strip.weeks || {}).forEach(stripCarryTag);
+      Object.entries(p27Strip.weeks || {}).forEach(([wk, arr]) => {
+        if (isFrozenWeekKey(wk)) return;
+        stripCarryTag(arr);
+      });
     }
     stripCarryTag(parsed.carryOverTray);
 
@@ -1238,11 +1479,12 @@ window.HSPC = window.HSPC || {};
           const needsV951Persist = !(parsed.migrations && parsed.migrations.v951ChainRepair20261220_22);
           const needsV10Persist = Number(parsed.schemaVersion || 0) < LOCAL_SCHEMA_VERSION || !(parsed.migrations && parsed.migrations.v20261226_planMasterV10);
           const needsV12Persist = !(parsed.migrations && parsed.migrations.v20261230_planMasterV12) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < (window.HSPC.PLAN_MASTER_VERSION || 12);
+          const needsV13Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV13) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V13_VERSION;
           if (needsV10Persist && !localStorage.getItem(BACKUP_PRE_V10_KEY)) {
             try { localStorage.setItem(BACKUP_PRE_V10_KEY, raw); } catch (_) {}
           }
           const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist) {
+          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist || needsV13Persist) {
             safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
@@ -1287,6 +1529,182 @@ window.HSPC = window.HSPC || {};
       if (k) map.set(k, it);
     });
     return Array.from(map.values());
+  }
+
+  function mergeMonotonicItem(a, b, preferB) {
+    const aFrozen = Boolean(a && a.frozen === true);
+    const bFrozen = Boolean(b && b.frozen === true);
+    const base = (aFrozen && !bFrozen) ? a : (bFrozen && !aFrozen) ? b : (preferB ? b : a);
+    const other = base === a ? b : a;
+    const out = JSON.parse(JSON.stringify(base || other || {}));
+    out.done = Boolean((a && a.done) || (b && b.done));
+    const maxDu = Math.max(Number(a && a.doneUnits || 0), Number(b && b.doneUnits || 0));
+    if (maxDu > 0 || (a && a.doneUnits !== undefined) || (b && b.doneUnits !== undefined)) {
+      out.doneUnits = maxDu;
+    }
+    const la = (a && a.dailyLogs && typeof a.dailyLogs === "object") ? a.dailyLogs : null;
+    const rb = (b && b.dailyLogs && typeof b.dailyLogs === "object") ? b.dailyLogs : null;
+    if (la || rb) {
+      const mergedLogs = {};
+      const keys = new Set([...Object.keys(la || {}), ...Object.keys(rb || {})]);
+      keys.forEach((dk) => {
+        const lv = Number(la && la[dk] || 0);
+        const rv = Number(rb && rb[dk] || 0);
+        const mx = Math.max(lv, rv);
+        if (mx > 0) mergedLogs[dk] = mx;
+      });
+      out.dailyLogs = mergedLogs;
+    }
+    if (out.div === "rnd") {
+      const aEst = Number(a && a.estPages || 0);
+      const bEst = Number(b && b.estPages || 0);
+      if (!(Number(out.estPages || 0) > 0) && Math.max(aEst, bEst) > 0) {
+        out.estPages = Math.max(aEst, bEst);
+      }
+    }
+    if (aFrozen || bFrozen) out.frozen = true;
+    return out;
+  }
+
+  function mergeFrozenArray(lArr, rArr, preferRemote) {
+    const keyOf = (it) => (it && (it.id || `${it.pillarId}|${it.text}`)) || "";
+    const outMap = new Map();
+    const first = preferRemote ? (lArr || []) : (rArr || []);
+    const second = preferRemote ? (rArr || []) : (lArr || []);
+    first.forEach((it) => {
+      if (!it || typeof it !== "object") return;
+      const k = keyOf(it);
+      if (!k) return;
+      outMap.set(k, JSON.parse(JSON.stringify(it)));
+    });
+    second.forEach((it) => {
+      if (!it || typeof it !== "object") return;
+      const k = keyOf(it);
+      if (!k) return;
+      if (!outMap.has(k)) {
+        outMap.set(k, JSON.parse(JSON.stringify(it)));
+      } else {
+        outMap.set(k, mergeMonotonicItem(outMap.get(k), it, true));
+      }
+    });
+    return Array.from(outMap.values());
+  }
+
+  function mergePlansImmutable(localPlans, remotePlans, plansRemoteNewer) {
+    const lObj = (localPlans && typeof localPlans === "object") ? localPlans : {};
+    const rObj = (remotePlans && typeof remotePlans === "object") ? remotePlans : {};
+    const out = {};
+    let changedLocal = false;
+    let needPush = false;
+    const years = new Set([...Object.keys(lObj), ...Object.keys(rObj)]);
+
+    years.forEach((yr) => {
+      const lP = (lObj[yr] && typeof lObj[yr] === "object") ? lObj[yr] : null;
+      const rP = (rObj[yr] && typeof rObj[yr] === "object") ? rObj[yr] : null;
+      if (lP && !rP) {
+        out[yr] = JSON.parse(JSON.stringify(lP));
+        needPush = true;
+        return;
+      }
+      if (!lP && rP) {
+        out[yr] = JSON.parse(JSON.stringify(rP));
+        changedLocal = true;
+        return;
+      }
+      if (!lP && !rP) return;
+
+      const baseP = JSON.parse(JSON.stringify(plansRemoteNewer ? rP : lP));
+      baseP.cascade = baseP.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+      baseP.cascade.weeks = baseP.cascade.weeks || {};
+      baseP.frozenWeeks = (baseP.frozenWeeks && typeof baseP.frozenWeeks === "object") ? baseP.frozenWeeks : {};
+      baseP.planMasterVersion = Math.max(Number(lP.planMasterVersion || 0), Number(rP.planMasterVersion || 0));
+      baseP.freezeCutoff = lP.freezeCutoff || rP.freezeCutoff || PLAN_FREEZE_CUTOFF;
+
+      const frozenKeySet = new Set([
+        ...(yr === "2027" ? FROZEN_WEEKS_BASE : []),
+        ...Object.keys(lP.frozenWeeks || {}),
+        ...Object.keys(rP.frozenWeeks || {}),
+        ...Object.keys((lP.cascade && lP.cascade.weeks) || {}).filter((wk) => isFrozenWeekKey(wk)),
+        ...Object.keys((rP.cascade && rP.cascade.weeks) || {}).filter((wk) => isFrozenWeekKey(wk))
+      ]);
+
+      frozenKeySet.forEach((wk) => {
+        const lSnap = Array.isArray(lP.frozenWeeks && lP.frozenWeeks[wk])
+          ? lP.frozenWeeks[wk]
+          : (Array.isArray(lP.cascade && lP.cascade.weeks && lP.cascade.weeks[wk]) ? lP.cascade.weeks[wk] : []);
+        const rSnap = Array.isArray(rP.frozenWeeks && rP.frozenWeeks[wk])
+          ? rP.frozenWeeks[wk]
+          : (Array.isArray(rP.cascade && rP.cascade.weeks && rP.cascade.weeks[wk]) ? rP.cascade.weeks[wk] : []);
+        const mergedArr = mergeFrozenArray(lSnap, rSnap, plansRemoteNewer);
+        baseP.frozenWeeks[wk] = JSON.parse(JSON.stringify(mergedArr));
+        baseP.cascade.weeks[wk] = JSON.parse(JSON.stringify(mergedArr));
+        const mJson = JSON.stringify(mergedArr);
+        if (mJson !== JSON.stringify(lSnap)) changedLocal = true;
+        if (mJson !== JSON.stringify(rSnap)) needPush = true;
+      });
+
+      const keyOf = (it) => (it && (it.id || `${it.pillarId}|${it.text}`)) || "";
+      const allWeekKeys = new Set([
+        ...Object.keys((lP.cascade && lP.cascade.weeks) || {}),
+        ...Object.keys((rP.cascade && rP.cascade.weeks) || {})
+      ]);
+      allWeekKeys.forEach((wk) => {
+        if (frozenKeySet.has(wk)) return;
+        const lWeek = Array.isArray(lP.cascade && lP.cascade.weeks && lP.cascade.weeks[wk]) ? lP.cascade.weeks[wk] : [];
+        const rWeek = Array.isArray(rP.cascade && rP.cascade.weeks && rP.cascade.weeks[wk]) ? rP.cascade.weeks[wk] : [];
+        const seedWinner = plansRemoteNewer ? rWeek : lWeek;
+        let nextArr = JSON.parse(JSON.stringify(seedWinner));
+        if (wk === "2026-12-W53" && baseP.planMasterVersion >= PLAN_V13_VERSION) {
+          nextArr = nextArr.filter((it) => {
+            if (!it || typeof it !== "object") return false;
+            const isContam = W53_CONTAMINATION_IDS.includes(String(it.id || ""));
+            const isProt = it.frozen === true || Boolean(it.done) || Number(it.doneUnits || 0) > 0 || Boolean(it.isCustom) || hasAnyDailyLog(it);
+            return !(isContam && !isProt);
+          });
+        }
+        const immutables = [];
+        const collectImm = (arr) => {
+          arr.forEach((it) => {
+            if (!it || typeof it !== "object") return;
+            if (it.frozen === true || (wk === "2026-12-W53" && hasW53PreCutoffProgress(it))) {
+              immutables.push(it);
+            }
+          });
+        };
+        collectImm(lWeek);
+        collectImm(rWeek);
+
+        if (immutables.length > 0) {
+          const idxByKey = new Map();
+          nextArr.forEach((it, idx) => {
+            const k = keyOf(it);
+            if (k) idxByKey.set(k, idx);
+          });
+          immutables.forEach((imm) => {
+            const k = keyOf(imm);
+            if (!k) return;
+            const clonedImm = JSON.parse(JSON.stringify(imm));
+            if (imm.frozen === true || wk === "2026-12-W53") clonedImm.frozen = true;
+            if (idxByKey.has(k)) {
+              const i = idxByKey.get(k);
+              nextArr[i] = mergeMonotonicItem(nextArr[i], clonedImm, false);
+            } else {
+              idxByKey.set(k, nextArr.length);
+              nextArr.push(clonedImm);
+            }
+          });
+        }
+
+        baseP.cascade.weeks[wk] = nextArr;
+        const nJson = JSON.stringify(nextArr);
+        if (nJson !== JSON.stringify(lWeek)) changedLocal = true;
+        if (nJson !== JSON.stringify(rWeek)) needPush = true;
+      });
+
+      out[yr] = baseP;
+    });
+
+    return { mergedPlans: out, changedLocal, needPush };
   }
 
   function mergeStates(localState, remoteState) {
@@ -1607,7 +2025,10 @@ window.HSPC = window.HSPC || {};
       const chosen = rWin ? (remoteState[prop] ?? localState[prop]) : (localState[prop] ?? remoteState[prop]);
       if (chosen !== undefined) merged[prop] = JSON.parse(JSON.stringify(chosen));
     };
-    pickSec("plans", "plans");
+    const plansMergeRes = mergePlansImmutable(localState.plans, remoteState.plans, plansRemoteNewer);
+    merged.plans = plansMergeRes.mergedPlans;
+    if (plansMergeRes.changedLocal) changedLocal = true;
+    if (plansMergeRes.needPush) needPush = true;
     pickSec("study", "study");
     pickSec("workout", "workout");
     if (merged.workout && typeof merged.workout === "object") {
@@ -1857,6 +2278,9 @@ window.HSPC = window.HSPC || {};
 
   const StateStore = {
     LOCAL_SCHEMA_VERSION,
+    PLAN_FREEZE_CUTOFF,
+    FROZEN_WEEKS_BASE,
+    PLAN_V13_VERSION,
     BACKUP_PRE_V10_KEY,
     STORAGE_KEY,
     LEGACY_STORAGE_KEYS,
@@ -1885,6 +2309,10 @@ window.HSPC = window.HSPC || {};
     hasNonWeightDraftInput,
     migratePlanMasterV11,
     migratePlanMasterV12,
+    migratePlanMasterV13,
+    isFrozenWeekKey,
+    ensurePlanFreezeLayer,
+    mergePlansImmutable,
     getInbodyPairForWeek,
     ensureClosedPastWeeks,
     normalizeState,
@@ -1905,6 +2333,11 @@ window.HSPC = window.HSPC || {};
   window.HSPC.mergeStates = mergeStates;
   window.HSPC.migratePlanMasterV11 = migratePlanMasterV11;
   window.HSPC.migratePlanMasterV12 = migratePlanMasterV12;
+  window.HSPC.migratePlanMasterV13 = migratePlanMasterV13;
+  window.HSPC.PLAN_FREEZE_CUTOFF = PLAN_FREEZE_CUTOFF;
+  window.HSPC.FROZEN_WEEKS_BASE = FROZEN_WEEKS_BASE;
+  window.HSPC.isFrozenWeekKey = isFrozenWeekKey;
+  window.HSPC.ensurePlanFreezeLayer = ensurePlanFreezeLayer;
   window.HSPC.safeNum = safeNum;
   window.HSPC.safeArr = safeArr;
 })();
