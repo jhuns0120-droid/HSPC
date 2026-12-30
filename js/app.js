@@ -2,9 +2,40 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.1.4";
-  const FIN_DASH_CACHE_KEY = "HSPC_FINANCE_DASHBOARD_V1";
-  const FIN_DASH_META_KEY = "HSPC_FINANCE_DASHBOARD_META_V1";
+  const APP_VERSION = "v10.2";
+  const Store = window.HSPC.StateStore;
+  const {
+    FIN_DASH_CACHE_KEY,
+    FIN_DASH_META_KEY,
+    PENDING_SYNC_KEY,
+    LOCAL_SCHEMA_VERSION,
+    BACKUP_PRE_V10_KEY,
+    STORAGE_KEY,
+    LEGACY_STORAGE_KEYS,
+    SECTION_KEYS,
+    TOMBSTONE_BUCKETS,
+    TOMBSTONE_TTL_MS,
+    timerLogKeyFn,
+    reportKeyFn,
+    customEventKeyFn,
+    approvalKeyFn,
+    hasMeaningfulDraftInput,
+    hasNonWeightDraftInput,
+    migratePlanMasterV11,
+    migratePlanMasterV12,
+    normalizeState,
+    getInbodyPairForWeek,
+    ensureClosedPastWeeks,
+    loadLocalState,
+    recordDeletedId,
+    getSecTs,
+    mergeByKey,
+    mergeStates,
+    pruneStateJson,
+    loadCachedFinanceDashboard,
+    getFinanceDashboardMeta,
+    saveCachedFinanceDashboard
+  } = Store;
   const MEDIA_PIPELINE_STAGES = [
     { id: "plan", label: "기획" },
     { id: "script", label: "MD 대본" },
@@ -12,19 +43,9 @@
     { id: "edit", label: "PPT·편집" },
     { id: "upload", label: "업로드" }
   ];
-  const LOCAL_SCHEMA_VERSION = 10;
-  const BACKUP_PRE_V10_KEY = "HSPC_BACKUP_PRE_V10";
-  const STORAGE_KEY = "HSPC_TERMINAL_STATE_V6";
-  const LEGACY_STORAGE_KEYS = [
-    "HSPC_TERMINAL_STATE_V5",
-    "HSPC_TERMINAL_STATE_V4",
-    "HSPC_TERMINAL_STATE_V3",
-    "HSPC_TERMINAL_STATE_V2",
-    "HSPC_TERMINAL_STATE_V1",
-    "HSPC_TERMINAL_STATE"
-  ];
   const IS_HTTP = location.protocol === "http:" || location.protocol === "https:";
   const IS_LOCAL_SERVER = IS_HTTP && !location.hostname.endsWith("github.io");
+  const IS_E2E_READONLY = /[?&]e2e=1\b/.test(location.search);
   const Engine = window.HSPC.Engine;
   const Templates = window.HSPC.Templates;
   const Chart = window.HSPC.Chart;
@@ -386,905 +407,6 @@
     "계획": "#D97706"
   };
 
-  function hasMeaningfulDraftInput(d) {
-    if (!d || !d.actuals) return false;
-    const a = d.actuals;
-    const hasSleep = Array.isArray(a.infra?.sleepSlots) && a.infra.sleepSlots.some(Boolean);
-    return (
-      a.rnd?.completedPages !== null && a.rnd?.completedPages !== undefined ||
-      a.rnd?.studyMinutes !== null && a.rnd?.studyMinutes !== undefined ||
-      !!a.healthcare?.workedOut ||
-      (a.healthcare?.weightKg !== null && a.healthcare?.weightKg !== undefined && Number(a.healthcare.weightKg) > 0) ||
-      a.healthcare?.kcal !== null && a.healthcare?.kcal !== undefined ||
-      a.finance?.income !== null && a.finance?.income !== undefined ||
-      a.finance?.expense !== null && a.finance?.expense !== undefined ||
-      a.finance?.stockDelta !== null && a.finance?.stockDelta !== undefined ||
-      hasSleep
-    );
-  }
-
-  function hasNonWeightDraftInput(d) {
-    if (!d || !d.actuals) return false;
-    const a = d.actuals;
-    const hasSleep = Array.isArray(a.infra?.sleepSlots) && a.infra.sleepSlots.some(Boolean);
-    return (
-      a.rnd?.completedPages !== null && a.rnd?.completedPages !== undefined ||
-      a.rnd?.studyMinutes !== null && a.rnd?.studyMinutes !== undefined ||
-      !!a.healthcare?.workedOut ||
-      a.healthcare?.kcal !== null && a.healthcare?.kcal !== undefined ||
-      a.finance?.income !== null && a.finance?.income !== undefined ||
-      a.finance?.expense !== null && a.finance?.expense !== undefined ||
-      a.finance?.stockDelta !== null && a.finance?.stockDelta !== undefined ||
-      hasSleep
-    );
-  }
-
-  // v10.1.1 Phase 3: 2027 마스터 v10 → v11 비파괴 마이그레이션 (실적발표 4종 분리·done 승계·커스텀 보존)
-  function migratePlanMasterV11(p27) {
-    if (!p27 || typeof p27 !== "object" || !window.HSPC.create2027MasterCascade) return p27;
-    const targetVer = window.HSPC.PLAN_MASTER_VERSION || 11;
-    const splitMap = window.HSPC.PLAN_V11_SPLIT_IR_MAP || {};
-    const nextCascade = window.HSPC.create2027MasterCascade();
-    const prevCascade = p27.cascade || { quarters: {}, months: {}, weeks: {} };
-    const doneMap = new Map();
-    const recordPrev = (keyId, it) => {
-      const prev = doneMap.get(keyId);
-      const entry = {
-        done: Boolean(it.done) || Boolean(prev && prev.done),
-        doneUnits: Math.max(Number(it.doneUnits) || 0, Number(prev && prev.doneUnits) || 0),
-        dailyLogs: it.dailyLogs ? JSON.parse(JSON.stringify(it.dailyLogs)) : (prev ? prev.dailyLogs : null),
-        dayHint: it.dayHint || (prev ? prev.dayHint : undefined),
-        memo: it.memo !== undefined && it.memo !== "" ? it.memo : (prev ? prev.memo : it.memo),
-        text: it.text || (prev ? prev.text : "")
-      };
-      doneMap.set(keyId, entry);
-    };
-    const collectDone = (dict) => {
-      Object.values(dict || {}).forEach((arr) => {
-        (arr || []).forEach((it) => {
-          if (!it || !it.id) return;
-          const keyId = (it.id === "q1-7" && it.pillarId === 6) ? "q1-fin" : it.id;
-          recordPrev(keyId, it);
-          const targets = splitMap[keyId];
-          if (Array.isArray(targets)) {
-            targets.forEach((tid) => recordPrev(tid, it));
-          }
-        });
-      });
-    };
-    collectDone(prevCascade.quarters);
-    collectDone(prevCascade.months);
-    collectDone(prevCascade.weeks);
-
-    // v10.0→v11 무손실 ID 기반 병합 (비-R&D estPages 영구 제거)
-    const applyDone = (dict) => {
-      Object.values(dict || {}).forEach((arr) => {
-        (arr || []).forEach((it) => {
-          const prev = it && it.id ? doneMap.get(it.id) : null;
-          if (prev) {
-            it.done = prev.done;
-            if (prev.doneUnits) it.doneUnits = prev.doneUnits;
-            if (prev.dailyLogs) it.dailyLogs = prev.dailyLogs;
-            if (prev.dayHint && !it.dayHint) it.dayHint = prev.dayHint;
-            if (prev.memo !== undefined && !it.memo) it.memo = prev.memo;
-          }
-          if (it && it.div && it.div !== "rnd" && Object.prototype.hasOwnProperty.call(it, "estPages")) {
-            delete it.estPages;
-          }
-        });
-      });
-    };
-    applyDone(nextCascade.quarters);
-    applyDone(nextCascade.months);
-    applyDone(nextCascade.weeks);
-
-    const mergeCustomCards = (prevArr, nextArr) => {
-      const out = Array.isArray(nextArr) ? nextArr.slice() : [];
-      const idSet = new Set(out.map((x) => x && x.id).filter(Boolean));
-      (Array.isArray(prevArr) ? prevArr : []).forEach((it) => {
-        if (!it || !it.id) return;
-        const normId = (it.id === "q1-7" && it.pillarId === 6) ? "q1-fin" : it.id;
-        if (idSet.has(normId) || splitMap[normId]) return;
-        const copy = JSON.parse(JSON.stringify(it));
-        if (copy.div && copy.div !== "rnd") delete copy.estPages;
-        out.push(copy);
-        idSet.add(normId);
-      });
-      return out;
-    };
-    nextCascade.quarters.Q1 = mergeCustomCards(prevCascade.quarters && prevCascade.quarters.Q1, nextCascade.quarters.Q1);
-    nextCascade.months["2026-12"] = mergeCustomCards(prevCascade.months && prevCascade.months["2026-12"], nextCascade.months["2026-12"]);
-
-    // 51W 사용자 수정본 보존 (알바 없으면 추가, 비-R&D estPages 제거)
-    if (prevCascade.weeks && Array.isArray(prevCascade.weeks["2026-12-W51"]) && prevCascade.weeks["2026-12-W51"].length > 0) {
-      const w51 = prevCascade.weeks["2026-12-W51"].map((it) => {
-        if (!it) return it;
-        const copy = JSON.parse(JSON.stringify(it));
-        if (copy.div && copy.div !== "rnd") delete copy.estPages;
-        return copy;
-      });
-      const hasPartTime = w51.some((it) => it && String(it.text || "").includes("알바"));
-      if (!hasPartTime) {
-        const finParent = (nextCascade.months["2026-12"] || []).find((m) => m && m.pillarId === 6);
-        w51.push({ id: "w2651-pt", pillarId: 6, div: "fin", text: "알바", done: false, parentId: finParent ? finParent.id : null, finType: "parttime", estMinutes: 495, dayHint: "일" });
-      }
-      nextCascade.weeks["2026-12-W51"] = w51;
-    }
-
-    // 52W 미완료 18년 카드 → 53W 안전 이관 (완료분은 52W 보존 · ID+정규화 텍스트 중복 방지)
-    const normPlanTxt = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
-    const prev52 = (prevCascade.weeks && prevCascade.weeks["2026-12-W52"]) || [];
-    prev52.forEach((it) => {
-      if (!it || !it.id) return;
-      const is18 = it.pillarId === 1 && /\b18\b|18\s*(헌법|언어|자료|상황|오답|PSAT)/.test(String(it.text || ""));
-      if (!is18) return;
-      const nt = normPlanTxt(it.text);
-      if (it.done) {
-        if (!nextCascade.weeks["2026-12-W52"].some((x) => x && (x.id === it.id || (nt && normPlanTxt(x.text) === nt)))) {
-          nextCascade.weeks["2026-12-W52"].push(JSON.parse(JSON.stringify(it)));
-        }
-      } else {
-        nextCascade.weeks["2026-12-W53"] = nextCascade.weeks["2026-12-W53"] || [];
-        if (!nextCascade.weeks["2026-12-W53"].some((x) => x && (x.id === it.id || (nt && normPlanTxt(x.text) === nt)))) {
-          nextCascade.weeks["2026-12-W53"].push(JSON.parse(JSON.stringify(it)));
-        }
-      }
-    });
-
-    // W52+ 사용자 커스텀 및 이월 과제 보존 (구 묶음 IR ID 재주입 차단)
-    Object.entries(prevCascade.weeks || {}).forEach(([wk, arr]) => {
-      if (wk === "2026-12-W51" || !Array.isArray(arr)) return;
-      nextCascade.weeks[wk] = nextCascade.weeks[wk] || [];
-      const existingIds = new Set(nextCascade.weeks[wk].map((it) => it && it.id).filter(Boolean));
-      arr.forEach((it) => {
-        if (!it || !it.id || existingIds.has(it.id) || splitMap[it.id]) return;
-        const idStr = String(it.id);
-        const isUserOrCarry = Boolean(it.isCustom) || idStr.startsWith("carry-") || idStr.startsWith("adopt-") || idStr.startsWith("pw-") || idStr.startsWith("pt-") || Boolean(it.carriedFrom);
-        if (isUserOrCarry) {
-          const copy = JSON.parse(JSON.stringify(it));
-          if (copy.div && copy.div !== "rnd") delete copy.estPages;
-          nextCascade.weeks[wk].push(copy);
-          existingIds.add(it.id);
-        }
-      });
-    });
-
-    p27.cascade = nextCascade;
-    p27.planMasterVersion = targetVer;
-    return p27;
-  }
-  window.HSPC.migratePlanMasterV11 = migratePlanMasterV11;
-
-  function normalizeState(parsed) {
-    const seed = window.HSPC.createInitialState();
-    const todayStr = window.HSPC.getTodayLocalStr();
-    parsed.partialRecords = parsed.partialRecords || {};
-    parsed.dailyRecords = Array.isArray(parsed.dailyRecords) ? parsed.dailyRecords : seed.dailyRecords;
-    const baseTs = Number(parsed.lastModifiedMs || 0);
-    const defaultSecTs = {
-      dailyRecords: baseTs,
-      partialRecords: baseTs,
-      plans: baseTs,
-      study: baseTs,
-      workout: baseTs,
-      studyTimer: baseTs,
-      news: baseTs,
-      approvals: baseTs,
-      settings: baseTs
-    };
-    parsed.sectionUpdatedAt = Object.assign({}, defaultSecTs, parsed.sectionUpdatedAt || {});
-
-    // 날짜가 지나간 미확정 작성분(activeDraft)이 있으면 유실되지 않도록 partialRecords에 자동 보존 후 오늘 날짜로 전환
-    if (!parsed.activeDraft) {
-      parsed.activeDraft = seed.activeDraft;
-    } else if (parsed.activeDraft.date && parsed.activeDraft.date < todayStr) {
-      const oldDate = parsed.activeDraft.date;
-      const alreadyCommitted = parsed.dailyRecords.some((r) => r.date === oldDate);
-      if (!alreadyCommitted && !parsed.partialRecords[oldDate] && hasMeaningfulDraftInput(parsed.activeDraft)) {
-        parsed.partialRecords[oldDate] = {
-          date: oldDate,
-          dayOfWeek: parsed.activeDraft.dayOfWeek || Templates.getKoreanDayOfWeek(oldDate),
-          actuals: JSON.parse(JSON.stringify(parsed.activeDraft.actuals))
-        };
-      }
-      parsed.activeDraft = seed.activeDraft;
-      parsed.activeDraft.date = todayStr;
-      parsed.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
-    }
-    // 구버전 기본값 68.8이 단독 남아있는 미작성 draft는 빈칸(null)으로 정리
-    if (
-      parsed.activeDraft &&
-      parsed.activeDraft.actuals &&
-      parsed.activeDraft.actuals.healthcare &&
-      Number(parsed.activeDraft.actuals.healthcare.weightKg) === 68.8 &&
-      !hasNonWeightDraftInput(parsed.activeDraft)
-    ) {
-      parsed.activeDraft.actuals.healthcare.weightKg = null;
-    }
-
-    // 누락된 과거 확정일/부분일만 시드에서 보충하고 사용자 수정본은 항상 최우선 유지
-    const recMap = new Map(seed.dailyRecords.map((r) => [r.date, r]));
-    parsed.dailyRecords.forEach((r) => {
-      if (r && r.date) recMap.set(r.date, r);
-    });
-    parsed.dailyRecords = Array.from(recMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-
-    const mergedPartial = Object.assign({}, seed.partialRecords || {});
-    Object.entries(parsed.partialRecords || {}).forEach(([dt, val]) => {
-      if (!recMap.has(dt) && val) mergedPartial[dt] = val;
-    });
-    parsed.partialRecords = mergedPartial;
-
-    parsed.migrations = parsed.migrations || {};
-    parsed.customEvents = (parsed.customEvents || []).filter(
-      (ev) => !(ev && ev.date === "2026-12-16" && String(ev.title || "").includes("인바디"))
-    );
-    parsed.publishedReports = parsed.publishedReports || [];
-    const rawDel = parsed.deletedIds && typeof parsed.deletedIds === "object" ? parsed.deletedIds : {};
-    parsed.deletedIds = {
-      customEvents: Object.assign({}, rawDel.customEvents && typeof rawDel.customEvents === "object" ? rawDel.customEvents : {}),
-      timerLogs: Object.assign({}, rawDel.timerLogs && typeof rawDel.timerLogs === "object" ? rawDel.timerLogs : {}),
-      reports: Object.assign({}, rawDel.reports && typeof rawDel.reports === "object" ? rawDel.reports : {}),
-      approvals: Object.assign({}, rawDel.approvals && typeof rawDel.approvals === "object" ? rawDel.approvals : {})
-    };
-    parsed.approvals = Array.isArray(parsed.approvals) ? parsed.approvals : [];
-    parsed.monthlyEarningsHistory = Array.isArray(parsed.monthlyEarningsHistory)
-      ? parsed.monthlyEarningsHistory
-      : JSON.parse(JSON.stringify(seed.monthlyEarningsHistory || []));
-    parsed.consensusHistory = Object.assign(
-      {},
-      seed.consensusHistory || {},
-      parsed.consensusHistory || {}
-    );
-    parsed.marketEvents = Array.isArray(parsed.marketEvents) ? parsed.marketEvents : [];
-    parsed.news = Array.isArray(parsed.news) ? parsed.news : [];
-
-    // [마이그레이션 1] 2026-12-19 테스트 운동 기록 삭제 및 일간 실적 9,255kg 복원
-    if (!parsed.migrations.v20261219_cleanupWorkout1219) {
-      if (parsed.workout) {
-        if (Array.isArray(parsed.workout.history)) {
-          parsed.workout.history = parsed.workout.history.filter((h) => h && h.date !== "2026-12-19");
-        }
-        if (parsed.workout.activeSession && parsed.workout.activeSession.date === "2026-12-19") {
-          parsed.workout.activeSession = null;
-        }
-      }
-      const fixHc1219 = (obj) => {
-        if (!obj || !obj.actuals || !obj.actuals.healthcare) return;
-        obj.actuals.healthcare.workedOut = true;
-        obj.actuals.healthcare.volumeKg = 9255;
-        if (Number(obj.actuals.healthcare.upperVolumeKg) > 9255) {
-          obj.actuals.healthcare.upperVolumeKg = 9255;
-        }
-      };
-      const rec1219 = parsed.dailyRecords.find((r) => r && r.date === "2026-12-19");
-      if (rec1219) fixHc1219(rec1219);
-      if (parsed.partialRecords && parsed.partialRecords["2026-12-19"]) {
-        fixHc1219(parsed.partialRecords["2026-12-19"]);
-      }
-      if (parsed.activeDraft && parsed.activeDraft.date === "2026-12-19") {
-        const curVol = Number(parsed.activeDraft.actuals?.healthcare?.volumeKg || 0);
-        if (curVol > 0 && curVol !== 9255) fixHc1219(parsed.activeDraft);
-      }
-      parsed.migrations.v20261219_cleanupWorkout1219 = true;
-    }
-
-    // [마이그레이션 2] 2026-12-16 발행 인바디→12/14, 주간(50W)→12/12 일자 교정
-    if (!parsed.migrations.v20261219_fix1216Reports) {
-      parsed.publishedReports.forEach((rep) => {
-        if (!rep || rep.date !== "2026-12-16") return;
-        const txtHint = `${rep.periodType || ""} ${rep.label || ""} ${rep.text || ""}`;
-        if (rep.periodType === "인바디" || txtHint.includes("인바디")) {
-          rep.date = "2026-12-14";
-          rep.periodType = "인바디";
-          rep.periodKey = "2026-12-14";
-          rep.label = "2026년 12월 2주차 인바디 (12.14)";
-        } else if (rep.periodType === "주간" || txtHint.includes("주간") || txtHint.includes("50W")) {
-          rep.date = "2026-12-12";
-          rep.periodType = "주간";
-          rep.weekCode = "50W";
-          rep.periodKey = "50W";
-          rep.label = "2026년 12월 2주차 (50W)";
-        }
-      });
-      if (Array.isArray(parsed.inbodySeries)) {
-        const ib1216 = parsed.inbodySeries.find((i) => i && i.date === "2026-12-16");
-        if (ib1216) {
-          const has1214 = parsed.inbodySeries.some((i) => i && i.date === "2026-12-14");
-          if (!has1214) {
-            ib1216.date = "2026-12-14";
-          } else {
-            parsed.inbodySeries = parsed.inbodySeries.filter((i) => i && i.date !== "2026-12-16");
-          }
-          parsed.inbodySeries.sort((a, b) => a.date.localeCompare(b.date));
-        }
-      }
-      parsed.migrations.v20261219_fix1216Reports = true;
-    }
-
-    // v10.0 신규 스키마 9종 기본 필드 안전 보증 (기존 데이터 무손실)
-    parsed.schemaVersion = Math.max(LOCAL_SCHEMA_VERSION, Number(parsed.schemaVersion || 0));
-    if (parsed.fy2026ClosingSnapshot === undefined) parsed.fy2026ClosingSnapshot = null;
-    if (!Array.isArray(parsed.agentColumns)) parsed.agentColumns = [];
-    if (!parsed.offDays || typeof parsed.offDays !== "object") parsed.offDays = {};
-    if (!parsed.routineChecks || typeof parsed.routineChecks !== "object") parsed.routineChecks = {};
-    if (!parsed.routineLayouts || typeof parsed.routineLayouts !== "object") parsed.routineLayouts = {};
-    if (!parsed.mediaMonthlySnapshots || typeof parsed.mediaMonthlySnapshots !== "object") parsed.mediaMonthlySnapshots = {};
-    if (!parsed.mediaPipeline || typeof parsed.mediaPipeline !== "object") {
-      parsed.mediaPipeline = { stage: "plan", title: "", lastUploadDate: "", active: false, updatedAt: 0 };
-    }
-    if (!parsed.inbodyUnavailable || typeof parsed.inbodyUnavailable !== "object") parsed.inbodyUnavailable = {};
-    if (!Array.isArray(parsed.carryOverTray)) parsed.carryOverTray = [];
-    if (!parsed.financeMeta || typeof parsed.financeMeta !== "object") {
-      parsed.financeMeta = { availableCashKrw: 0, idleCashKrw: 0, stockPortfolioValue: 0, usdKrwRef: 1380, rewardSpentByMonth: {} };
-    }
-    parsed.taxDividend2027 = Object.assign(
-      { isaLimitType: "general", isaNonTaxUsedKrw: 0, pensionContribKrw: 0, irpContribKrw: 0, dividends: [], updatedAt: 0 },
-      parsed.taxDividend2027 && typeof parsed.taxDividend2027 === "object" ? parsed.taxDividend2027 : {}
-    );
-    if (!Array.isArray(parsed.taxDividend2027.dividends)) parsed.taxDividend2027.dividends = [];
-    parsed.deletedIds = parsed.deletedIds && typeof parsed.deletedIds === "object" ? parsed.deletedIds : {};
-    if (!parsed.deletedIds.carryOverTray || typeof parsed.deletedIds.carryOverTray !== "object") {
-      parsed.deletedIds.carryOverTray = {};
-    }
-    if (!parsed.deletedIds.dividends || typeof parsed.deletedIds.dividends !== "object") {
-      parsed.deletedIds.dividends = {};
-    }
-
-    parsed.plans = parsed.plans || {};
-    if (!parsed.plans["2027"] && seed.plans && seed.plans["2027"]) {
-      parsed.plans["2027"] = seed.plans["2027"];
-      parsed.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
-      parsed.migrations.v20261219_planMasterV7 = true;
-      parsed.migrations.v20261226_planMasterV10 = true;
-      parsed.migrations.v20261230_planMasterV11 = true;
-    } else if (parsed.plans["2027"] && window.HSPC.create2027MasterCascade) {
-      const p27 = parsed.plans["2027"];
-      const targetVer = window.HSPC.PLAN_MASTER_VERSION || 11;
-      if ((p27.planMasterVersion || 0) < targetVer || !parsed.migrations.v20261226_planMasterV10 || !parsed.migrations.v20261230_planMasterV11) {
-        migratePlanMasterV11(p27);
-        parsed.migrations.v20261219_planMasterV7 = true;
-        parsed.migrations.v20261226_planMasterV10 = true;
-        parsed.migrations.v20261230_planMasterV11 = true;
-      } else {
-        p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
-      }
-    }
-
-    // 인바디·체중 시드 병합 시 사용자 입력/수정 데이터 최우선 유지
-    const ibMap = new Map(seed.inbodySeries.map((i) => [i.date, i]));
-    (parsed.inbodySeries || []).forEach((i) => {
-      if (i && i.date) ibMap.set(i.date, i);
-    });
-    parsed.inbodySeries = Array.from(ibMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-
-    const wtMap = new Map((seed.externalWeightHistory || []).map((w) => [w.date, w]));
-    (parsed.externalWeightHistory || []).forEach((w) => {
-      if (w && w.date && Number.isFinite(Number(w.weightKg))) wtMap.set(w.date, { date: w.date, weightKg: Number(w.weightKg) });
-    });
-    parsed.externalWeightHistory = Array.from(wtMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-
-    parsed.weeklyGuidance = parsed.weeklyGuidance || seed.weeklyGuidance;
-    parsed.company = parsed.company || seed.company;
-    parsed.savingsAccounts = parsed.savingsAccounts || seed.savingsAccounts;
-    // [무손실 마이그레이션] 헌법 15+1 중단원 통합 — 기존 소주제(sn-c25-1 등) 완료 이력·점수·solvedConstIds 100% 보존
-    const LEGACY_CONST_UNIT_MAP = {
-      "sn-c25-1": { target: "sn-c25", label: "2.5.1" },
-      "sn-c25-2": { target: "sn-c25", label: "2.5.2" },
-      "sn-c25-3": { target: "sn-c25", label: "2.5.3" },
-      "sn-c25-4": { target: "sn-c25", label: "2.5.4" },
-      "sn-c25-5": { target: "sn-c25", label: "2.5.5" },
-      "sn-c25-6": { target: "sn-c25", label: "2.5.6" },
-      "sn-c26-1": { target: "sn-c26", label: "2.6.1" },
-      "sn-c26-2": { target: "sn-c26", label: "2.6.2" },
-      "sn-c26-3": { target: "sn-c26", label: "2.6.3" },
-      "sn-c26-4": { target: "sn-c26", label: "2.6.4" },
-      "sn-c26-5": { target: "sn-c26", label: "2.6.5" },
-      "sn-c26-6": { target: "sn-c26", label: "2.6.6" },
-      "sn-c27-1": { target: "sn-c27", label: "2.7" },
-      "sn-c31-1": { target: "sn-c31", label: "3.1.1" },
-      "sn-c31-2": { target: "sn-c31", label: "3.1.2" },
-      "sn-c31-3": { target: "sn-c31", label: "3.1.3" },
-      "sn-c32-1": { target: "sn-c32", label: "3.2.1" },
-      "sn-c32-2": { target: "sn-c32", label: "3.2.2" },
-      "sn-c32-3": { target: "sn-c32", label: "3.2.3" },
-      "sn-c33-1": { target: "sn-c33", label: "3.3.1" },
-      "sn-c33-2": { target: "sn-c33", label: "3.3.2" },
-      "sn-c33-3": { target: "sn-c33", label: "3.3.3" },
-      "sn-c-r2-1": { target: "sn-c21", label: "2회독①" },
-      "sn-c-r2-2": { target: "sn-c23", label: "2회독②" }
-    };
-    if (parsed.study && typeof parsed.study === "object") {
-      parsed.study.completedUnits = parsed.study.completedUnits || {};
-      parsed.study.legacyCompletedSubSteps = parsed.study.legacyCompletedSubSteps || {};
-      parsed.study.solvedConstIds = Array.isArray(parsed.study.solvedConstIds) ? parsed.study.solvedConstIds : [];
-      parsed.study.priorityReviewUnits = parsed.study.priorityReviewUnits || {};
-      Object.entries(LEGACY_CONST_UNIT_MAP).forEach(([legacyId, info]) => {
-        const lRec = parsed.study.completedUnits[legacyId];
-        if (lRec && (lRec.rounds > 0 || lRec.attempts > 0 || lRec.bestAcc > 0 || lRec.lastDate)) {
-          const arr = Array.isArray(parsed.study.legacyCompletedSubSteps[info.target])
-            ? parsed.study.legacyCompletedSubSteps[info.target]
-            : [];
-          const existingIdx = arr.findIndex((x) => x && x.legacyId === legacyId);
-          const entry = {
-            legacyId,
-            label: info.label,
-            record: JSON.parse(JSON.stringify(lRec))
-          };
-          if (existingIdx >= 0) arr[existingIdx] = entry;
-          else arr.push(entry);
-          parsed.study.legacyCompletedSubSteps[info.target] = arr;
-        }
-        if (parsed.study.priorityReviewUnits[legacyId]) {
-          parsed.study.priorityReviewUnits[info.target] = true;
-        }
-      });
-      if (Array.isArray(parsed.study.wrongBank)) {
-        parsed.study.wrongBank.forEach((w) => {
-          if (w && w.unitId && LEGACY_CONST_UNIT_MAP[w.unitId] && !w.legacyUnitId) {
-            w.legacyUnitId = w.unitId;
-            w.unitId = LEGACY_CONST_UNIT_MAP[w.unitId].target;
-          }
-        });
-      }
-      if (Array.isArray(parsed.study.remedialSteps)) {
-        parsed.study.remedialSteps.forEach((rem) => {
-          if (rem && rem.rootUnitId && LEGACY_CONST_UNIT_MAP[rem.rootUnitId] && !rem.legacyRootUnitId) {
-            rem.legacyRootUnitId = rem.rootUnitId;
-            rem.rootUnitId = LEGACY_CONST_UNIT_MAP[rem.rootUnitId].target;
-          }
-        });
-      }
-    }
-
-    parsed.studyTimer = parsed.studyTimer || seed.studyTimer;
-
-    // 자정이 지난 과거 날짜의 타이머 누적 순공시간을 해당 날짜의 R&D 순공시간(partialRecords)에 자동 반영
-    const timerByDate = new Map();
-    (parsed.studyTimer.logs || []).forEach((l) => {
-      if (l && l.date && l.date < todayStr && Number(l.minutes) > 0) {
-        timerByDate.set(l.date, (timerByDate.get(l.date) || 0) + Number(l.minutes));
-      }
-    });
-    timerByDate.forEach((mins, dt) => {
-      if (recMap.has(dt)) return;
-      if (!parsed.partialRecords[dt]) {
-        const baseDraft = JSON.parse(JSON.stringify(seed.activeDraft));
-        baseDraft.date = dt;
-        baseDraft.dayOfWeek = Templates.getKoreanDayOfWeek(dt);
-        parsed.partialRecords[dt] = { date: dt, dayOfWeek: baseDraft.dayOfWeek, actuals: baseDraft.actuals };
-      }
-      const rnd = parsed.partialRecords[dt].actuals?.rnd;
-      if (rnd && (rnd.studyMinutes === null || rnd.studyMinutes === undefined || rnd.studyMinutes === 0)) {
-        rnd.studyMinutes = mins;
-      }
-    });
-
-    parsed.weeklyEarningsHistory = (parsed.weeklyEarningsHistory || seed.weeklyEarningsHistory).filter(
-      (w) => w && !String(w.weekLabel || "").includes("잠정")
-    );
-
-    // [마이그레이션 3] 월간 2026-11 이자비용 교정본·과거 컨센서스·차입 이력 시드 병합 & 47W~49W 이자 오기 정합 검증
-    if (!parsed.migrations.v20261219_seedHistoryConsensusAndMonthly) {
-      const mList = parsed.monthlyEarningsHistory || [];
-      const novSeed = (seed.monthlyEarningsHistory || [])[0];
-      if (novSeed) {
-        const idx = mList.findIndex((m) => m && m.monthKey === "2026-11");
-        if (idx >= 0) mList[idx] = JSON.parse(JSON.stringify(novSeed));
-        else mList.push(JSON.parse(JSON.stringify(novSeed)));
-        mList.sort((a, b) => String(a.monthKey || "").localeCompare(String(b.monthKey || "")));
-      }
-      parsed.monthlyEarningsHistory = mList;
-
-      parsed.weeklyEarningsHistory.forEach((w) => {
-        if (!w || !w.incomeStatement) return;
-        const code = String(w.weekCode || "");
-        const curNonOp = Number(w.incomeStatement.nonOpProfit || 0);
-        if ((code === "47W" || code === "48W") && curNonOp <= -50000000) {
-          w.incomeStatement.nonOpProfit = -1121918;
-          w.incomeStatement.netIncome = Number(w.incomeStatement.operatingProfit || 0) + Number(w.incomeStatement.financialIncome || 0) - 1121918;
-        } else if (code === "49W" && curNonOp <= -50000000) {
-          w.incomeStatement.nonOpProfit = -1193836;
-          w.incomeStatement.netIncome = Number(w.incomeStatement.operatingProfit || 0) + Number(w.incomeStatement.financialIncome || 0) - 1193836;
-        }
-      });
-
-      parsed.company = parsed.company || seed.company;
-      if (!Array.isArray(parsed.company.bondHistory) || parsed.company.bondHistory.length === 0) {
-        parsed.company.bondHistory = JSON.parse(JSON.stringify(seed.company.bondHistory || []));
-      }
-      parsed.consensusHistory = Object.assign({}, seed.consensusHistory || {}, parsed.consensusHistory || {});
-      parsed.migrations.v20261219_seedHistoryConsensusAndMonthly = true;
-    }
-
-    // [마이그레이션 4] 운동 루틴(Pull/Push/Legs/Upper/Lower) 각 카드 목표 볼륨 10,000kg 부여 (비-R&D estPages 재주입 금지)
-    if (!parsed.migrations.v20261220_workout10Units) {
-      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
-      if (weeksObj) {
-        const woRe = /^(Pull|Push|Legs|Upper|Lower)\b/i;
-        Object.values(weeksObj).forEach((arr) => {
-          (arr || []).forEach((it) => {
-            if (!it) return;
-            if (Number(it.pillarId) === 3 && woRe.test(String(it.text || "").trim())) {
-              it.targetVolumeKg = 10000;
-              if (it.estPages !== undefined) delete it.estPages;
-            }
-          });
-        });
-      }
-      parsed.migrations.v20261220_workout10Units = true;
-    }
-
-    // [마이그레이션 8 · v10.0.3] 2026-12-W53 중복 w2652-4~8 정리 (완료분 w2653-3~7 승계)
-    if (!parsed.migrations.v20261228_dedupW53) {
-      const w53 = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks && parsed.plans["2027"].cascade.weeks["2026-12-W53"];
-      if (Array.isArray(w53)) {
-        const normT = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
-        const dupRe = /^w2652-[4-8]$/;
-        const survivors = w53.filter((it) => !(it && dupRe.test(String(it.id || ""))));
-        const dups = w53.filter((it) => it && dupRe.test(String(it.id || "")));
-        dups.forEach((d) => {
-          const match = survivors.find((s) => s && (
-            (normT(s.text) && normT(s.text) === normT(d.text)) ||
-            (/^w2653-[3-7]$/.test(String(s.id || "")) && Number(String(s.id).slice(-1)) === Number(String(d.id).slice(-1)) - 1)
-          ));
-          if (match) {
-            if (d.done) match.done = true;
-            if (Number(d.doneUnits || 0) > Number(match.doneUnits || 0)) match.doneUnits = Number(d.doneUnits);
-          }
-        });
-        parsed.plans["2027"].cascade.weeks["2026-12-W53"] = survivors;
-      }
-      parsed.migrations.v20261228_dedupW53 = true;
-    }
-
-    // [마이그레이션 9 · v10.0.3] 전 주차·월·분기 비-R&D estPages 영구 제거
-    if (!parsed.migrations.v20261228_stripNonRndEstPages) {
-      const cas = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade;
-      const stripEst = (arr) => {
-        if (!Array.isArray(arr)) return;
-        arr.forEach((it) => {
-          if (!it || it.estPages === undefined) return;
-          const div = it.div || (Number(it.pillarId) === 1 || Number(it.pillarId) === 2 ? "rnd" : "other");
-          if (div !== "rnd") delete it.estPages;
-        });
-      };
-      if (cas) {
-        Object.values(cas.quarters || {}).forEach(stripEst);
-        Object.values(cas.months || {}).forEach(stripEst);
-        Object.values(cas.weeks || {}).forEach(stripEst);
-      }
-      parsed.migrations.v20261228_stripNonRndEstPages = true;
-    }
-
-    // [마이그레이션 5] 기발행 51W 실적 뉴스의 R&D 순공시간 오비교(25.0h 대비 미달 → 20.0h 달성) 1회 교정
-    if (!parsed.migrations.v20261220_fix51wNewsGuidance && Array.isArray(parsed.news)) {
-      parsed.news.forEach((n) => {
-        if (!n || n.category !== "earnings") return;
-        const is51 = String(n.headline || "").includes("51W") || String(n.date || "") === "2026-12-19";
-        if (!is51) return;
-        const wks = Array.isArray(n.weaknesses) ? n.weaknesses : [];
-        const badIdx = wks.findIndex((w) => String(w || "").includes("R&D 순공시간") && String(w || "").includes("미달") && String(w || "").includes("25.0h"));
-        if (badIdx >= 0) {
-          const mH = String(wks[badIdx]).match(/(\d+(?:\.\d+)?)h/);
-          const actualH = mH ? mH[1] : "21.4";
-          wks.splice(badIdx, 1);
-          n.weaknesses = wks;
-          n.strengths = Array.isArray(n.strengths) ? n.strengths : [];
-          const fixMsg = `R&D 순공시간 ${actualH}h 목표(20.0h) 달성`;
-          if (!n.strengths.some((s) => String(s || "").includes("R&D 순공시간"))) {
-            n.strengths.push(fixMsg);
-          }
-        }
-      });
-      parsed.migrations.v20261220_fix51wNewsGuidance = true;
-    }
-
-    // [마이그레이션 6] 기존 EARNINGS 이벤트에 익일 반영일(effectiveDate) 부여 + 장외 중복 대기열 정리
-    if (!parsed.migrations.v20261220_fixEarningsEffectiveDate) {
-      if (Array.isArray(parsed.marketEvents) && WeekUtils) {
-        parsed.marketEvents.forEach((ev) => {
-          if (ev && ev.type === "EARNINGS" && !ev.effectiveDate && ev.date) {
-            ev.effectiveDate = WeekUtils.addDaysStr(ev.date, 1);
-          }
-        });
-      }
-      if (Array.isArray(parsed.intradayAfterHoursQueue)) {
-        parsed.intradayAfterHoursQueue = parsed.intradayAfterHoursQueue.filter((q) => q && q.type !== "EARNINGS");
-      }
-      parsed.migrations.v20261220_fixEarningsEffectiveDate = true;
-    }
-
-    // [마이그레이션 7] 마스터 업그레이드 등으로 유실된 이월 과제(carriedTo) 복구 & 0% 잔류 중복 원본 제거
-    if (!parsed.migrations.v20261220_recoverCarriedTasks) {
-      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
-      const monthsObj = (parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.months) || {};
-      if (weeksObj) {
-        const calcDoneU = (task) => {
-          const est = Math.max(0, Math.round(Number(task.estPages) || 0));
-          if (task.dailyLogs && typeof task.dailyLogs === "object") {
-            const vals = Object.values(task.dailyLogs);
-            if (vals.some((v) => Number(v) > 0)) {
-              const s = vals.reduce((acc, v) => acc + Math.max(0, Math.round(Number(v) || 0)), 0);
-              return est > 0 ? Math.min(est, s) : s;
-            }
-          }
-          if (task.done) return est;
-          const du = Math.max(0, Math.round(Number(task.doneUnits) || 0));
-          return est > 0 ? Math.min(est, du) : du;
-        };
-        const weekKeys = Object.keys(weeksObj);
-        weekKeys.forEach((fromWKey) => {
-          const fromList = weeksObj[fromWKey];
-          if (!Array.isArray(fromList)) return;
-          const removeIds = new Set();
-          fromList.forEach((t) => {
-            if (!t || !t.carriedTo) return;
-            const toWKey = t.carriedTo;
-            weeksObj[toWKey] = Array.isArray(weeksObj[toWKey]) ? weeksObj[toWKey] : [];
-            const targetList = weeksObj[toWKey];
-            const hasCopy = targetList.some((it) => it && (it.sourceTaskId === t.id || String(it.id || "").startsWith(`carry-${t.id}-`)));
-            const est = Math.max(0, Math.round(Number(t.estPages) || 0));
-            const doneU = calcDoneU(t);
-            const baseTitle = String(t.text || "").replace(/\s*\(이월\)\s*$/, "");
-            const targetMonthKey = toWKey.slice(0, 7);
-            const fromMonthKey = fromWKey.slice(0, 7);
-            const targetMList = monthsObj[targetMonthKey] || [];
-            const targetParentId = targetMonthKey === fromMonthKey
-              ? t.parentId
-              : ((targetMList.find((mn) => mn && mn.pillarId === t.pillarId) || {}).id || null);
-
-            if (!hasCopy) {
-              if (doneU === 0) {
-                targetList.push({
-                  id: `carry-${t.id}-rec`,
-                  sourceTaskId: t.id,
-                  pillarId: t.pillarId,
-                  div: t.div,
-                  text: baseTitle,
-                  done: false,
-                  parentId: targetParentId,
-                  estPages: est,
-                  targetVolumeKg: t.targetVolumeKg,
-                  dayHint: t.dayHint || "월",
-                  carriedFrom: fromWKey
-                });
-                removeIds.add(t.id);
-              } else if (Number(t.carriedOutUnits) > 0 || est > doneU) {
-                const rem = Number(t.carriedOutUnits) > 0 ? Number(t.carriedOutUnits) : Math.max(0, est - doneU);
-                targetList.push({
-                  id: `carry-${t.id}-rec`,
-                  sourceTaskId: t.id,
-                  pillarId: t.pillarId,
-                  div: t.div,
-                  text: baseTitle,
-                  done: false,
-                  parentId: targetParentId,
-                  estPages: rem,
-                  dayHint: t.dayHint || "월",
-                  carriedFrom: fromWKey
-                });
-              }
-            } else if (doneU === 0) {
-              removeIds.add(t.id);
-            }
-          });
-          if (removeIds.size > 0) {
-            weeksObj[fromWKey] = fromList.filter((t) => !t || !removeIds.has(t.id));
-          }
-        });
-      }
-      parsed.migrations.v20261220_recoverCarriedTasks = true;
-    }
-
-    // [마이그레이션 8] 월간 목록에 없는 dangling 주간 parentId(알바 등) 자동 재연결/정리
-    if (!parsed.migrations.v20261220_fixDanglingWeekParents) {
-      const weeksObj = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.weeks;
-      const monthsObj = (parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade && parsed.plans["2027"].cascade.months) || {};
-      if (weeksObj) {
-        Object.entries(weeksObj).forEach(([wk, arr]) => {
-          if (!Array.isArray(arr)) return;
-          const mList = Array.isArray(monthsObj[wk.slice(0, 7)]) ? monthsObj[wk.slice(0, 7)] : [];
-          const mIdSet = new Set(mList.map((m) => m && m.id).filter(Boolean));
-          arr.forEach((w) => {
-            if (!w || !w.parentId) return;
-            if (!mIdSet.has(w.parentId)) {
-              const matchM = mList.length > 0 ? mList.find((m) => m && m.pillarId === w.pillarId) : null;
-              w.parentId = matchM ? matchM.id : null;
-            }
-          });
-        });
-      }
-      parsed.migrations.v20261220_fixDanglingWeekParents = true;
-    }
-
-    parsed.company = parsed.company || seed.company;
-    if (!Array.isArray(parsed.company.bondHistory)) {
-      parsed.company.bondHistory = JSON.parse(JSON.stringify(seed.company.bondHistory || []));
-    }
-
-    // [마이그레이션 9] v9.5 플래그 멱등 유지 (v10.0.5: 소급 리플레이 전면 폐기)
-    if (!parsed.migrations.v95Replay20261220) {
-      parsed.migrations.v95Replay20261220 = true;
-    }
-
-    // [마이그레이션 10] v9.5.1 플래그 멱등 유지 (v10.0.5: 확정 봉 불변 원칙으로 소급 리플레이/덮어쓰기 삭제)
-    if (!parsed.migrations.v951ChainRepair20261220_22) {
-      parsed.migrations.v951ChainRepair20261220_22 = true;
-    }
-
-    ensureClosedPastWeeks(parsed, todayStr);
-    if (!parsed.workout && window.HSPC.createDefaultWorkoutState) {
-      parsed.workout = window.HSPC.createDefaultWorkoutState();
-    } else if (parsed.workout && Array.isArray(parsed.workout.routines) && parsed.workout.activeRoutinePlan !== "2027 1st Routine" && window.HSPC.WORKOUT_ROUTINES_2027_1ST) {
-      if (!parsed.workout.legacyRoutines2026) {
-        parsed.workout.legacyRoutines2026 = JSON.parse(JSON.stringify(parsed.workout.routines));
-      }
-      const r27 = window.HSPC.WORKOUT_ROUTINES_2027_1ST;
-      const pull27 = r27.find((r) => r && r.id === "rt-pull");
-      const latEx = pull27 && (pull27.exercises || []).find((e) => e && e.id === "ex-27r1-pull-lat-pulldown");
-      const push27 = r27.find((r) => r && r.id === "rt-push");
-      const benchEx = push27 && (push27.exercises || []).find((e) => e && e.id === "ex-27r1-push-bench");
-      const curPull = parsed.workout.routines.find((r) => r && r.id === "rt-pull");
-      if (curPull && latEx && Array.isArray(curPull.exercises) && !curPull.exercises.some((e) => e && (e.id === latEx.id || String(e.name || "").toLowerCase() === "lat pull down"))) {
-        curPull.exercises.splice(Math.min(2, curPull.exercises.length), 0, JSON.parse(JSON.stringify(latEx)));
-        curPull.season = "2027 1st Routine";
-      }
-      const curPush = parsed.workout.routines.find((r) => r && r.id === "rt-push");
-      if (curPush && benchEx && Array.isArray(curPush.exercises) && !curPush.exercises.some((e) => e && (e.id === benchEx.id || String(e.name || "").toLowerCase() === "bench press"))) {
-        curPush.exercises.splice(Math.min(1, curPush.exercises.length), 0, JSON.parse(JSON.stringify(benchEx)));
-        curPush.season = "2027 1st Routine";
-      }
-      parsed.workout.activeRoutinePlan = "2027 1st Routine";
-    }
-    // v10.0.5: ledgerVersion 기본값 1 보장 (원격 ledgerVersion 상위 시 주가 원장 1:1 강제 리셋)
-    if (!Number.isFinite(Number(parsed.ledgerVersion)) || Number(parsed.ledgerVersion) < 1) {
-      parsed.ledgerVersion = 1;
-    }
-
-    // v10.0.1: 부팅 시 기존 저장 데이터의 레거시 꼬리표 자동 스트립
-    const stripCarryTag = (arr) => {
-      if (!Array.isArray(arr)) return;
-      arr.forEach((it) => {
-        if (it && typeof it.text === "string" && /\(\uC774\uC6D4\)/.test(it.text)) {
-          it.text = it.text.replace(/\s*\(\uC774\uC6D4\)\s*/g, " ").trim();
-        }
-      });
-    };
-    const p27Strip = parsed.plans && parsed.plans["2027"] && parsed.plans["2027"].cascade;
-    if (p27Strip) {
-      Object.values(p27Strip.quarters || {}).forEach(stripCarryTag);
-      Object.values(p27Strip.months || {}).forEach(stripCarryTag);
-      Object.values(p27Strip.weeks || {}).forEach(stripCarryTag);
-    }
-    stripCarryTag(parsed.carryOverTray);
-
-    return parsed;
-  }
-
-  function getInbodyPairForWeek(inbodyList, startDate, endDate) {
-    const list = (inbodyList || []).slice().sort((a, b) => a.date.localeCompare(b.date));
-    const fallback = { muscleKg: 31.7, fatKg: 14.5, fatPct: 20.6 };
-    if (!list.length) return { prev: fallback, cur: fallback };
-    const upToEnd = list.filter((ib) => ib.date <= endDate);
-    if (!upToEnd.length) return { prev: list[0], cur: list[0] };
-    const cur = upToEnd[upToEnd.length - 1];
-    const inWeek = upToEnd.filter((ib) => ib.date >= startDate);
-    if (inWeek.length > 0) {
-      const beforeWeek = list.filter((ib) => ib.date < startDate);
-      const prev = beforeWeek.length ? beforeWeek[beforeWeek.length - 1] : cur;
-      return { prev, cur };
-    }
-    return { prev: cur, cur };
-  }
-
-  function ensureClosedPastWeeks(stateObj, todayStr) {
-    if (!WeekUtils || !Engine) return;
-    const rawList = Array.isArray(stateObj.weeklyEarningsHistory) ? stateObj.weeklyEarningsHistory : [];
-    const byClosed = new Map();
-
-    rawList.forEach((w) => {
-      if (!w || !w.closedAt || !w.incomeStatement) return;
-      const meta = WeekUtils.getWeekMetaForDate(w.closedAt);
-      const enriched = Object.assign({}, w, {
-        weekCode: w.weekCode || WeekUtils.parseWeekCode(w.weekLabel) || meta.weekCode,
-        startDate: w.startDate || meta.startDate,
-        endDate: w.endDate || meta.endDate,
-        weekLabel: w.weekLabel || meta.weekLabel
-      });
-      byClosed.set(enriched.closedAt, enriched);
-    });
-
-    // 종료된 과거 주차(endDate < todayStr) 중 dailyRecords가 4일 이상 있는 미정산 주차(예: 50W) 자동 정산
-    const weeksSeen = new Map();
-    (stateObj.dailyRecords || []).forEach((r) => {
-      if (!r || !r.date) return;
-      const meta = WeekUtils.getWeekMetaForDate(r.date);
-      if (meta.endDate < todayStr) {
-        if (!weeksSeen.has(meta.endDate)) weeksSeen.set(meta.endDate, meta);
-      }
-    });
-
-    const sortedMetas = Array.from(weeksSeen.values()).sort((a, b) => a.endDate.localeCompare(b.endDate));
-    sortedMetas.forEach((meta) => {
-      if (byClosed.has(meta.endDate)) return;
-      const wRecs = (stateObj.dailyRecords || []).filter((r) => r.date >= meta.startDate && r.date <= meta.endDate);
-      if (wRecs.length < 4) return;
-      const histSoFar = Array.from(byClosed.values()).sort((a, b) => a.closedAt.localeCompare(b.closedAt));
-      const latestClose = wRecs[wRecs.length - 1]?.market?.close || 17000;
-      const ibPair = getInbodyPairForWeek(stateObj.inbodySeries, meta.startDate, meta.endDate);
-      const fin = Engine.computeWeeklyFinancials(
-        wRecs,
-        stateObj.dailyRecords,
-        stateObj.company,
-        histSoFar,
-        latestClose,
-        ibPair.prev,
-        0,
-        0,
-        { excludeClosedAt: meta.endDate, curInbody: ibPair.cur }
-      );
-      byClosed.set(meta.endDate, {
-        weekCode: meta.weekCode,
-        startDate: meta.startDate,
-        endDate: meta.endDate,
-        weekLabel: meta.weekLabel,
-        closedAt: meta.endDate,
-        avgClose: fin.metrics.avgClose,
-        kpis: fin.kpis,
-        incomeStatement: fin.incomeStatement,
-        cashFlow: {
-          endingCash: fin.metrics.endingCash,
-          operating: fin.incomeStatement.netIncome + fin.incomeStatement.depreciation,
-          investing: 0,
-          financing: 0
-        },
-        autoSettled: true,
-        irQuestions: [],
-        ceoAnswers: {}
-      });
-    });
-
-    stateObj.weeklyEarningsHistory = Array.from(byClosed.values()).sort((a, b) => a.closedAt.localeCompare(b.closedAt));
-  }
-
-  function loadLocalState() {
-    try {
-      let raw = localStorage.getItem(STORAGE_KEY);
-      let migratedFrom = null;
-      if (!raw) {
-        for (const legacyKey of LEGACY_STORAGE_KEYS) {
-          const legacyRaw = localStorage.getItem(legacyKey);
-          if (legacyRaw) {
-            raw = legacyRaw;
-            migratedFrom = legacyKey;
-            break;
-          }
-        }
-      }
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.dailyRecords) && parsed.dailyRecords.length > 0) {
-          const needsV95Persist = !(parsed.migrations && parsed.migrations.v95Replay20261220);
-          const needsV951Persist = !(parsed.migrations && parsed.migrations.v951ChainRepair20261220_22);
-          const needsV10Persist = Number(parsed.schemaVersion || 0) < LOCAL_SCHEMA_VERSION || !(parsed.migrations && parsed.migrations.v20261226_planMasterV10);
-          if (needsV10Persist && !localStorage.getItem(BACKUP_PRE_V10_KEY)) {
-            try { localStorage.setItem(BACKUP_PRE_V10_KEY, raw); } catch (_) {}
-          }
-          const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist) {
-            window.HSPC.safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
-          }
-          return normalized;
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to load local state:", e);
-    }
-    return window.HSPC.createInitialState();
-  }
-
-  const PENDING_SYNC_KEY = "HSPC_PENDING_SYNC";
   let deferredPwaPrompt = null;
 
   function updateCloudUiStatus(msg) {
@@ -1299,623 +421,12 @@
     if (msgEl && msg) msgEl.textContent = msg;
   }
 
-  const SECTION_KEYS = ["dailyRecords", "partialRecords", "plans", "study", "workout", "studyTimer", "news", "approvals", "orchestration", "intraday", "settings"];
-  const TOMBSTONE_BUCKETS = ["customEvents", "timerLogs", "reports", "approvals", "carryOverTray", "dividends"];
-  const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-  const timerLogKeyFn = (l) => (l && (l.id || `${l.date}|${l.subject}|${l.startTime}|${l.minutes}`)) || "";
-  const reportKeyFn = (r) => (r && (r.id || `${r.periodType}|${r.periodKey}|${r.date}`)) || "";
-  const customEventKeyFn = (e) => (e && (e.id || `${e.date}|${e.title}`)) || "";
-  const approvalKeyFn = (a) => (a && a.id) || "";
-
-  function recordDeletedId(st, bucket, key) {
-    if (!st || !key || !TOMBSTONE_BUCKETS.includes(bucket)) return;
-    if (!st.deletedIds || typeof st.deletedIds !== "object") {
-      st.deletedIds = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {} };
-    }
-    if (!st.deletedIds[bucket] || typeof st.deletedIds[bucket] !== "object") {
-      st.deletedIds[bucket] = {};
-    }
-    st.deletedIds[bucket][String(key)] = Date.now();
-  }
-
-  function getSecTs(st, key) {
-    if (!st) return 0;
-    const sMap = st.sectionUpdatedAt;
-    if (sMap && typeof sMap[key] === "number" && sMap[key] > 0) return sMap[key];
-    return Number(st.lastModifiedMs || 0);
-  }
-
-  function mergeByKey(localArr, remoteArr, keyFn, preferRemote) {
-    const map = new Map();
-    const first = preferRemote ? (localArr || []) : (remoteArr || []);
-    const second = preferRemote ? (remoteArr || []) : (localArr || []);
-    first.forEach((it) => {
-      if (!it) return;
-      const k = keyFn(it);
-      if (k) map.set(k, it);
-    });
-    second.forEach((it) => {
-      if (!it) return;
-      const k = keyFn(it);
-      if (k) map.set(k, it);
-    });
-    return Array.from(map.values());
-  }
-
-  function mergeStates(localState, remoteState) {
-    if (!remoteState || !Array.isArray(remoteState.dailyRecords) || remoteState.dailyRecords.length === 0) {
-      return { merged: localState, needPush: true, changedLocal: false };
-    }
-    // §4.2 계약 ①: schemaVersion 상위 원격 감지 시 병합·Push 즉시 차단
-    const localSchema = Number(localState?.schemaVersion || 0);
-    const remoteSchema = Number(remoteState?.schemaVersion || 0);
-    if (remoteSchema > LOCAL_SCHEMA_VERSION) {
-      return { merged: localState, needPush: false, changedLocal: false, blockedByNewerSchema: true, remoteSchema };
-    }
-    const localTs = Number(localState?.lastModifiedMs || 0);
-    const remoteTs = Number(remoteState?.lastModifiedMs || 0);
-    const remoteNewerGlobal = remoteTs >= localTs;
-    const merged = JSON.parse(JSON.stringify(remoteNewerGlobal ? remoteState : localState));
-    const secOut = {};
-    let needPush = false;
-    let changedLocal = false;
-
-    SECTION_KEYS.forEach((k) => {
-      const lT = getSecTs(localState, k);
-      const rT = getSecTs(remoteState, k);
-      secOut[k] = Math.max(lT, rT);
-      if (lT > rT) needPush = true;
-      if (rT > lT) changedLocal = true;
-    });
-
-    // 날짜 키 기반 합집합 병합 (유실 0%) + v10.0.5 ledgerVersion 원격 상위 시 주가 원장 1:1 강제 리셋
-    const localLedgerVer = Number(localState?.ledgerVersion || 1);
-    const remoteLedgerVer = Number(remoteState?.ledgerVersion || 1);
-    const forceRemoteLedger = remoteLedgerVer > localLedgerVer;
-    const dailyRemoteNewer = getSecTs(remoteState, "dailyRecords") >= getSecTs(localState, "dailyRecords");
-    if (forceRemoteLedger) {
-      const rMap = new Map((Array.isArray(remoteState.dailyRecords) ? remoteState.dailyRecords : []).map((r) => [r && r.date, r]).filter(([k]) => Boolean(k)));
-      const lMap = new Map((Array.isArray(localState.dailyRecords) ? localState.dailyRecords : []).map((r) => [r && r.date, r]).filter(([k]) => Boolean(k)));
-      const allD = Array.from(new Set([...rMap.keys(), ...lMap.keys()])).sort();
-      merged.dailyRecords = allD.map((dt) => {
-        const rr = rMap.get(dt);
-        const lr = lMap.get(dt);
-        if (rr && lr) {
-          const out = JSON.parse(JSON.stringify(rr));
-          if (!dailyRemoteNewer && lr.actuals) {
-            out.actuals = JSON.parse(JSON.stringify(lr.actuals));
-          }
-          return out;
-        }
-        return JSON.parse(JSON.stringify(rr || lr));
-      });
-      merged.ledgerVersion = remoteLedgerVer;
-      changedLocal = true;
-    } else {
-      merged.dailyRecords = mergeByKey(
-        localState.dailyRecords,
-        remoteState.dailyRecords,
-        (r) => r.date,
-        dailyRemoteNewer
-      ).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-      if ((localState.dailyRecords || []).length !== merged.dailyRecords.length) changedLocal = true;
-      if ((remoteState.dailyRecords || []).length !== merged.dailyRecords.length) needPush = true;
-      merged.ledgerVersion = Math.max(localLedgerVer, remoteLedgerVer);
-    }
-
-    merged.inbodySeries = mergeByKey(localState.inbodySeries, remoteState.inbodySeries, (i) => i.date, dailyRemoteNewer)
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    merged.externalWeightHistory = mergeByKey(localState.externalWeightHistory, remoteState.externalWeightHistory, (w) => w.date, dailyRemoteNewer)
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-
-    // 삭제 툼스톤 병합 + 90일 경과 항목 자동 GC
-    const nowGcMs = Date.now();
-    const mergedDeleted = { customEvents: {}, timerLogs: {}, reports: {}, approvals: {}, carryOverTray: {}, dividends: {} };
-    TOMBSTONE_BUCKETS.forEach((bucket) => {
-      const lMap = (localState.deletedIds && typeof localState.deletedIds[bucket] === "object") ? localState.deletedIds[bucket] : {};
-      const rMap = (remoteState.deletedIds && typeof remoteState.deletedIds[bucket] === "object") ? remoteState.deletedIds[bucket] : {};
-      const allKeys = new Set([...Object.keys(lMap), ...Object.keys(rMap)]);
-      allKeys.forEach((k) => {
-        const lVal = Number(lMap[k] || 0);
-        const rVal = Number(rMap[k] || 0);
-        const best = Math.max(lVal, rVal);
-        if (best > 0 && nowGcMs - best <= TOMBSTONE_TTL_MS) {
-          mergedDeleted[bucket][k] = best;
-          if (lVal > rVal) needPush = true;
-          if (rVal > lVal) changedLocal = true;
-        } else {
-          if (rVal > 0) needPush = true;
-          if (lVal > 0) changedLocal = true;
-        }
-      });
-    });
-
-    const filterDeleted = (arr, bucket, keyFn, localArr, remoteArr) => {
-      const delMap = mergedDeleted[bucket];
-      const out = (arr || []).filter((it) => {
-        const k = keyFn(it);
-        return !(k && delMap[k]);
-      });
-      const localHadDeleted = (localArr || []).some((it) => {
-        const k = keyFn(it);
-        return Boolean(k && delMap[k]);
-      });
-      const remoteHadDeleted = (remoteArr || []).some((it) => {
-        const k = keyFn(it);
-        return Boolean(k && delMap[k]);
-      });
-      if (localHadDeleted) changedLocal = true;
-      if (remoteHadDeleted) needPush = true;
-      return out;
-    };
-
-    // ID / eventKey 기반 합집합 병합 + 삭제 툼스톤 제외
-    const timerRemoteNewer = getSecTs(remoteState, "studyTimer") >= getSecTs(localState, "studyTimer");
-    const timerBase = timerRemoteNewer ? (remoteState.studyTimer || localState.studyTimer) : (localState.studyTimer || remoteState.studyTimer);
-    merged.studyTimer = Object.assign({}, timerBase || {});
-    merged.studyTimer.logs = filterDeleted(
-      mergeByKey(localState.studyTimer?.logs, remoteState.studyTimer?.logs, timerLogKeyFn, timerRemoteNewer),
-      "timerLogs",
-      timerLogKeyFn,
-      localState.studyTimer?.logs,
-      remoteState.studyTimer?.logs
-    );
-
-    const newsRemoteNewer = getSecTs(remoteState, "news") >= getSecTs(localState, "news");
-    merged.news = mergeByKey(localState.news, remoteState.news, (n) => n.eventKey || n.id, newsRemoteNewer)
-      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
-      .slice(0, 80);
-
-    merged.publishedReports = filterDeleted(
-      mergeByKey(localState.publishedReports, remoteState.publishedReports, reportKeyFn, remoteNewerGlobal),
-      "reports",
-      reportKeyFn,
-      localState.publishedReports,
-      remoteState.publishedReports
-    );
-    merged.customEvents = filterDeleted(
-      (() => {
-        const lEv = localState.customEvents || [];
-        const rEv = remoteState.customEvents || [];
-        const map = new Map();
-        const mergeEv = (ev) => {
-          if (!ev) return;
-          const k = customEventKeyFn(ev);
-          if (!k) return;
-          const prev = map.get(k);
-          if (!prev) { map.set(k, Object.assign({}, ev)); return; }
-          const pTs = Number(prev.updatedAt || 0);
-          const nTs = Number(ev.updatedAt || 0);
-          const win = nTs >= pTs ? ev : prev;
-          const lose = nTs >= pTs ? prev : ev;
-          map.set(k, Object.assign({}, lose, win, {
-            startTime: win.startTime || lose.startTime || "",
-            endTime: win.endTime || lose.endTime || "",
-            preTravelMin: win.preTravelMin !== undefined ? win.preTravelMin : (lose.preTravelMin || 0),
-            postTravelMin: win.postTravelMin !== undefined ? win.postTravelMin : (lose.postTravelMin || 0)
-          }));
-        };
-        lEv.forEach(mergeEv);
-        rEv.forEach(mergeEv);
-        return Array.from(map.values());
-      })(),
-      "customEvents",
-      customEventKeyFn,
-      localState.customEvents,
-      remoteState.customEvents
-    );
-
-    // §4.2 계약 나머지 7종 무손실 병합
-    merged.schemaVersion = Math.max(LOCAL_SCHEMA_VERSION, localSchema, remoteSchema);
-
-    // fy2026ClosingSnapshot: locked === true 불변 잠금 영구 우선
-    const lSnap = localState.fy2026ClosingSnapshot || null;
-    const rSnap = remoteState.fy2026ClosingSnapshot || null;
-    if (lSnap && lSnap.locked && !(rSnap && rSnap.locked)) {
-      merged.fy2026ClosingSnapshot = JSON.parse(JSON.stringify(lSnap));
-      needPush = true;
-    } else if (rSnap && rSnap.locked && !(lSnap && lSnap.locked)) {
-      merged.fy2026ClosingSnapshot = JSON.parse(JSON.stringify(rSnap));
-      changedLocal = true;
-    } else if (lSnap && rSnap) {
-      const rWinSnap = Number(rSnap.lockedAt || 0) >= Number(lSnap.lockedAt || 0);
-      merged.fy2026ClosingSnapshot = JSON.parse(JSON.stringify(rWinSnap ? rSnap : lSnap));
-    } else {
-      merged.fy2026ClosingSnapshot = JSON.parse(JSON.stringify(rSnap || lSnap || null));
-    }
-
-    // agentColumns: id/eventKey 합집합 + date 내림차순 최대 60건 (신규 유입 시 changedLocal = true 보장)
-    const prevColKeySet = new Set((Array.isArray(localState.agentColumns) ? localState.agentColumns : []).map((c) => (c && (c.id || c.eventKey)) || "").filter(Boolean));
-    merged.agentColumns = mergeByKey(localState.agentColumns, remoteState.agentColumns, (c) => (c && (c.id || c.eventKey)) || "", newsRemoteNewer)
-      .sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))
-      .slice(0, 60);
-    if (merged.agentColumns.some((c) => { const k = (c && (c.id || c.eventKey)) || ""; return k && !prevColKeySet.has(k); }) ||
-        merged.agentColumns.length !== prevColKeySet.size) {
-      changedLocal = true;
-    }
-
-    // offDays: 날짜 키 합집합, 동일 날짜 충돌 시 updatedAt 최신값
-    merged.offDays = {};
-    const allOffDates = new Set([...Object.keys(localState.offDays || {}), ...Object.keys(remoteState.offDays || {})]);
-    allOffDates.forEach((d) => {
-      const lv = (localState.offDays || {})[d];
-      const rv = (remoteState.offDays || {})[d];
-      if (lv && !rv) { merged.offDays[d] = Object.assign({}, lv); needPush = true; }
-      else if (rv && !lv) { merged.offDays[d] = Object.assign({}, rv); changedLocal = true; }
-      else if (lv && rv) {
-        merged.offDays[d] = Number(rv.updatedAt || 0) >= Number(lv.updatedAt || 0) ? Object.assign({}, rv) : Object.assign({}, lv);
-      }
-    });
-
-    // routineChecks: 날짜·항목 2단 키 합집합, updatedAt 최신값 (동률 시 done: true 우선)
-    merged.routineChecks = {};
-    const allRcDates = new Set([...Object.keys(localState.routineChecks || {}), ...Object.keys(remoteState.routineChecks || {})]);
-    allRcDates.forEach((d) => {
-      const lObj = (localState.routineChecks || {})[d] || {};
-      const rObj = (remoteState.routineChecks || {})[d] || {};
-      const itemKeys = new Set([...Object.keys(lObj), ...Object.keys(rObj)]);
-      const dest = {};
-      itemKeys.forEach((ik) => {
-        const lv = lObj[ik];
-        const rv = rObj[ik];
-        if (lv && !rv) { dest[ik] = Object.assign({}, lv); needPush = true; }
-        else if (rv && !lv) { dest[ik] = Object.assign({}, rv); changedLocal = true; }
-        else if (lv && rv) {
-          const lt = Number(lv.updatedAt || 0);
-          const rt = Number(rv.updatedAt || 0);
-          if (rt > lt) dest[ik] = Object.assign({}, rv);
-          else if (lt > rt) dest[ik] = Object.assign({}, lv);
-          else dest[ik] = { done: Boolean(lv.done || rv.done), updatedAt: lt };
-        }
-      });
-      merged.routineChecks[d] = dest;
-    });
-
-    // routineLayouts: 날짜 키 합집합, updatedAt 최신값 우선 (reset: true 툼스톤 포함)
-    merged.routineLayouts = {};
-    const allLayoutDates = new Set([...Object.keys(localState.routineLayouts || {}), ...Object.keys(remoteState.routineLayouts || {})]);
-    allLayoutDates.forEach((d) => {
-      const lv = (localState.routineLayouts || {})[d];
-      const rv = (remoteState.routineLayouts || {})[d];
-      if (lv && !rv) {
-        merged.routineLayouts[d] = JSON.parse(JSON.stringify(lv));
-        needPush = true;
-      } else if (rv && !lv) {
-        merged.routineLayouts[d] = JSON.parse(JSON.stringify(rv));
-        changedLocal = true;
-      } else if (lv && rv) {
-        const lt = Number(lv.updatedAt || 0);
-        const rt = Number(rv.updatedAt || 0);
-        if (rt >= lt) {
-          merged.routineLayouts[d] = JSON.parse(JSON.stringify(rv));
-          if (rt > lt || Boolean(rv.reset) !== Boolean(lv.reset)) changedLocal = true;
-        } else {
-          merged.routineLayouts[d] = JSON.parse(JSON.stringify(lv));
-          needPush = true;
-        }
-      }
-    });
-
-    // mediaMonthlySnapshots: 월 키 합집합, updatedAt 최신값
-    merged.mediaMonthlySnapshots = {};
-    const allMediaM = new Set([...Object.keys(localState.mediaMonthlySnapshots || {}), ...Object.keys(remoteState.mediaMonthlySnapshots || {})]);
-    allMediaM.forEach((ym) => {
-      const lv = (localState.mediaMonthlySnapshots || {})[ym];
-      const rv = (remoteState.mediaMonthlySnapshots || {})[ym];
-      if (lv && !rv) { merged.mediaMonthlySnapshots[ym] = Object.assign({}, lv); needPush = true; }
-      else if (rv && !lv) { merged.mediaMonthlySnapshots[ym] = Object.assign({}, rv); changedLocal = true; }
-      else if (lv && rv) {
-        merged.mediaMonthlySnapshots[ym] = Number(rv.updatedAt || 0) >= Number(lv.updatedAt || 0) ? Object.assign({}, rv) : Object.assign({}, lv);
-      }
-    });
-
-    // mediaPipeline: 단일 객체 updatedAt 최신값
-    {
-      const lv = localState.mediaPipeline || null;
-      const rv = remoteState.mediaPipeline || null;
-      if (lv && !rv) { merged.mediaPipeline = Object.assign({}, lv); needPush = true; }
-      else if (rv && !lv) { merged.mediaPipeline = Object.assign({}, rv); changedLocal = true; }
-      else if (lv && rv) {
-        const lt = Number(lv.updatedAt || 0);
-        const rt = Number(rv.updatedAt || 0);
-        if (rt >= lt) {
-          merged.mediaPipeline = Object.assign({}, rv);
-          if (rt > lt) changedLocal = true;
-        } else {
-          merged.mediaPipeline = Object.assign({}, lv);
-          needPush = true;
-        }
-      } else {
-        merged.mediaPipeline = { stage: "plan", title: "", lastUploadDate: "", active: false, updatedAt: 0 };
-      }
-    }
-
-    // inbodyUnavailable: 주차 키 합집합, updatedAt 최신값
-    merged.inbodyUnavailable = {};
-    const allIbW = new Set([...Object.keys(localState.inbodyUnavailable || {}), ...Object.keys(remoteState.inbodyUnavailable || {})]);
-    allIbW.forEach((wk) => {
-      const lv = (localState.inbodyUnavailable || {})[wk];
-      const rv = (remoteState.inbodyUnavailable || {})[wk];
-      if (lv && !rv) { merged.inbodyUnavailable[wk] = Object.assign({}, lv); needPush = true; }
-      else if (rv && !lv) { merged.inbodyUnavailable[wk] = Object.assign({}, rv); changedLocal = true; }
-      else if (lv && rv) {
-        merged.inbodyUnavailable[wk] = Number(rv.updatedAt || 0) >= Number(lv.updatedAt || 0) ? Object.assign({}, rv) : Object.assign({}, lv);
-      }
-    });
-
-    // carryOverTray: id 합집합 + deletedIds.carryOverTray 툼스톤 필터
-    const plansRemoteNewer = getSecTs(remoteState, "plans") >= getSecTs(localState, "plans");
-    merged.carryOverTray = filterDeleted(
-      mergeByKey(localState.carryOverTray, remoteState.carryOverTray, (x) => (x && x.id) || "", plansRemoteNewer),
-      "carryOverTray",
-      (x) => (x && x.id) || "",
-      localState.carryOverTray,
-      remoteState.carryOverTray
-    );
-    merged.marketEvents = mergeByKey(localState.marketEvents, remoteState.marketEvents, (e) => e.id || `${e.type}|${e.date}|${e.periodKey}`, remoteNewerGlobal);
-
-    const approvalsRemoteNewer = getSecTs(remoteState, "approvals") >= getSecTs(localState, "approvals");
-    merged.approvals = filterDeleted(
-      mergeByKey(localState.approvals, remoteState.approvals, approvalKeyFn, approvalsRemoteNewer),
-      "approvals",
-      approvalKeyFn,
-      localState.approvals,
-      remoteState.approvals
-    );
-    const localNotif = Array.isArray(localState.notifiedApprovalIds) ? localState.notifiedApprovalIds : [];
-    const remoteNotif = Array.isArray(remoteState.notifiedApprovalIds) ? remoteState.notifiedApprovalIds : [];
-    const notifSet = new Set([...localNotif, ...remoteNotif]);
-    merged.notifiedApprovalIds = Array.from(notifSet).slice(-200);
-    if (merged.notifiedApprovalIds.length > localNotif.length) changedLocal = true;
-    if (merged.notifiedApprovalIds.length > remoteNotif.length) needPush = true;
-
-    // 섹션 단위 최신 타임스탬프 채택
-    const pickSec = (secKey, prop) => {
-      const rWin = getSecTs(remoteState, secKey) >= getSecTs(localState, secKey);
-      const chosen = rWin ? (remoteState[prop] ?? localState[prop]) : (localState[prop] ?? remoteState[prop]);
-      if (chosen !== undefined) merged[prop] = JSON.parse(JSON.stringify(chosen));
-    };
-    pickSec("plans", "plans");
-    pickSec("study", "study");
-    pickSec("workout", "workout");
-    // v10.0.4: workout.syncSameValueSetsUpdatedAt 기준 무손실 병합 (동률/초기 마이그레이션 시 명시적 boolean 우선, 미설정 시 true)
-    if (merged.workout && typeof merged.workout === "object") {
-      const lWo = localState.workout && typeof localState.workout === "object" ? localState.workout : {};
-      const rWo = remoteState.workout && typeof remoteState.workout === "object" ? remoteState.workout : {};
-      const lSyncTs = Number(lWo.syncSameValueSetsUpdatedAt || 0);
-      const rSyncTs = Number(rWo.syncSameValueSetsUpdatedAt || 0);
-      const lHasBool = typeof lWo.syncSameValueSets === "boolean";
-      const rHasBool = typeof rWo.syncSameValueSets === "boolean";
-      if (rSyncTs > lSyncTs) {
-        merged.workout.syncSameValueSets = rHasBool ? rWo.syncSameValueSets : (lHasBool ? lWo.syncSameValueSets : true);
-        merged.workout.syncSameValueSetsUpdatedAt = rSyncTs;
-      } else if (lSyncTs > rSyncTs) {
-        merged.workout.syncSameValueSets = lHasBool ? lWo.syncSameValueSets : (rHasBool ? rWo.syncSameValueSets : true);
-        merged.workout.syncSameValueSetsUpdatedAt = lSyncTs;
-        needPush = true;
-      } else {
-        merged.workout.syncSameValueSets = rHasBool ? rWo.syncSameValueSets : (lHasBool ? lWo.syncSameValueSets : true);
-        merged.workout.syncSameValueSetsUpdatedAt = Math.max(lSyncTs, rSyncTs);
-      }
-      // v10.1.1 Phase 2: workout.history 레코드별 updatedAt LWW 병합 (사후 durationSec 수정 유실 방지)
-      const lHist = Array.isArray(lWo.history) ? lWo.history : [];
-      const rHist = Array.isArray(rWo.history) ? rWo.history : [];
-      if (lHist.length > 0 || rHist.length > 0) {
-        const histMap = new Map();
-        const histKey = (rec) => rec && rec.id ? String(rec.id) : `${rec?.date || ""}|${rec?.routineId || ""}|${rec?.startedAt || 0}`;
-        const histTs = (rec) => Number(rec?.updatedAt || rec?.endedAt || rec?.startedAt || 0);
-        rHist.forEach((rec) => { if (rec) histMap.set(histKey(rec), JSON.parse(JSON.stringify(rec))); });
-        lHist.forEach((rec) => {
-          if (!rec) return;
-          const k = histKey(rec);
-          const prev = histMap.get(k);
-          if (!prev || histTs(rec) > histTs(prev)) {
-            histMap.set(k, JSON.parse(JSON.stringify(rec)));
-            needPush = true;
-          }
-        });
-        merged.workout.history = Array.from(histMap.values()).sort((a, b) => {
-          const da = String(a?.date || "");
-          const db = String(b?.date || "");
-          if (da !== db) return db.localeCompare(da);
-          return Number(b?.endedAt || b?.startedAt || 0) - Number(a?.endedAt || a?.startedAt || 0);
-        });
-      }
-    }
-    pickSec("partialRecords", "partialRecords");
-    pickSec("settings", "weeklyGuidance");
-    pickSec("settings", "savingsAccounts");
-    pickSec("partialRecords", "activeDraft");
-    pickSec("dailyRecords", "company");
-    pickSec("dailyRecords", "weeklyEarningsHistory");
-    pickSec("dailyRecords", "monthlyEarningsHistory");
-    pickSec("settings", "consensusHistory");
-    pickSec("orchestration", "orchestration");
-
-    // v10.2 preview: taxDividend2027 스칼라 LWW + dividends 배열 ID 합집합(updatedAt LWW & tombstone 제외)
-    const lTd = localState.taxDividend2027 && typeof localState.taxDividend2027 === "object" ? localState.taxDividend2027 : {};
-    const rTd = remoteState.taxDividend2027 && typeof remoteState.taxDividend2027 === "object" ? remoteState.taxDividend2027 : {};
-    const lTdTs = Number(lTd.updatedAt || 0);
-    const rTdTs = Number(rTd.updatedAt || 0);
-    const tdWin = rTdTs >= lTdTs ? rTd : lTd;
-    if (lTdTs > rTdTs) needPush = true;
-    const divTomb = mergedDeleted.dividends || {};
-    const divMap = new Map();
-    const putDiv = (arr) => {
-      (Array.isArray(arr) ? arr : []).forEach((it) => {
-        if (!it || !it.id) return;
-        const id = String(it.id);
-        if (divTomb[id]) return;
-        const prev = divMap.get(id);
-        const curTs = Number(it.updatedAt || 0);
-        const prevTs = prev ? Number(prev.updatedAt || 0) : -1;
-        if (!prev || curTs > prevTs) {
-          divMap.set(id, JSON.parse(JSON.stringify(it)));
-        }
-      });
-    };
-    putDiv(rTd.dividends);
-    putDiv(lTd.dividends);
-    if ((lTd.dividends || []).some((it) => it && it.id && !divTomb[String(it.id)] && !(rTd.dividends || []).some((x) => x && x.id === it.id))) {
-      needPush = true;
-    }
-    merged.taxDividend2027 = {
-      isaLimitType: tdWin.isaLimitType === "seomin" ? "seomin" : "general",
-      isaNonTaxUsedKrw: Math.max(0, Number(tdWin.isaNonTaxUsedKrw || 0)),
-      pensionContribKrw: Math.max(0, Number(tdWin.pensionContribKrw || 0)),
-      irpContribKrw: Math.max(0, Number(tdWin.irpContribKrw || 0)),
-      dividends: Array.from(divMap.values()).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || Number(b.updatedAt || 0) - Number(a.updatedAt || 0)),
-      updatedAt: Math.max(lTdTs, rTdTs)
-    };
-
-    merged.deletedIds = mergedDeleted;
-    merged.sectionUpdatedAt = secOut;
-    merged.lastModifiedMs = Math.max(localTs, remoteTs, ...Object.values(secOut));
-
-    // v10.0.5: No-Rewrite 단일 권위 원장 병합 (CLOSED > bars.length > updatedAt/lastBarTs, 재계산 0회)
-    const intradaySig = (obj) => {
-      if (!obj || !Array.isArray(obj.bars) || obj.bars.length === 0) return obj ? `${obj.date || ""}|0|${obj.closed ? 1 : 0}` : "null";
-      const last = obj.bars[obj.bars.length - 1];
-      const evs = Array.isArray(obj.events) ? obj.events : [];
-      return `${obj.date || ""}|${obj.closed ? 1 : 0}|${obj.prevClose || 0}|${obj.open || 0}|${obj.high || 0}|${obj.low || 0}|${obj.currentPrice || last.close || 0}|${obj.bars.length}|${last.ts || 0}|${Number(obj.archivedCatalystWon || 0)}|${evs.length}`;
-    };
-
-    const mergeIntradayPair = (a, b, aSecTs, bSecTs) => {
-      if (!a && !b) return null;
-      if (!a) return JSON.parse(JSON.stringify(b));
-      if (!b) return JSON.parse(JSON.stringify(a));
-      const dA = String(a.date || "");
-      const dB = String(b.date || "");
-      if (dA && dB && dA !== dB) {
-        return JSON.parse(JSON.stringify(dA > dB ? a : b));
-      }
-      const aBars = Array.isArray(a.bars) ? a.bars : [];
-      const bBars = Array.isArray(b.bars) ? b.bars : [];
-      const aClosed = Boolean(a.closed || a.sessionStatus === "CLOSED");
-      const bClosed = Boolean(b.closed || b.sessionStatus === "CLOSED");
-      const aLastTs = Number(a.lastBarTs || (aBars.length ? aBars[aBars.length - 1].ts : 0) || 0);
-      const bLastTs = Number(b.lastBarTs || (bBars.length ? bBars[bBars.length - 1].ts : 0) || 0);
-
-      let pickB = false;
-      if (bClosed !== aClosed) {
-        pickB = bClosed;
-      } else if (bBars.length !== aBars.length) {
-        pickB = bBars.length > aBars.length;
-      } else if ((bSecTs || 0) !== (aSecTs || 0)) {
-        pickB = (bSecTs || 0) > (aSecTs || 0);
-      } else {
-        pickB = bLastTs >= aLastTs;
-      }
-      const winner = JSON.parse(JSON.stringify(pickB ? b : a));
-
-      // 감사 로그(events)만 dedupKey 합집합 보존 — winner.bars/OHLCV는 1원도 수정하지 않음
-      const evtMap = new Map();
-      const addEvts = (arr) => {
-        (Array.isArray(arr) ? arr : []).forEach((ev) => {
-          if (!ev) return;
-          const k = ev.type === "OPEN"
-            ? `${ev.ts || 0}|OPEN`
-            : (ev.dedupKey ? String(ev.dedupKey) : `${ev.ts || 0}|${ev.type || ""}|${ev.label || ""}`);
-          if (!evtMap.has(k)) evtMap.set(k, Object.assign({}, ev));
-        });
-      };
-      addEvts(pickB ? b.events : a.events);
-      addEvts(pickB ? a.events : b.events);
-      let archivedCat = Math.max(Number(a.archivedCatalystWon || 0), Number(b.archivedCatalystWon || 0));
-      const allSorted = Array.from(evtMap.values()).sort((x, y) => (x.ts || 0) - (y.ts || 0));
-      if (allSorted.length > 60) {
-        const dropped = allSorted.splice(0, allSorted.length - 60);
-        dropped.forEach((d) => { if (d && d.type !== "OPEN") archivedCat += Number(d.deltaWon) || 0; });
-      }
-      winner.date = winner.date || dA || dB || "";
-      winner.events = allSorted;
-      winner.archivedCatalystWon = archivedCat;
-      winner.lastActivityMs = Math.max(Number(a.lastActivityMs || 0), Number(b.lastActivityMs || 0));
-      if (aClosed || bClosed) winner.closed = true;
-      return winner;
-    };
-
-    if (forceRemoteLedger) {
-      merged.intraday = remoteState.intraday ? JSON.parse(JSON.stringify(remoteState.intraday)) : null;
-      merged.intradayHistory = remoteState.intradayHistory ? JSON.parse(JSON.stringify(remoteState.intradayHistory)) : [];
-      merged.intradayAfterHoursQueue = Array.isArray(remoteState.intradayAfterHoursQueue)
-        ? JSON.parse(JSON.stringify(remoteState.intradayAfterHoursQueue))
-        : [];
-      merged.sectionUpdatedAt.intraday = Math.max(getSecTs(localState, "intraday"), getSecTs(remoteState, "intraday"));
-      return { merged, needPush: false, changedLocal: true, forcedLedgerReset: true };
-    }
-
-    const lIntraTs = getSecTs(localState, "intraday");
-    const rIntraTs = getSecTs(remoteState, "intraday");
-    const chosenIntra = mergeIntradayPair(localState.intraday, remoteState.intraday, lIntraTs, rIntraTs);
-    if (chosenIntra) {
-      merged.intraday = chosenIntra;
-    }
-
-    // intradayHistory 날짜 키 합집합 무손실 병합 (배열 또는 객체 모두 지원)
-    const toHistMap = (h) => {
-      const m = {};
-      if (Array.isArray(h)) {
-        h.forEach((item) => { if (item && item.date) m[String(item.date)] = item; });
-      } else if (h && typeof h === "object") {
-        Object.keys(h).forEach((k) => { if (h[k]) m[k] = h[k]; });
-      }
-      return m;
-    };
-    const lHist = toHistMap(localState.intradayHistory);
-    const rHist = toHistMap(remoteState.intradayHistory);
-    const allDates = Array.from(new Set([...Object.keys(lHist), ...Object.keys(rHist)])).sort();
-    if (allDates.length > 0) {
-      const mergedHistArr = [];
-      const mergedHistObj = {};
-      allDates.forEach((d) => {
-        const best = mergeIntradayPair(lHist[d], rHist[d], lIntraTs, rIntraTs);
-        if (best) {
-          if (!best.date) best.date = d;
-          mergedHistArr.push(best);
-          mergedHistObj[d] = best;
-        }
-      });
-      merged.intradayHistory = Array.isArray(localState.intradayHistory) || Array.isArray(remoteState.intradayHistory)
-        ? mergedHistArr
-        : mergedHistObj;
-    }
-
-    // v10.0.5: 소급 리플레이 0회 — 원격 권위 원장과 동일 시 needPush = false 유지
-    const remoteIntraSig = intradaySig(remoteState.intraday);
-    const localIntraSig = intradaySig(localState.intraday);
-    if (merged.intraday) {
-      const finalSig = intradaySig(merged.intraday);
-      if (localIntraSig !== finalSig) changedLocal = true;
-      if (remoteIntraSig !== finalSig) needPush = true;
-    }
-
-    return { merged, needPush: needPush || localTs > remoteTs, changedLocal: changedLocal || remoteTs > localTs };
-  }
-
-  function pruneStateJson(st) {
-    if (!st || typeof st !== "object") return JSON.stringify(st);
-    const copy = JSON.parse(JSON.stringify(st));
-    if (Array.isArray(copy.intradayHistory) && copy.intradayHistory.length > 5) {
-      copy.intradayHistory = copy.intradayHistory
-        .slice()
-        .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
-        .slice(-5);
-    } else if (copy.intradayHistory && typeof copy.intradayHistory === "object" && !Array.isArray(copy.intradayHistory)) {
-      const keys = Object.keys(copy.intradayHistory).sort();
-      while (keys.length > 5) delete copy.intradayHistory[keys.shift()];
-    }
-    if (Array.isArray(copy.news) && copy.news.length > 50) {
-      copy.news = copy.news.slice(0, 50);
-    }
-    return JSON.stringify(copy);
-  }
-
   function safeSavePendingFlag() {
     window.HSPC.safeStorageSet(PENDING_SYNC_KEY, "1");
   }
 
   async function _doPushNow(opts) {
+    if (IS_E2E_READONLY) return false;
     const CS = window.HSPC.CloudSync;
     const useKeepalive = Boolean(opts && opts.keepalive);
     if (CS && CS.isConfigured()) {
@@ -2054,44 +565,6 @@
     const hasPending = hadTimer || localStorage.getItem(PENDING_SYNC_KEY) === "1";
     if (!hasPending) return;
     pushStateToServer({ keepalive: true });
-  }
-
-  function loadCachedFinanceDashboard() {
-    try {
-      const raw = localStorage.getItem(FIN_DASH_CACHE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      return (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.portfolio) ? parsed : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function getFinanceDashboardMeta() {
-    try {
-      const raw = localStorage.getItem(FIN_DASH_META_KEY);
-      if (!raw) return { source: "cache", fetchedAt: "" };
-      const parsed = JSON.parse(raw);
-      return {
-        source: parsed && parsed.source === "live" ? "live" : "cache",
-        fetchedAt: String(parsed?.fetchedAt || "")
-      };
-    } catch (_) {
-      return { source: "cache", fetchedAt: "" };
-    }
-  }
-
-  function saveCachedFinanceDashboard(obj, source) {
-    if (!obj || typeof obj !== "object" || Array.isArray(obj) || !obj.portfolio) return false;
-    try {
-      const serialized = JSON.stringify(obj);
-      if (window.HSPC && window.HSPC.safeStorageSet) window.HSPC.safeStorageSet(FIN_DASH_CACHE_KEY, serialized);
-      else localStorage.setItem(FIN_DASH_CACHE_KEY, serialized);
-      localStorage.setItem(FIN_DASH_META_KEY, JSON.stringify({ source: source || "live", fetchedAt: new Date().toISOString() }));
-      return true;
-    } catch (_) {
-      return false;
-    }
   }
 
   function daysBetweenDatesIso(fromIso, toIso) {
@@ -2255,32 +728,33 @@
   }
 
   function buildDashboardScorecardHtml(state, finDataOpt) {
+    const st = state && typeof state === "object" ? state : {};
     const todayStr = window.HSPC.getTodayLocalStr();
-    const recToday = (state.dailyRecords || []).find((r) => r.date === todayStr)
-      || (state.partialRecords && state.partialRecords[todayStr])
-      || (state.activeDraft && state.activeDraft.date === todayStr ? state.activeDraft : null);
-    const rndMin = Number(recToday?.actuals?.rnd?.studyMinutes || 0);
-    const rndUnits = Number(recToday?.actuals?.rnd?.completedPages || 0);
+    const recToday = Store.safeArr(st.dailyRecords).find((r) => r && r.date === todayStr)
+      || (st.partialRecords && st.partialRecords[todayStr])
+      || (st.activeDraft && st.activeDraft.date === todayStr ? st.activeDraft : null);
+    const rndMin = Store.safeNum(recToday?.actuals?.rnd?.studyMinutes, 0);
+    const rndUnits = Store.safeNum(recToday?.actuals?.rnd?.completedPages, 0);
     const rndTime = `${Math.floor(rndMin / 60)}h ${Math.round(rndMin % 60)}m`;
 
-    const hcVol = Number(recToday?.actuals?.healthcare?.volumeKg || 0);
-    const hcProt = Number(recToday?.actuals?.healthcare?.proteinG || 0);
-    const hcKcal = Number(recToday?.actuals?.healthcare?.kcal || 0);
+    const hcVol = Store.safeNum(recToday?.actuals?.healthcare?.volumeKg, 0);
+    const hcProt = Store.safeNum(recToday?.actuals?.healthcare?.proteinG, 0);
+    const hcKcal = Store.safeNum(recToday?.actuals?.healthcare?.kcal, 0);
     const hcDef = (window.HSPC.HcAnalytics && typeof window.HSPC.HcAnalytics.computePrevDayNutritionDeficit === "function")
-      ? window.HSPC.HcAnalytics.computePrevDayNutritionDeficit(state, todayStr)
+      ? window.HSPC.HcAnalytics.computePrevDayNutritionDeficit(st, todayStr)
       : { isDeficit: false };
 
     const finData = finDataOpt !== undefined ? finDataOpt : loadCachedFinanceDashboard();
     const pf = finData && finData.portfolio ? finData.portfolio : null;
-    const finMain = pf ? `${Math.round(Number(pf.totalAssetsKrw || 0) / 10000).toLocaleString()}만` : "대기";
-    const finSub = pf ? `현금 ${Number(pf.cashRatioPct || 0).toFixed(1)}%` : "동기화 대기";
+    const finMain = pf ? `${Math.round(Store.safeNum(pf.totalAssetsKrw, 0) / 10000).toLocaleString()}만` : "대기";
+    const finSub = pf ? `현금 ${Store.safeNum(pf.cashRatioPct, 0).toFixed(1)}%` : "동기화 대기";
     const finGuardCls = !pf ? "is-neutral" : (String(pf.cashStatus || "green").toLowerCase() === "red" ? "is-danger" : (pf.dca2027H1 && pf.dca2027H1.cashGuardPass === false ? "is-warn" : "is-ok"));
 
-    const mInfo = getMediaStatusSummary(state, todayStr);
+    const mInfo = getMediaStatusSummary(st, todayStr);
     const mediaSub = mInfo.gapDays !== null ? `D+${mInfo.gapDays}` : (mInfo.isActive ? "제작 중" : "수험 보호");
 
-    const sleepH = Number(recToday?.actuals?.infra?.sleepHours || 0);
-    const sleepReg = Number(recToday?.actuals?.infra?.sleepRegularity || 0);
+    const sleepH = Store.safeNum(recToday?.actuals?.infra?.sleepHours, 0);
+    const sleepReg = Store.safeNum(recToday?.actuals?.infra?.sleepRegularity, 0);
 
     return `
       <div class="dash-sc-grid">
@@ -3918,6 +2392,83 @@
     }
   }
 
+  // Bio-Twin 2027 (v10.2) Layer 1 3-line action card (0 formulas / 0 Greek chars)
+  function buildBioTwinLayer1CardHtml(state, options) {
+    const ev = (window.HSPC.evaluateBioTwinLayer1 && typeof window.HSPC.evaluateBioTwinLayer1 === "function")
+      ? window.HSPC.evaluateBioTwinLayer1(state, options)
+      : {
+          lines: [
+            { badge: "🔴 경고", tone: "red", text: "골격근 34kg 0% · 체지방 16% 100% (표준 17주 32.7kg / 압축 11주 32.8kg)" },
+            { badge: "처방 A", tone: "ok", text: "현행 2027 1st Routine · 순탄수 305~308g 유지" },
+            { badge: "오늘 핵심", tone: "crimson", text: "고정 단백질 앵커 2슬롯(70g) 최우선 섭취로 136g 이상 완주" }
+          ]
+        };
+    const rowsHtml = (ev.lines || []).slice(0, 3).map((ln) => {
+      const toneCls = ["ok", "warn", "red", "info", "crimson"].includes(ln.tone) ? `is-${ln.tone}` : "is-info";
+      return `<div class="biotwin-l1-row"><span class="biotwin-l1-badge ${toneCls}">${escapeHtmlSafe(ln.badge)}</span><span class="biotwin-l1-text">${escapeHtmlSafe(ln.text)}</span></div>`;
+    }).join("");
+    return `<section class="biotwin-l1-card" data-biotwin-layer="1" aria-label="Bio-Twin 3줄 행동 카드"><div class="biotwin-l1-head"><span class="biotwin-l1-title">Bio-Twin 2027</span><a class="biotwin-l1-sim-link" href="./hspc_bio_twin_2027.html" data-biotwin-sim="1">시뮬레이터 열기</a></div>${rowsHtml}</section>`;
+  }
+  window.HSPC.buildBioTwinLayer1CardHtml = buildBioTwinLayer1CardHtml;
+
+  function openBioTwinFallbackModal() {
+    if (document.getElementById("bt-sim-fallback-modal")) return;
+    const wrap = document.createElement("div");
+    wrap.id = "bt-sim-fallback-modal";
+    wrap.className = "bt-sim-modal-backdrop";
+    wrap.innerHTML = `<div class="bt-sim-modal" role="dialog" aria-label="Bio-Twin 간이 시뮬레이터">
+      <div class="biotwin-l1-head"><strong style="font-size:14px;color:#0f172a;">Bio-Twin 간이 시뮬레이터</strong><button type="button" class="pt-mini-btn" id="bt-sim-close">닫기</button></div>
+      <label>일일 열량 <span id="bt-val-kcal">2620</span>kcal<input type="range" id="bt-sl-kcal" min="2100" max="3100" step="20" value="2620" /></label>
+      <label>일일 단백질 <span id="bt-val-prot">148</span>g<input type="range" id="bt-sl-prot" min="110" max="200" step="2" value="148" /></label>
+      <label>주간 운동량 <span id="bt-val-vol">57000</span>kg<input type="range" id="bt-sl-vol" min="35000" max="75000" step="1000" value="57000" /></label>
+      <label>수면 점수 <span id="bt-val-sleep">68</span>점<input type="range" id="bt-sl-sleep" min="35" max="95" step="1" value="68" /></label>
+      <div class="bt-sim-result tabular" id="bt-sim-out"></div>
+      <div class="page-subtitle">전체 52주 몬테카를로 시뮬레이터 파일(hspc_bio_twin_2027.html)이 현재 호스트에 없어 경량 모드로 표시됩니다.</div>
+    </div>`;
+    document.body.appendChild(wrap);
+    const updateSim = () => {
+      const kcal = Number(wrap.querySelector("#bt-sl-kcal").value);
+      const prot = Number(wrap.querySelector("#bt-sl-prot").value);
+      const vol = Number(wrap.querySelector("#bt-sl-vol").value);
+      const slp = Number(wrap.querySelector("#bt-sl-sleep").value);
+      wrap.querySelector("#bt-val-kcal").textContent = String(kcal);
+      wrap.querySelector("#bt-val-prot").textContent = String(prot);
+      wrap.querySelector("#bt-val-vol").textContent = String(vol);
+      wrap.querySelector("#bt-val-sleep").textContent = String(slp);
+      const adj = ((prot - 148) * 0.004) + ((vol - 57000) / 20000 * 0.12) + ((slp - 68) * 0.005);
+      const stdSmm = Math.max(31.5, Math.min(34.2, 32.7 + adj)).toFixed(1);
+      const cmpSmm = Math.max(31.6, Math.min(34.3, 32.8 + adj)).toFixed(1);
+      const fatEst = Math.max(11.5, Math.min(22.0, 14.8 + (kcal - 2620) * 0.004)).toFixed(1);
+      wrap.querySelector("#bt-sim-out").textContent = `연말 예상 골격근 · 표준 17주 ${stdSmm}kg / 압축 11주 ${cmpSmm}kg · 예상 체지방률 ${fatEst}%`;
+    };
+    ["#bt-sl-kcal", "#bt-sl-prot", "#bt-sl-vol", "#bt-sl-sleep"].forEach((sel) => {
+      wrap.querySelector(sel).addEventListener("input", updateSim);
+    });
+    updateSim();
+    wrap.querySelector("#bt-sim-close").addEventListener("click", () => wrap.remove());
+    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) wrap.remove(); });
+  }
+
+  function bindBioTwinSimLinks(rootEl) {
+    const scope = rootEl && typeof rootEl.querySelectorAll === "function" ? rootEl : document;
+    scope.querySelectorAll("[data-biotwin-sim]").forEach((link) => {
+      if (link.dataset.btBound === "1") return;
+      link.dataset.btBound = "1";
+      link.addEventListener("click", async (ev) => {
+        ev.preventDefault();
+        const url = link.getAttribute("href") || "./hspc_bio_twin_2027.html";
+        try {
+          const res = await Store.fetchWithTimeout(url, { method: "HEAD" }, 2500);
+          if (res && res.ok) {
+            window.open(url, "_blank", "noopener");
+            return;
+          }
+        } catch (_) {}
+        openBioTwinFallbackModal();
+      });
+    });
+  }
+
   // 핵심 지표 (사업부별 차트 + 좌우 팬 지원)
   function renderAnalyticsView() {
     const opts = { tf: perfTf, indicators: perfIndicators };
@@ -3929,6 +2480,11 @@
       PerfCharts.drawBarLineChart($("perf-rnd-study"), studySeries, { tf: perfTf, unit: "h", decimals: 1, goalLine: 4.0, height: 440 });
       PerfCharts.drawBarLineChart($("perf-rnd-pages"), pageSeries, { tf: perfTf, unit: "단위", decimals: 0, goalLine: 54, height: 440, barColor: "#7dd3fc", lineColor: "#0284c7" });
     } else if (activeDivPane === "div-hc") {
+      const btHcMount = $("biotwin-l1-hc-mount");
+      if (btHcMount) {
+        btHcMount.innerHTML = buildBioTwinLayer1CardHtml(appState);
+        bindBioTwinSimLinks(btHcMount);
+      }
       if (window.HSPC.HcAnalytics && typeof window.HSPC.HcAnalytics.renderHcIntel === "function") {
         window.HSPC.HcAnalytics.renderHcIntel($("perf-hc-intel"), appState);
       }
@@ -4635,6 +3191,7 @@
 
       boardHtml = `
         <div class="ir-ib-v2">
+          ${buildBioTwinLayer1CardHtml(appState)}
           <div class="ir-ib-top">
             <div class="ir-ib-top-head">
               <div>
@@ -4734,7 +3291,7 @@
           kpiSub: k.hcWorkouts ? `운동 ${k.hcWorkouts}회` : "매출 비중",
           bullets: [
             cmt.hc || (k.hcVolume ? `누적 볼륨 ${k.hcVolume.toLocaleString()}kg · 운동 ${k.hcWorkouts || 0}회 수행` : `부문 매출 ${fmtEokStr(hcRev)} (${((hcRev / rev) * 100).toFixed(1)}%)`),
-            "9th Routine 본운동 및 단백질 섭취 기준 점검"
+            "2027 1st Routine 본운동 및 단백질 섭취 기준 점검"
           ]
         },
         {
@@ -4808,6 +3365,7 @@
       ${boardHtml}
       ${actionsHtml}
     `;
+    bindBioTwinSimLinks(repBox);
 
     repBox.querySelectorAll("[data-ir-cat]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -5879,1026 +4437,6 @@
     fEl.className = `storage-gauge-fill ${kb >= 3500 ? "is-warn" : ""}`;
   }
 
-  function runSelfSmokeTests(baseState) {
-    const results = [];
-    const check = (name, fn) => {
-      try {
-        const ok = Boolean(fn());
-        results.push({ name, pass: ok });
-      } catch (e) {
-        results.push({ name, pass: false, err: String(e && e.message || e) });
-      }
-    };
-    const clone = () => JSON.parse(JSON.stringify(baseState || window.HSPC.createInitialState()));
-
-    check("1. 주차 롤오버 52W→53W→01W", () =>
-      WeekUtils.toCanonicalWeekKey("2026-12-26") === "2026-52W" &&
-      WeekUtils.toCanonicalWeekKey("2026-12-27") === "2026-53W" &&
-      WeekUtils.toCanonicalWeekKey("2027-01-03") === "2027-01W"
-    );
-    check("2. mergeStates 상위 schemaVersion Push 차단", () => {
-      const l = clone(); const r = clone(); r.schemaVersion = 99;
-      const res = mergeStates(l, r);
-      return res.blockedByNewerSchema === true && res.needPush === false;
-    });
-    check("3. fy2026ClosingSnapshot 불변 잠금 우선", () => {
-      const l = clone(); const r = clone();
-      l.fy2026ClosingSnapshot = { locked: true, lockedAt: 100, stockPortfolioValue: 1234 };
-      r.fy2026ClosingSnapshot = { locked: false, lockedAt: 99999, stockPortfolioValue: 0 };
-      return mergeStates(l, r).merged.fy2026ClosingSnapshot.stockPortfolioValue === 1234;
-    });
-    check("4. carryOverTray 툼스톤 부활 방지", () => {
-      const l = clone(); const r = clone();
-      l.carryOverTray = []; l.deletedIds = l.deletedIds || {}; l.deletedIds.carryOverTray = { "t-del": Date.now() };
-      r.carryOverTray = [{ id: "t-del", text: "부활테스트" }];
-      return mergeStates(l, r).merged.carryOverTray.length === 0;
-    });
-    check("5. offDays/routineChecks/media/inbody 합집합 병합", () => {
-      const l = clone(); const r = clone();
-      l.offDays = { "2027-01-05": { enabled: true, updatedAt: 10 } };
-      r.routineChecks = { "2027-01-05": { supp_am: { done: true, updatedAt: 10 } } };
-      r.mediaMonthlySnapshots = { "2027-01": { uploadsLongform: 1, updatedAt: 10 } };
-      l.inbodyUnavailable = { "2027-01W": { unavailable: true, updatedAt: 10 } };
-      const m = mergeStates(l, r).merged;
-      return m.offDays["2027-01-05"]?.enabled && m.routineChecks["2027-01-05"]?.supp_am?.done && m.mediaMonthlySnapshots["2027-01"]?.uploadsLongform === 1 && m.inbodyUnavailable["2027-01W"]?.unavailable;
-    });
-    check("6. 만다라트 64셀 전수 NaN 0건", () => {
-      const st = clone();
-      const map = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
-      const keys = Object.keys(map);
-      return keys.length === 64 && keys.every((k) => Number.isFinite(map[k].pct));
-    });
-    check("7. 공부 5블럭 교집합 차감 (일요일 알바 120/60)", () => {
-      const st = clone(); st.customEvents = []; st.offDays = {};
-      const m = Calendar.computeAvailableStudyMinutes("2026-12-27", st);
-      return m > 0 && m < 540;
-    });
-    check("8. 비-R&D estPages 0건 (마스터 시드)", () => {
-      const cas = window.HSPC.create2027MasterCascade();
-      let bad = 0;
-      Object.values(cas.weeks).forEach((arr) => arr.forEach((it) => { if (it.div !== "rnd" && it.estPages !== undefined) bad++; }));
-      return bad === 0;
-    });
-    check("9. 2027-08W Hard Guard (신규 PSAT 회차 없음)", () => {
-      const w08 = window.HSPC.create2027MasterCascade().weeks["2027-02-W4"] || [];
-      return !w08.some((it) => /2[0-6]\s*(년|회|PSAT)/.test(String(it.text || "")));
-    });
-    check("10. Off-day/시험일 R&D 점수 중립 0", () => {
-      const st = clone();
-      const ev = Engine.scoreDivisions(st.activeDraft.actuals, st.weeklyGuidance, { isOffDay: true });
-      return ev.scores.rnd === 0;
-    });
-    check("11. 완전휴식주간 운동 점수 중립 0", () => {
-      const st = clone();
-      const restActuals = JSON.parse(JSON.stringify(st.activeDraft.actuals));
-      restActuals.healthcare.workedOut = false;
-      restActuals.healthcare.kcal = null;
-      restActuals.healthcare.proteinG = null;
-      const ev = Engine.scoreDivisions(restActuals, st.weeklyGuidance, { isFullRestWeek: true, isPreview: true });
-      return ev.scores.healthcare === 0;
-    });
-    check("12. Implicit Consensus Hard Brake (적자/마진 급락)", () => {
-      const st = clone();
-      st.weeklyEarningsHistory = [
-        { closedAt: "2027-01-02", incomeStatement: { revenue: 1000, operatingProfit: 100, netIncome: -50 } },
-        { closedAt: "2027-01-09", incomeStatement: { revenue: 1000, operatingProfit: 100, netIncome: -50 } }
-      ];
-      return Engine.evaluateImplicitConsensus(st).hardBrake === true;
-    });
-    check("13. 3대 중량 필터 (워밍업·원암·불가리안 제외)", () => {
-      const st = clone();
-      st.workout = { history: [{ date: "2027-01-04", exercises: [
-        { name: "One Arm Lat Pull Down", sets: [{ weightKg: 150, reps: 5, done: true }] },
-        { name: "Lat Pull Down", sets: [{ weightKg: 110, reps: 5, done: true, isWarmup: true }, { weightKg: 80, reps: 8, done: true }] }
-      ] }] };
-      return window.HSPC.MandalaRules.computeBestLiftWeightKg(st, "latpulldown").bestWeightKg === 80;
-    });
-    check("14. 통계 뉴스 n<7 NaN 가드", () => {
-      const st = clone(); st.dailyRecords = st.dailyRecords.slice(-3); st.news = [];
-      const res = NewsEngine.generateMultivariateStatsArticle(st);
-      return res === null;
-    });
-    check("15. Net-Zero 72만 자동적립 비차감 검증", () => {
-      const st = clone();
-      const f = Engine.computeWeeklyFinancials([], st.dailyRecords, st.company, st.weeklyEarningsHistory, 10000);
-      return Number.isFinite(f.kpis.netCashFlow);
-    });
-    check("16. Incline Bench Press 복구 (workout+p3-1)", () => {
-      const st = clone();
-      st.workout = { history: [{ date: "2027-01-05", exercises: [{ name: "Incline Bench Press", sets: [{ weightKg: 85, reps: 5, done: true }] }] }] };
-      const best = window.HSPC.MandalaRules.computeBestLiftWeightKg(st, "bench");
-      const m = window.HSPC.MandalaRules.evaluateAll(st, st.plans["2027"]);
-      return best.bestWeightKg === 85 && m["p3-1"].pct === Math.round((85 / 90) * 100);
-    });
-    check("17. 일요일 알바 22:30 및 편집·삭제 오버라이드", () => {
-      const m0 = Calendar.getEventsForMonth(2026, 12, [], [], {});
-      const sun0 = (m0.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
-      const mDel = Calendar.getEventsForMonth(2026, 12, [], [], { "sun-work-2026-12-27": Date.now() });
-      const sunDel = (mDel.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
-      const mOvr = Calendar.getEventsForMonth(2026, 12, [{ id: "sun-work-2026-12-27", date: "2026-12-27", title: "알바(조정)", type: "work", startTime: "13:15", endTime: "19:00", overridesAuto: "sun-work" }], [], {});
-      const sunOvr = (mOvr.get("2026-12-27") || []).find((e) => e.id === "sun-work-2026-12-27");
-      return Boolean(sun0 && sun0.endTime === "22:30" && !sunDel && sunOvr && sunOvr.endTime === "19:00");
-    });
-    check("18. WBS 간트 Summary/Activity 범위 산출", () => {
-      const st = clone();
-      const model = window.HSPC.GanttChart.buildWbsModel(st.plans["2027"]);
-      const p1 = model.summaries.find((s) => s.pillarId === 1);
-      return model.summaries.length === 8 && model.weeks.length >= 52 && Boolean(p1 && p1.startCol >= 0 && p1.endCol >= p1.startCol && p1.activities.length > 0);
-    });
-    check("19. agent_columns 60건 상한 무손실 병합", () => {
-      const l = clone(); const r = clone();
-      l.agentColumns = Array.from({ length: 40 }, (_, i) => ({ id: `col-l-${i}`, date: `2026-12-${String((i % 28) + 1).padStart(2, "0")}`, headline: `L${i}` }));
-      r.agentColumns = Array.from({ length: 40 }, (_, i) => ({ id: `col-r-${i}`, date: `2027-01-${String((i % 28) + 1).padStart(2, "0")}`, headline: `R${i}` }));
-      const res = mergeStates(l, r);
-      return res.changedLocal === true && res.merged.agentColumns.length === 60 && res.merged.agentColumns[0].date.startsWith("2027-01");
-    });
-    check("20. 레거시 꼬리표 부팅 자동 스트립", () => {
-      const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true });
-      st.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
-      st.plans["2027"].cascade.weeks["2026-12-W52"].push({ id: "tmp-strip", pillarId: 1, div: "rnd", text: "테스트 (\uC774\uC6D4)", done: false });
-      const norm = normalizeState(st);
-      const found = (norm.plans["2027"].cascade.weeks["2026-12-W52"] || []).find((x) => x.id === "tmp-strip");
-      return Boolean(found && found.text === "테스트");
-    });
-    check("21. 일정·이동 실제 블록 대체 및 루틴 분할", () => {
-      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
-      if (st.deletedIds && st.deletedIds.customEvents) delete st.deletedIds.customEvents["sun-work-2026-12-27"];
-      const tl = Calendar.buildEffectiveDayTimeline("2026-12-27", st);
-      const ev = tl.find((b) => b.kind === "event" && b.locked);
-      const pre = tl.find((b) => b.kind === "travel" && b.startMin === 675 && b.endMin === 795);
-      const post = tl.find((b) => b.kind === "travel" && b.startMin === 1350 && b.endMin === 1410);
-      const bedTail = tl.find((b) => b.baseId === "bed" && b.startMin === 1410 && b.endMin === 1440);
-      const studySum = tl.filter((b) => b.kind === "study").reduce((s, b) => s + (b.endMin - b.startMin), 0);
-      let noOverlap = true;
-      for (let i = 1; i < tl.length; i++) {
-        if (tl[i].startMin < tl[i - 1].endMin) noOverlap = false;
-      }
-      // 중간 절단 시 15분 미만 조각 제거 및 __p2 2분할 검증
-      const st2 = clone(); st2.offDays = {}; st2.routineLayouts = {};
-      st2.customEvents = [
-        { id: "mid-cut", date: "2026-12-26", title: "회의", startTime: "11:10", endTime: "12:00", preTravelMin: 0, postTravelMin: 0 },
-        { id: "mid-cut-2", date: "2026-12-26", title: "전화", startTime: "14:00", endTime: "14:30", preTravelMin: 0, postTravelMin: 0 }
-      ];
-      const tl2 = Calendar.buildEffectiveDayTimeline("2026-12-26", st2);
-      const s2Pieces = tl2.filter((b) => b.baseId === "s2");
-      const s3Pieces = tl2.filter((b) => b.baseId === "s3");
-      return Boolean(
-        ev && ev.startMin === 795 && ev.endMin === 1350 && pre && post && bedTail &&
-        studySum === Calendar.computeAvailableStudyMinutes("2026-12-27", st) && noOverlap &&
-        s2Pieces.length === 1 && s2Pieces[0].startMin === 720 && s2Pieces[0].endMin === 780 &&
-        s3Pieces.length === 2 && s3Pieces[1].id === "s3__p2" && s3Pieces[1].startMin === 870 && s3Pieces[1].endMin === 930
-      );
-    });
-    check("22. 15분 스냅 이동·리사이즈 충돌 방지 및 공백 허용", () => {
-      const U = window.HSPC.RoutinePlannerUtils;
-      const others = [{ startMin: 420, endMin: 480 }, { startMin: 600, endMin: 720 }];
-      const inGap = U.findNearestFreeSlot(512, 60, others); // 480~600 공백 내 스냅
-      const snapOut = U.findNearestFreeSlot(615, 60, others); // 충돌 시 가까운 빈 구간(480 또는 720)
-      const fullBlock = [{ startMin: 420, endMin: 1440 }];
-      const noRoom = U.findNearestFreeSlot(500, 60, fullBlock);
-      const rLeft = U.clampResize("l", 540, 600, -100, 480, 720);
-      const rMin = U.clampResize("r", 540, 600, -120, 480, 720);
-      const rRight = U.clampResize("r", 540, 600, 200, 480, 720);
-      return inGap === 512 && (snapOut === 540 || snapOut === 720) && noRoom === null && rLeft.startMin === 480 && rMin.endMin === 555 && rRight.endMin === 720;
-    });
-    check("23. routineLayouts 병합 및 reset:true 툼스톤 복원", () => {
-      const l = clone(); const r = clone();
-      const customBlocks = [{ id: "wake", baseId: "wake", startMin: 420, endMin: 480, label: "기상", kind: "routine", drift: "off" }, { id: "s1", baseId: "s1", startMin: 540, endMin: 660, label: "공부1", kind: "study", drift: "on" }];
-      l.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 100 } };
-      r.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 250 } };
-      const m1 = mergeStates(l, r);
-      const l2 = clone(); const r2 = clone();
-      l2.routineLayouts = { "2026-12-26": { blocks: customBlocks, reset: false, updatedAt: 200 } };
-      r2.routineLayouts = { "2026-12-26": { blocks: null, reset: true, updatedAt: 300 } };
-      const m2 = mergeStates(l2, r2);
-      const tlDefault = Calendar.buildEffectiveDayTimeline("2026-12-26", Object.assign({}, m2.merged, { customEvents: [], offDays: {} }));
-      return m1.changedLocal === true && m1.merged.routineLayouts["2026-12-26"].updatedAt === 250 && m2.changedLocal === true && m2.merged.routineLayouts["2026-12-26"].reset === true && tlDefault.length === Calendar.ROUTINE_BLOCKS.length;
-    });
-    check("24. v10.0.5 Case 2: 확정 5분봉 Append-Only 불변 및 과거 촉매 실시간/장외 반영", () => {
-      const IE = window.HSPC.IntradayEngine;
-      const st = clone();
-      const todayStr = window.HSPC.getTodayLocalStr();
-      const { openTs } = IE.getMarketWindowForDate(todayStr);
-      const nowMs = Date.now();
-      const status = IE.getMarketSessionStatus(todayStr, nowMs);
-      st.dailyRecords = (st.dailyRecords || []).filter((r) => r && r.date < todayStr);
-      st.intradayAfterHoursQueue = [];
-      const b0 = { ts: openTs, date: todayStr, timeLabel: "08:00", open: 19000, high: 19000, low: 19000, close: 19000, volume: 1200, eventTag: "개장", dayPrevClose: 19000 };
-      const b1 = { ts: openTs + 5 * 60000, date: todayStr, timeLabel: "08:05", open: 19000, high: 19020, low: 18990, close: 19010, volume: 900, eventTag: "", dayPrevClose: 19000 };
-      const b2 = { ts: openTs + 10 * 60000, date: todayStr, timeLabel: "08:10", open: 19010, high: 19030, low: 19000, close: 19020, volume: 950, eventTag: "", dayPrevClose: 19000 };
-      st.intraday = {
-        date: todayStr,
-        prevClose: 19000,
-        open: 19000,
-        currentPrice: 19020,
-        fundamentalAnchor: 19020,
-        high: 19030,
-        low: 18990,
-        bars: [b0, b1, b2].map((x) => Object.assign({}, x)),
-        events: [{ ts: openTs, timeLabel: "08:00", type: "OPEN", label: "08:00 정규장 개장", deltaWon: 0 }],
-        archivedCatalystWon: 0,
-        driftWonAccum: 0,
-        lastActivityMs: openTs,
-        lastBarTs: openTs + 10 * 60000
-      };
-      const snapBefore = JSON.stringify([b0, b1, b2]);
-      IE.pushCatalyst(st, "STUDY", 5, "과거 시각 이벤트", { ts: openTs + 5 * 60000, dedupKey: "smoke-ao-1" });
-      if (status !== "OPEN") {
-        // 장외 시간: 과거 봉 3개 100% 불변 + 장외 큐 적재
-        const barsSame = st.intraday.bars.length === 3 && JSON.stringify(st.intraday.bars) === snapBefore;
-        const queuedOk = st.intradayAfterHoursQueue.some((q) => q && q.dedupKey === "smoke-ao-1");
-        return barsSame && queuedOk;
-      }
-      const curSlotTs = IE.floorTo5Min(nowMs);
-      const lockedOk = st.intraday.bars.slice(0, 3).every((b, idx) => {
-        if (b.ts >= curSlotTs) return true;
-        return JSON.stringify(b) === JSON.stringify([b0, b1, b2][idx]);
-      });
-      const lastB = st.intraday.bars[st.intraday.bars.length - 1];
-      return lockedOk && lastB.ts === curSlotTs && st.intraday.events.some((e) => e && e.dedupKey === "smoke-ao-1");
-    });
-    check("25. Case 0-B: 중복 TIMER 촉매 dedupKey 차단", () => {
-      const l = clone(); const r = clone();
-      const dStr = "2026-12-26";
-      const baseTs = new Date(`${dStr}T09:00:00`).getTime();
-      const dk = `timer-${dStr}-12345-1`;
-      const baseIntra = (tsOff) => ({
-        date: dStr,
-        prevClose: 10000,
-        open: 10000,
-        currentPrice: 10010,
-        fundamentalAnchor: 10010,
-        high: 10010,
-        low: 10000,
-        bars: [{ ts: baseTs, date: dStr, timeLabel: "09:00", open: 10000, high: 10010, low: 10000, close: 10010, volume: 1200, eventTag: "개장", dayPrevClose: 10000 }],
-        events: [
-          { ts: baseTs, timeLabel: "09:00", type: "OPEN", label: "개장", deltaWon: 0 },
-          { ts: baseTs + tsOff, timeLabel: "09:00", type: "TIMER", label: "타이머 10m", weight: 10, rawDeltaWon: 10, deltaWon: 10, dedupKey: dk }
-        ],
-        lastBarTs: baseTs
-      });
-      l.intraday = baseIntra(0);
-      r.intraday = baseIntra(1000);
-      const res = mergeStates(l, r);
-      const tCount = (res.merged.intraday.events || []).filter((e) => e && e.type === "TIMER" && e.dedupKey === dk).length;
-      return tCount === 1;
-    });
-    check("26. Case 2-A: W53 중복 제거 및 비-R&D estPages 0건", () => {
-      const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true });
-      st.plans["2027"].planMasterVersion = window.HSPC.PLAN_MASTER_VERSION || 11;
-      st.plans["2027"].cascade.weeks["2026-12-W53"] = [
-        { id: "w2653-3", pillarId: 1, div: "rnd", text: "18 헌법", done: false },
-        { id: "w2652-4", pillarId: 1, div: "rnd", text: "18 헌법", done: true }
-      ];
-      st.plans["2027"].cascade.weeks["2027-01-W1"] = st.plans["2027"].cascade.weeks["2027-01-W1"] || [];
-      st.plans["2027"].cascade.weeks["2027-01-W1"].push({ id: "tmp-hc-est", pillarId: 3, div: "hc", text: "Pull", estPages: 10 });
-      delete st.migrations.v20261228_dedupW53;
-      delete st.migrations.v20261228_stripNonRndEstPages;
-      const norm = normalizeState(st);
-      const w53 = norm.plans["2027"].cascade.weeks["2026-12-W53"] || [];
-      const hasDup = w53.some((x) => x && /^w2652-[4-8]$/.test(String(x.id || "")));
-      const inherited = (w53.find((x) => x && x.id === "w2653-3") || {}).done === true;
-      let badEst = 0;
-      const cas = norm.plans["2027"].cascade;
-      Object.values(cas.weeks || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
-      Object.values(cas.months || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
-      Object.values(cas.quarters || {}).forEach((arr) => (arr || []).forEach((it) => { if (it && it.div && it.div !== "rnd" && it.estPages !== undefined) badEst++; }));
-      return !hasDup && inherited && badEst === 0;
-    });
-    check("27. 루틴 Ripple/Reorder 자동 밀어내기 및 locked 고정", () => {
-      const U = window.HSPC.RoutinePlannerUtils;
-      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
-      const tl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
-      const wo = tl.find((b) => b.id === "wo"); // 1200~1320
-      const res = U.resolveMoveWithRipple(wo, 960, tl); // 공부4(960~1050) 앞으로 이동
-      if (!res.ok) return false;
-      const movedWo = res.blocks.find((b) => b.id === "wo");
-      let noOverlap = true;
-      const sorted = res.blocks.slice().sort((a, b) => a.startMin - b.startMin);
-      for (let i = 1; i < sorted.length; i++) {
-        if (sorted[i].startMin < sorted[i - 1].endMin) noOverlap = false;
-      }
-      // 100% 꽉 찬 트랙에서 짧은 30분 이동(wo 1200→1170) Ripple 검증
-      const res30 = U.resolveMoveWithRipple(wo, 1170, tl);
-      let noOverlap30 = Boolean(res30 && res30.ok);
-      if (noOverlap30) {
-        const s30 = res30.blocks.slice().sort((a, b) => a.startMin - b.startMin);
-        for (let i = 1; i < s30.length; i++) {
-          if (s30[i].startMin < s30[i - 1].endMin) noOverlap30 = false;
-        }
-      }
-      // locked 일정(일요일 알바) 침범 차단 확인
-      const tlSun = Calendar.buildEffectiveDayTimeline("2026-12-27", st);
-      const s1Sun = tlSun.find((b) => b.id === "s1");
-      const resSun = U.resolveMoveWithRipple(s1Sun, 840, tlSun); // 알바 795~1350 중앙 시도
-      const lockedEv = tlSun.find((b) => b.locked && b.kind === "event");
-      const okSun = resSun.ok && resSun.blocks.every((b) => b.endMin <= lockedEv.startMin || b.startMin >= lockedEv.endMin);
-      return Boolean(movedWo && movedWo.startMin === 960 && noOverlap && noOverlap30 && okSun);
-    });
-    check("28. 루틴 개별 삭제 공백 유지 및 reset:true 원본 복원", () => {
-      const st = clone(); st.customEvents = []; st.offDays = {}; st.routineLayouts = {};
-      const baseTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
-      const withoutS1 = baseTl.filter((b) => !b.locked && b.id !== "s1").map((b) => ({ id: b.id, baseId: b.baseId || b.id, startMin: b.startMin, endMin: b.endMin, label: b.label, kind: b.kind, drift: b.drift }));
-      st.routineLayouts = { "2026-12-26": { blocks: withoutS1, reset: false, updatedAt: 1000 } };
-      const delTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
-      const deletedOk = !delTl.some((b) => b.id === "s1") && delTl.length === baseTl.length - 1;
-      st.routineLayouts["2026-12-26"] = { blocks: null, reset: true, updatedAt: 2000 };
-      const rstTl = Calendar.buildEffectiveDayTimeline("2026-12-26", st);
-      return deletedOk && rstTl.some((b) => b.id === "s1") && rstTl.length === baseTl.length;
-    });
-    check("29. Case 1-A: R&D 2차 DB 병합·TA 필터·M1·루브릭 우선", () => {
-      const origDb = window.HSPC.METEOROLOGY_PAST_DB;
-      const baseArr = Array.isArray(origDb) ? origDb.slice() : [];
-      const test5 = baseArr.find((x) => x && String(x.cat || "").startsWith("5") && x.id);
-      if (!test5) return false;
-      const origLen = baseArr.length;
-      const testCopy = baseArr.map((x) => Object.assign({}, x));
-      window.HSPC.METEOROLOGY_PAST_DB = testCopy;
-      try {
-        const fakeTeacher = [{ id: "__smoke_ta_1", cat: "TA", major: "대기과학 통합", q: "통합 테스트", rubric: ["t1", "t2", "t3", "t4"] }];
-        const fakeRubric = {};
-        fakeRubric[test5.id] = {
-          unitId: "u-test",
-          points: 25,
-          priorityTier: "M1_TOP60",
-          rubric: ["r1", "r2", "r3", "r4"],
-          keyFormulas: ["f=2Ωsinφ"],
-          deductionTraps: ["부호 주의"],
-          modelAnswerOutline: "유도 순서 요약"
-        };
-        const len1 = StudyController.mergePastDbEnrichment(fakeTeacher, fakeRubric);
-        const len2 = StudyController.mergePastDbEnrichment(fakeTeacher, fakeRubric);
-        const addedTa = testCopy.find((x) => x.id === "__smoke_ta_1");
-        const taOk = Boolean(addedTa) &&
-          StudyController.matchesSubjectTrack(addedTa, "dyn") &&
-          StudyController.matchesSubjectTrack(addedTa, "fcst") &&
-          StudyController.matchesSubjectTrack(addedTa, "phys");
-        const patched5 = testCopy.find((x) => x.id === test5.id);
-        const rbOk = Boolean(patched5 && patched5.priorityTier === "M1_TOP60" && patched5.points === 25 && Array.isArray(patched5.rubric) && patched5.rubric[0] === "r1" && patched5.modelAnswerOutline === "유도 순서 요약");
-        return len1 === origLen + 1 && len2 === len1 && taOk && rbOk;
-      } finally {
-        window.HSPC.METEOROLOGY_PAST_DB = origDb;
-      }
-    });
-    check("30. Case 1-B: METEOROLOGY_PAST_DB 폴백 기반 무결성", () => {
-      const db = window.HSPC.METEOROLOGY_PAST_DB;
-      return Array.isArray(db) && db.length >= 1460 && typeof StudyController.ensurePastDbEnriched === "function";
-    });
-    check("31. Case 2-A: 같은 값 세트 함께 바꾸기 ON/OFF·완료 보호·TOP/BO", () => {
-      const mk = () => [
-        { weightKg: 60, reps: 10, done: true },
-        { weightKg: 60, reps: 10, done: false },
-        { weightKg: 60, reps: 10, done: false },
-        { weightKg: 50, reps: 10, done: false },
-        { weightKg: 60, reps: 10, done: false }
-      ];
-      // 1) ON: i=1 (orig=60 -> 65) => [60(done), 65, 65, 50, 65]
-      const s1 = mk();
-      s1[1].weightKg = 65;
-      WorkoutController.propagateSameValueSets(s1, 1, "weightKg", 60, 65, { syncSameValueSets: true });
-      const ok1 = s1.map((x) => x.weightKg).join(",") === "60,65,65,50,65" && s1[0].done === true;
-      // 2) ON: i=0 (done=true) 수정 시 다른 done 세트(i=2) 불변, 미완료(i=1, i=4)만 전파
-      const s2 = [
-        { weightKg: 60, reps: 10, done: true },
-        { weightKg: 60, reps: 10, done: false },
-        { weightKg: 60, reps: 10, done: true },
-        { weightKg: 60, reps: 10, done: false }
-      ];
-      s2[0].weightKg = 70;
-      WorkoutController.propagateSameValueSets(s2, 0, "weightKg", 60, 70, { syncSameValueSets: true });
-      const ok2 = s2.map((x) => x.weightKg).join(",") === "70,70,60,70" && s2[2].done === true;
-      // 3) OFF: i=1만 65 변경
-      const s3 = mk();
-      s3[1].weightKg = 65;
-      WorkoutController.propagateSameValueSets(s3, 1, "weightKg", 60, 65, { syncSameValueSets: false });
-      const ok3 = s3.map((x) => x.weightKg).join(",") === "60,65,60,50,60";
-      // 4) TOP/BO skipBo: BO 세트 불변
-      const s4 = [
-        { weightKg: 100, reps: 5, done: false, setType: "TOP" },
-        { weightKg: 100, reps: 8, done: false, setType: "BO" },
-        { weightKg: 100, reps: 8, done: false }
-      ];
-      s4[0].weightKg = 110;
-      WorkoutController.propagateSameValueSets(s4, 0, "weightKg", 100, 110, { syncSameValueSets: true, skipBo: true });
-      const ok4 = s4[1].weightKg === 100 && s4[2].weightKg === 110;
-      return ok1 && ok2 && ok3 && ok4;
-    });
-    check("32. Case 2-B: mergeStates syncSameValueSets 최신 타임스탬프·기본값 true", () => {
-      const l = clone(); const r = clone();
-      l.workout = Object.assign({}, l.workout || {}, { syncSameValueSets: false, syncSameValueSetsUpdatedAt: 2000 });
-      r.workout = Object.assign({}, r.workout || {}, { syncSameValueSets: true, syncSameValueSetsUpdatedAt: 1000 });
-      const m1 = mergeStates(l, r).merged;
-      const ok1 = m1.workout.syncSameValueSets === false && m1.workout.syncSameValueSetsUpdatedAt === 2000;
-      const l2 = clone(); const r2 = clone();
-      l2.workout = Object.assign({}, l2.workout || {});
-      r2.workout = Object.assign({}, r2.workout || {});
-      delete l2.workout.syncSameValueSets; delete l2.workout.syncSameValueSetsUpdatedAt;
-      delete r2.workout.syncSameValueSets; delete r2.workout.syncSameValueSetsUpdatedAt;
-      const m2 = mergeStates(l2, r2).merged;
-      const ok2 = m2.workout.syncSameValueSets === true;
-      return ok1 && ok2;
-    });
-    check("33. Case 3-A: 다변량 통계 5종 4단 리포트·목표 PER 비노출", () => {
-      const mkBase = () => {
-        const st = clone();
-        st.news = [];
-        st.dailyRecords = Array.from({ length: 28 }, (_, idx) => {
-          const d = new Date("2026-12-01T09:00:00");
-          d.setDate(d.getDate() + idx);
-          const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-          const opt = idx % 2 === 0;
-          return {
-            date: ds,
-            dayOfWeek: ["일", "월", "화", "수", "목", "금", "토"][d.getDay()],
-            actuals: {
-              rnd: { studyMinutes: opt ? 260 + (idx % 5) * 15 : 140 + (idx % 4) * 10 },
-              infra: { totalSleepMinutes: opt ? 470 : 340 },
-              healthcare: {
-                workedOut: idx % 2 === 0,
-                proteinG: idx % 4 === 0 ? 135 : 95,
-                volumeKg: idx % 4 === 0 ? 9500 + idx * 50 : 6200 + idx * 30
-              },
-              finance: { expense: 12000 + (idx % 4) * 3500, income: idx % 7 === 0 ? 100000 : 0 }
-            },
-            market: { close: 10000 + idx * 20 }
-          };
-        });
-        st.weeklyEarningsHistory = [
-          { weekCode: "2026-50W", closedAt: "2026-12-12", incomeStatement: { revenue: 1000000, operatingProfit: 240000, netIncome: 190000 } },
-          { weekCode: "2026-51W", closedAt: "2026-12-19", incomeStatement: { revenue: 1100000, operatingProfit: 310000, netIncome: 250000 } },
-          { weekCode: "2026-52W", closedAt: "2026-12-26", incomeStatement: { revenue: 950000, operatingProfit: 90000, netIncome: 70000 } }
-        ];
-        return st;
-      };
-      const reqKeys = ["sleep-rnd-corr", "protein-vol-elast", "implicit-val-narrative", "dow-efficiency", "expense-cashflow-trend"];
-      const arts = [];
-      // 각 모듈 조건을 순차 격리하여 5종 전수 검증
-      const s1 = mkBase(); arts.push(NewsEngine.generateMultivariateStatsArticle(s1));
-      const s2 = mkBase(); s2.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; }); arts.push(NewsEngine.generateMultivariateStatsArticle(s2));
-      const s3 = mkBase(); s3.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; }); arts.push(NewsEngine.generateMultivariateStatsArticle(s3));
-      const s4 = mkBase(); s4.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; }); s4.weeklyEarningsHistory = []; arts.push(NewsEngine.generateMultivariateStatsArticle(s4));
-      const s5 = mkBase(); s5.dailyRecords.forEach((r) => { r.actuals.infra.totalSleepMinutes = 0; r.actuals.healthcare.workedOut = false; r.actuals.rnd.studyMinutes = null; }); s5.weeklyEarningsHistory = []; arts.push(NewsEngine.generateMultivariateStatsArticle(s5));
-      const validArts = arts.filter(Boolean);
-      const allPresent = reqKeys.every((rk) => validArts.some((a) => String(a.eventKey || "").endsWith(`-${rk}`)));
-      const leakRe = /(목표\s*PER|적정\s*주가|목표\s*주가|targetPer|fairValue)\s*[:=은는]?\s*\d/i;
-      const shapeOk = validArts.length === 5 && validArts.every((a) =>
-        Array.isArray(a.statStrip) && a.statStrip.length >= 2 &&
-        Array.isArray(a.reportSections) && a.reportSections.length === 4 &&
-        a.reportSections.every((s) => s && s.title && s.text) &&
-        !leakRe.test(String(a.headline || "") + " " + String(a.summary || "") + " " + String(a.body || ""))
-      );
-      return allPresent && shapeOk;
-    });
-    check("34. Case 3-B: 구버전 기사·칼럼 reportSections 미보유 단락 폴백", () => {
-      const div = document.createElement("div");
-      const fbar = document.createElement("div");
-      div.id = "news-list-mount";
-      fbar.id = "news-filter-tabs";
-      const prevList = $("news-list-mount");
-      const prevBar = $("news-filter-tabs");
-      const st = clone();
-      st.news = [{ id: "leg-1", date: "2026-12-20", category: "stats", outlet: "구버전", impact: "neutral", headline: "구버전 기사", summary: "요약", body: "첫번째 단락\n\n두번째 단락", read: true }];
-      st.agentColumns = [{ id: "col-leg-1", date: "2026-12-21", author: "AI", impact: "bull", headline: "구버전 칼럼", body: "칼럼1\n\n칼럼2", read: true }];
-      if (prevList && prevBar) {
-        const savedList = prevList.innerHTML;
-        const savedBar = prevBar.innerHTML;
-        try {
-          NewsEngine.renderNewsView(st, "all", { expandedId: "leg-1", onFilterChange: () => {}, onToggleExpand: () => {} });
-          const html = prevList.innerHTML;
-          return html.includes("첫번째 단락") && html.includes("두번째 단락") && html.includes("구버전 칼럼");
-        } finally {
-          prevList.innerHTML = savedList;
-          prevBar.innerHTML = savedBar;
-        }
-      }
-      return false;
-    });
-    check("35. v10.0.5 Case 3: No-Rewrite mergeIntradayPair (CLOSED>bars>ts, 핑퐁 차단)", () => {
-      const dStr = "2026-12-26";
-      const baseTs = new Date(`${dStr}T08:00:00`).getTime();
-      const mkBars = (n, baseP) => Array.from({ length: n }, (_, i) => ({
-        ts: baseTs + i * 300000, date: dStr, timeLabel: "08:00", open: baseP, high: baseP + 10, low: baseP, close: baseP, volume: 1000, eventTag: "", dayPrevClose: baseP
-      }));
-      const l = clone(); const r = clone();
-      l.sectionUpdatedAt = Object.assign({}, l.sectionUpdatedAt, { intraday: 100 });
-      r.sectionUpdatedAt = Object.assign({}, r.sectionUpdatedAt, { intraday: 999999 });
-      l.intraday = { date: dStr, closed: true, prevClose: 19000, open: 19200, high: 19500, low: 19100, currentPrice: 19500, bars: mkBars(144, 19200), events: [], lastBarTs: baseTs + 143 * 300000 };
-      r.intraday = { date: dStr, closed: false, prevClose: 19000, open: 11000, high: 11200, low: 10900, currentPrice: 11200, bars: mkBars(10, 11000), events: [], lastBarTs: baseTs + 9 * 300000 };
-      const res = mergeStates(l, r);
-      const winOk = res.merged.intraday.closed === true && res.merged.intraday.bars.length === 144 && res.merged.intraday.open === 19200 && res.merged.intraday.currentPrice === 19500;
-      const sameRes = mergeStates(res.merged, JSON.parse(JSON.stringify(res.merged)));
-      return winOk && sameRes.needPush === false;
-    });
-    check("36. v10.0.5 Case 4: Sync-First 게이트 getReadOnlySummary 신규 08:00 봉 미생성", () => {
-      const IE = window.HSPC.IntradayEngine;
-      const st = clone();
-      const todayStr = window.HSPC.getTodayLocalStr();
-      st.intraday = { date: todayStr, prevClose: 19190, open: 19190, currentPrice: 19190, high: 19190, low: 19190, bars: [], events: [], lastBarTs: 0 };
-      const ro = IE.getReadOnlySummary(st, 19190);
-      return ro.barCount === 0 && st.intraday.bars.length === 0;
-    });
-    check("37. v10.0.5 Case 5: CLOSED 과거 일봉 정정공시(AMENDMENT)·과거 OHLCV 불변·중복 차단", () => {
-      const st = clone();
-      const targetDate = "2026-12-28";
-      const origMarket = { open: 19550, high: 19550, low: 19140, close: 19190, change: -340, changePct: -1.74, volume: 233883, marketCap: 19190 * 813778 };
-      const origHist = { date: targetDate, prevClose: 19530, open: 19550, high: 19550, low: 19140, currentPrice: 19190, closed: true, bars: [{ ts: new Date(`${targetDate}T08:00:00`).getTime(), date: targetDate, timeLabel: "08:00", open: 19550, high: 19550, low: 19140, close: 19190, volume: 1000, eventTag: "개장", dayPrevClose: 19530 }], events: [] };
-      st.dailyRecords = [{ date: targetDate, dayOfWeek: "월", sessionStatus: "CLOSED", preMarket: { expectedOpen: 19550 }, actuals: { rnd: { completedPages: 0, studyMinutes: 60 }, healthcare: { workedOut: false, weightKg: null, kcal: 0, carbG: 0, proteinG: 0, fatG: 0 }, finance: { income: 0, expense: 0, stockDelta: 100000 }, infra: { totalSleepMinutes: 420, regularityScore: 50 } }, market: Object.assign({}, origMarket) }];
-      st.intradayHistory = [JSON.parse(JSON.stringify(origHist))];
-      st.intradayAfterHoursQueue = [];
-      const draft1 = JSON.parse(JSON.stringify(st.dailyRecords[0]));
-      draft1.actuals.finance.stockDelta = 600000;
-      const r1 = window.HSPC.commitDraftToState(st, draft1);
-      const r2 = window.HSPC.commitDraftToState(st, draft1);
-      const recAfter = st.dailyRecords[0];
-      const marketUnchanged = JSON.stringify(recAfter.market) === JSON.stringify(origMarket);
-      const hAfter = st.intradayHistory[0];
-      const histUnchanged = hAfter && hAfter.date === origHist.date && hAfter.prevClose === origHist.prevClose &&
-        hAfter.open === origHist.open && hAfter.high === origHist.high && hAfter.low === origHist.low &&
-        hAfter.currentPrice === origHist.currentPrice && hAfter.closed === true &&
-        JSON.stringify(hAfter.bars) === JSON.stringify(origHist.bars);
-      const qHit = (st.intradayAfterHoursQueue || []).filter((q) => q && q.type === "AMENDMENT" && q.dedupKey === r1.amendmentKey).length;
-      const evHit = (st.intraday && Array.isArray(st.intraday.events) ? st.intraday.events : []).filter((e) => e && e.type === "AMENDMENT" && e.dedupKey === r1.amendmentKey).length;
-      return marketUnchanged && histUnchanged && recAfter.actuals.finance.stockDelta === 600000 && r1.amendmentEmitted === true && (qHit + evHit === 1) && r2.amendmentEmitted === false;
-    });
-    check("38. v10.0.5 Case 6: ledgerVersion 강제 리셋 (주가 1:1 덮어쓰기 + 비-주가 무손실 + needPush=false)", () => {
-      const l = clone(); const r = clone();
-      l.ledgerVersion = 1; l.lastModifiedMs = 99999999;
-      l.dailyRecords = [{ date: "2026-12-26", market: { close: 10960 }, sessionStatus: "CLOSED", actuals: { rnd: { studyMinutes: 90 } } }];
-      l.intraday = { date: "2026-12-28", currentPrice: 10960, bars: [] };
-      l.workout = Object.assign({}, l.workout || {}, { _smokeKeep: "wo-keep" });
-      l.study = Object.assign({}, l.study || {}, { _smokeKeep: "st-keep" });
-      l.sectionUpdatedAt = Object.assign({}, l.sectionUpdatedAt, { workout: 999999, study: 999999, dailyRecords: 100 });
-      r.ledgerVersion = 2; r.lastModifiedMs = 100;
-      r.dailyRecords = [{ date: "2026-12-26", market: { close: 19590 }, sessionStatus: "CLOSED", actuals: { rnd: { studyMinutes: 60 } } }];
-      r.intraday = { date: "2026-12-28", currentPrice: 19590, bars: [] };
-      r.sectionUpdatedAt = Object.assign({}, r.sectionUpdatedAt, { workout: 100, study: 100, dailyRecords: 999999 });
-      const res = mergeStates(l, r);
-      const d26 = res.merged.dailyRecords.find((x) => x.date === "2026-12-26");
-      return res.forcedLedgerReset === true && res.needPush === false && res.merged.ledgerVersion === 2 &&
-        d26 && d26.market.close === 19590 && res.merged.intraday.currentPrice === 19590 &&
-        res.merged.workout._smokeKeep === "wo-keep" && res.merged.study._smokeKeep === "st-keep";
-    });
-    check("39. v10.0.5 Case 7: 계획 일간 가이드 체크 해제(fromDailyLogs) 100% 복원", () => {
-      if (!PlanController || typeof PlanController.syncTaskDoneFlag !== "function") return false;
-      const t1 = { id: "t1", estPages: 10, done: true, doneUnits: 10, dailyLogs: { "화": 10 } };
-      delete t1.dailyLogs["화"];
-      PlanController.syncTaskDoneFlag(t1, { fromDailyLogs: true });
-      const t2 = { id: "t2", estPages: 10, done: true, doneUnits: 10 };
-      PlanController.syncTaskDoneFlag(t2, { fromDailyLogs: true });
-      const t3 = { id: "t3", estPages: 54, done: true, doneUnits: 54, dailyLogs: { "목": 30, "금": 24 } };
-      delete t3.dailyLogs["금"];
-      PlanController.syncTaskDoneFlag(t3, { fromDailyLogs: true });
-      return t1.done === false && t1.doneUnits === 0 && t2.done === false && t2.doneUnits === 0 && t3.done === false && t3.doneUnits === 30;
-    });
-    check("40. v10.0.6 Case 1: 중복 증권가 리포트 카드 제거 & DOM 없는 복사 무결성", () => {
-      const noRightBox = !document.getElementById("close-report-text");
-      const hasHeaderMode = Boolean(document.querySelector("#view-reports #rep-broker-mode"));
-      const hasCopyBtn = Boolean(document.querySelector("#view-reports #btn-copy-close-report"));
-      const tCons = window.HSPC.buildBrokerReportText("consensus");
-      const tClose = window.HSPC.buildBrokerReportText("close");
-      return noRightBox && hasHeaderMode && hasCopyBtn && typeof tCons === "string" && tCons.length > 20 && typeof tClose === "string" && tClose.length > 20;
-    });
-    check("41. v10.0.6 Case 2: 인바디 21개 파서·체중 검산·하위 호환 병합", () => {
-      const rawLine = "2026-12-29\t38.5\t10.4\t3.6\t48.9\t52.5\t32.4\t13.2\t20.1\t2.8\t2.9\t24.1\t8.6\t8.7\t0.7\t0.7\t6.8\t2.1\t2.1\t0.81\t6\t7.8";
-      const parsed = window.HSPC.parseInbodyPasteText(rawLine);
-      const wc = PerfCharts.computeInbodyWeightCheck(parsed.values);
-      const wc4 = PerfCharts.computeInbodyWeightCheck({ waterL: 38.5, proteinKg: 10.4, mineralKg: 3.6, fatKg: 13.2 });
-      const l = clone(); const r = clone();
-      l.inbodySeries = [{ date: "2026-12-14", muscleKg: 31.8, fatKg: 14.1, fatPct: 20.4 }];
-      r.inbodySeries = [{ date: "2026-12-14", muscleKg: 31.8, fatKg: 14.1, fatPct: 20.4 }, Object.assign({ date: "2026-12-29" }, parsed.values)];
-      const m = mergeStates(l, r).merged;
-      const m29 = (m.inbodySeries || []).find((x) => x.date === "2026-12-29");
-      const m14 = (m.inbodySeries || []).find((x) => x.date === "2026-12-14");
-      return parsed && parsed.date === "2026-12-29" && parsed.count === 21 && parsed.values.smi === 7.8 &&
-        wc && wc.value === 65.7 && wc4 && wc4.value === 65.7 &&
-        m14 && m14.muscleKg === 31.8 && m29 && m29.segMuscleTR === 24.1 && m29.visceralLevel === 6;
-    });
-    check("42. v10.0.6 Case 3: 임시초안 저장/복원/초기화 & 미디어 스냅샷 조건부 노출", () => {
-      const U = window.HSPC.reportDraftUtils;
-      const prevRaw = localStorage.getItem(U.DRAFT_KEY);
-      try {
-        localStorage.setItem(U.DRAFT_KEY, JSON.stringify({ periodType: "인바디", label: "스모크테스트", comments: { hc: "테스트메모" }, ceoComment: "총평" }));
-        const okRead = JSON.parse(localStorage.getItem(U.DRAFT_KEY) || "{}");
-        U.clear(false);
-        const cleared = localStorage.getItem(U.DRAFT_KEY) === null;
-        const mc = $("media-snapshot-card");
-        const isDetails = Boolean(mc && mc.tagName === "DETAILS");
-        return okRead.label === "스모크테스트" && okRead.comments.hc === "테스트메모" && cleared && isDetails;
-      } finally {
-        if (prevRaw !== null) localStorage.setItem(U.DRAFT_KEY, prevRaw);
-        else localStorage.removeItem(U.DRAFT_KEY);
-      }
-    });
-    check("43. v10.0.6 Case 4: 계획 탭 동일 그룹 ▲/▼ 스왑 & 드래그 오프바이원 0건", () => {
-      if (!PlanController || typeof PlanController.swapNodeInSiblingGroup !== "function" || typeof PlanController.reorderNodeInSource !== "function") return false;
-      const pSet = new Set(["m1", "m2"]);
-      const wArr = [
-        { id: "a1", parentId: "m1" },
-        { id: "b1", parentId: "m2" },
-        { id: "a2", parentId: "m1" },
-        { id: "a3", parentId: "m1" }
-      ];
-      // a1 아래로 이동 → 다른 parentId(b1)를 건너뛰어 a2와 스왑되어야 함!
-      const swOk = PlanController.swapNodeInSiblingGroup(wArr, "W", "a1", "move-down", pSet);
-      const orderAfterSwap = wArr.map((x) => x.id).join(",");
-      // fromIdx < toIdx 원본 배열 드래그 오프바이원 및 parentId 승계 검증
-      const testWk = [
-        { id: "x1", parentId: "m1", text: "1" },
-        { id: "x2", parentId: "m1", text: "2" },
-        { id: "x3", parentId: "m2", text: "3" },
-        { id: "x4", parentId: "m2", text: "4" }
-      ];
-      const okDropBefore = PlanController.reorderNodeInSource(clone(), "W", "x1", "x3", { overrideArr: testWk, dropAfter: false });
-      const ordBefore = testWk.map((x) => x.id).join(",");
-      const x1After = testWk.find((x) => x.id === "x1");
-      const okDropAfter = PlanController.reorderNodeInSource(clone(), "W", "x2", "x4", { overrideArr: testWk, dropAfter: true });
-      const ordAfter = testWk.map((x) => x.id).join(",");
-      return swOk && orderAfterSwap === "a2,b1,a1,a3" &&
-        okDropBefore && ordBefore === "x2,x1,x3,x4" && x1After && x1After.parentId === "m2" &&
-        okDropAfter && ordAfter === "x1,x3,x4,x2";
-    });
-    check("44. v10.1 Phase 3: FinanceBoard null fallback 안전 렌더", () => {
-      if (!window.HSPC.FinanceBoard) return false;
-      const html = window.HSPC.FinanceBoard.buildHtml(null, { source: "cache" });
-      return typeof html === "string" && html.includes("데이터 동기화 대기");
-    });
-    check("45. v10.1 Phase 3: FinanceBoard 카드 1 safeCapKrw·현금부족·asOf KST·DCA 6회 체크리스트", () => {
-      if (!window.HSPC.FinanceBoard) return false;
-      const sample = {
-        generatedAt: "2026-12-29T05:17:36+09:00",
-        fx: { pair: "USD/KRW", rate: 1337.78, asOf: "2026-12-28" },
-        portfolio: {
-          totalAssetsKrw: 27302546, pnlKrw: -581564, returnPct: -2.71, cashCombinedKrw: 6389590, cashRatioPct: 23.4, cashStatus: "green",
-          liquidCashKrw: 1682594, idlePensionCashKrw: 4706996,
-          accounts: [{ id: "general", name: "종합", totalKrw: 5344610, cashRatioPct: 24.01, returnPct: 0.74 }],
-          dca2027H1: { executedRounds: 0, targetRounds: 6, executedKrw: 0, targetKrw: 3540000, safeCapKrw: 3113284, cashGuardPass: false, accelFlags: [{ name: "S&P500", trigger: "-5%", active: true }] }
-        }
-      };
-      const html = window.HSPC.FinanceBoard.buildHtml(sample, { source: "live" });
-      const stepsCnt = (html.match(/class="fb-dca-step /g) || []).length;
-      return html.includes("311만 원") && html.includes("현금 부족") && html.includes("2026-12-29 05:17 KST") && stepsCnt === 6;
-    });
-    check("46. v10.1 Phase 3: FinanceBoard null 레인지 바 NaN 0건 & 장중 축약 배지", () => {
-      if (!window.HSPC.FinanceBoard) return false;
-      const rb = window.HSPC.FinanceBoard.computeRangeBar({ price: 227.78, stopMa50: 205, warnMa20: null, avgPrice: null, tp1: null, tp2: null });
-      const html = window.HSPC.FinanceBoard.buildHtml({
-        generatedAt: "2026-12-29T05:17:36+09:00",
-        portfolio: { totalAssetsKrw: 1000000, cashRatioPct: 20, cashStatus: "green" },
-        watchBoard: [{ ticker: "CLS", name: "셀레스티카", currency: "USD", price: 227.78, closeStatus: "장중·미확정", stopMa50: 205, warnMa20: null, avgPrice: null, tp1: null, tp2: null }]
-      }, { source: "cache" });
-      return Number.isFinite(rb.pricePos) && !html.includes("NaN") && !html.includes("Infinity") && html.includes(">장중<") && html.includes("캐시");
-    });
-    check("47. v10.1 Phase 3: 스크리닝 최대 3슬롯·중복 제거·카드 4 기본 접힘", () => {
-      if (!window.HSPC.FinanceBoard) return false;
-      const html = window.HSPC.FinanceBoard.buildHtml({
-        generatedAt: "2026-12-29T05:17:36+09:00",
-        portfolio: { totalAssetsKrw: 1000000, cashRatioPct: 20, cashStatus: "green" },
-        screening: { asOfMonth: "2026-12", candidates: [1, 2, 3, 4, 5].map((n) => ({ ticker: `T${n}`, name: `T${n}`, rs20d: 1.2, personaScore: "3/5", entryBand: "100", invalidation: "90" })) },
-        auditSummary: { backtestPassRate: "0/3", strategies: [], recentReplays: [] }
-      }, { source: "live" });
-      const rowCnt = (html.match(/<td class="fb-cell-sym">/g) || []).length;
-      return rowCnt === 3 && !html.includes("T1 (T1)") && html.includes('<details class="fb-card fb-audit-details">') && !html.includes('<details class="fb-card fb-audit-details" open');
-    });
-    check("48. v10.1 Phase 7: 인바디 코멘트 그리드 is-inbody-mode & 인라인 grid-column 제거", () => {
-      const wrapInfra = $("rep-cmt-wrap-infra");
-      if (!wrapInfra) return false;
-      const noInlineCol = !String(wrapInfra.getAttribute("style") || "").includes("grid-column");
-      const gridEl = wrapInfra.closest(".rep-cmt-grid");
-      const prevMode = $("rep-period-type") ? $("rep-period-type").value : "주간";
-      try {
-        if ($("rep-period-type")) {
-          $("rep-period-type").value = "인바디";
-          renderAll();
-        }
-        return noInlineCol && Boolean(gridEl && gridEl.classList.contains("is-inbody-mode"));
-      } finally {
-        if ($("rep-period-type")) {
-          $("rep-period-type").value = prevMode;
-          renderAll();
-        }
-      }
-    });
-    check("49. v10.1 Phase 8: IR 인바디 21개 세부 뷰·부위별 막대·이상 신호 하이라이트", () => {
-      if (!PerfCharts || typeof PerfCharts.renderInbodyDetailHtml !== "function") return false;
-      const prev = { date: "2026-12-14", muscleKg: 32.0, fatKg: 13.0, fatPct: 19.0, segMuscleLL: 8.8, segFatTR: 6.2, whr: 0.80, visceralLevel: 5, smi: 7.9 };
-      const cur = { date: "2026-12-28", muscleKg: 31.8, fatKg: 13.6, fatPct: 20.1, ffmKg: 52.0, segMuscleLL: 8.5, segFatTR: 6.8, whr: 0.84, visceralLevel: 6, smi: 7.6 };
-      const html = PerfCharts.renderInbodyDetailHtml(cur, prev, { compact: false, showSegmentBars: true, highlightAnomalies: true });
-      return html.includes("ib-seg-track") && html.includes("is-anomaly-warn") &&
-        html.includes("하체 근육 감소") && html.includes("몸통 체지방 증가") &&
-        html.includes("복부·내장지방 상승") && html.includes("SMI 하락");
-    });
-    check("50. v10.1 Phase 9: 학습 오프라인 바 DOM 부재 & MandalaRules p2-6 무손상", () => {
-      return !$("btn-offline-blank120") && !$("btn-offline-synoptic") &&
-        Boolean(window.HSPC.MandalaRules && typeof window.HSPC.MandalaRules.evaluateAll === "function");
-    });
-    check("51. v10.1 Phase 6/12: 운동 타이머 알림음 프리셋 3종 & Keep-Alive API", () => {
-      if (!WorkoutController || typeof WorkoutController.setRestSoundPreset !== "function") return false;
-      const prev = WorkoutController.getRestSoundPreset();
-      try {
-        WorkoutController.setRestSoundPreset("chime");
-        const ok1 = WorkoutController.getRestSoundPreset() === "chime";
-        WorkoutController.setRestSoundPreset("vibe");
-        const ok2 = WorkoutController.getRestSoundPreset() === "vibe";
-        return ok1 && ok2 && Array.isArray(WorkoutController.REST_SOUND_PRESETS) &&
-          WorkoutController.REST_SOUND_PRESETS.length === 3 &&
-          typeof WorkoutController.startRestKeepAlive === "function" &&
-          typeof WorkoutController.stopRestKeepAlive === "function";
-      } finally {
-        WorkoutController.setRestSoundPreset(prev);
-      }
-    });
-    check("52. v10.1 Phase 11: 인바디 백테스트 ±150kcal·P>=135g·>=1800kcal 클램프 & 초기 보정 모드", () => {
-      const HA = window.HSPC.HcAnalytics;
-      if (!HA) return false;
-      const mock = {
-        weeklyGuidance: { healthcare: { targetKcal: 1850, targetProteinG: 120 } },
-        inbodySeries: [
-          { date: "2026-12-07", muscleKg: 32, fatKg: 13.0, ffmKg: 52 },
-          { date: "2026-12-14", muscleKg: 32, fatKg: 13.8, ffmKg: 52 }
-        ],
-        dailyRecords: [{ date: "2026-12-10", actuals: { healthcare: { kcal: 1850, proteinG: 120, volumeKg: 5000 } } }]
-      };
-      const bt = HA.computeInbodyBacktestAndCalorie(mock);
-      return bt.isInitialMode === true && bt.sampleWeeks === 1 &&
-        bt.clampedDeltaKcal >= -150 && bt.clampedDeltaKcal <= 150 &&
-        bt.recommendedKcal >= 1800 && bt.recommendedProtG >= 135;
-    });
-    check("53. v10.1 Phase 11: 전일 영양 결핍 경보 & 3대 핵심 중량 주간 누락 감지", () => {
-      const HA = window.HSPC.HcAnalytics;
-      if (!HA) return false;
-      const mock = {
-        dailyRecords: [{ date: "2026-12-28", actuals: { healthcare: { kcal: 1600, proteinG: 90, volumeKg: 6000 } } }],
-        workout: { history: [{ date: "2026-12-28", exercises: [{ name: "Barbell Squat", sets: [{ done: true, weightKg: 100, reps: 5 }] }, { name: "One Arm Lat Pull Down", sets: [{ done: true, weightKg: 35, reps: 10 }] }] }] }
-      };
-      const def = HA.computePrevDayNutritionDeficit(mock, "2026-12-29");
-      const b3 = HA.computeWeeklyBig3Missing(mock, "2026-12-29");
-      const sqDone = b3.items.find((x) => x.key === "squat")?.done;
-      const latDone = b3.items.find((x) => x.key === "latpulldown")?.done;
-      const benchDone = b3.items.find((x) => x.key === "bench")?.done;
-      return def.isDeficit === true && def.weeklyDeficitDays >= 1 && sqDone === true && latDone === false && benchDone === false;
-    });
-    check("54. v10.1 Phase 13: study.js TA 통합 트랙 매칭 & it.rubric 우선 적용", () => {
-      if (!StudyController || typeof StudyController.matchesSubjectTrack !== "function" || typeof StudyController.buildPastDbQuestions !== "function") return false;
-      const taItem = { cat: "TA", subject: "통합" };
-      const customRb = ["루브릭1", "루브릭2"];
-      const qs = StudyController.buildPastDbQuestions([{ id: "20-TA-01", topic: "테스트", rubric: customRb }]);
-      return StudyController.matchesSubjectTrack(taItem, "dyn") &&
-        StudyController.matchesSubjectTrack(taItem, "fcst") &&
-        StudyController.matchesSubjectTrack(taItem, "phys") &&
-        qs[0].rubric[0] === "루브릭1";
-    });
-    check("55. v10.1 Phase 14: 미디어 5단계 파이프라인·중립 배지·4칸 스냅샷 병합", () => {
-      const l = clone(); const r = clone();
-      l.mediaPipeline = { stage: "plan", title: "A", lastUploadDate: "", active: false, updatedAt: 10 };
-      r.mediaPipeline = { stage: "tts", title: "B", lastUploadDate: "2026-12-20", active: false, updatedAt: 20 };
-      const m = mergeStates(l, r).merged;
-      const sInfo = getMediaStatusSummary(m, "2026-12-29");
-      return m.mediaPipeline.stage === "tts" && m.mediaPipeline.title === "B" && sInfo.gapDays === 9 && sInfo.neutralBadge === "수험 보호";
-    });
-    check("56. v10.1 Phase 15: 대시보드 5대 사업부 당일 스코어카드 (null/non-null 안전)", () => {
-      const hNull = buildDashboardScorecardHtml(clone(), null);
-      const hOk = buildDashboardScorecardHtml(clone(), { portfolio: { totalAssetsKrw: 27302546, cashRatioPct: 23.4, cashStatus: "green", dca2027H1: { cashGuardPass: false } } });
-      return hNull.includes("대기") && hOk.includes("2,730만") && hOk.includes("현금 23.4%") &&
-        (hOk.match(/class="dash-sc-tile/g) || []).length === 5;
-    });
-    // v10.1.1 Phase 1~4 Smoke #57~#63
-    check("57. v10.1.1 Phase 1: 3대 중량 카드 <=480px 1열 구조 & 오버플로우 방어", () => {
-      const grid = document.querySelector(".wo-kpi-grid");
-      const items = Array.from(document.querySelectorAll(".wo-kpi-item"));
-      const narrow = window.innerWidth <= 480;
-      if (grid && items.length > 0) {
-        const noClip = items.every((el) => el.scrollWidth <= el.clientWidth + 1);
-        if (narrow) {
-          const cols = getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
-          return cols === 1 && noClip;
-        }
-        return noClip;
-      }
-      return Boolean(Array.from(document.styleSheets).some((ss) => {
-        try { return Array.from(ss.cssRules || []).some((r) => r.conditionText && r.conditionText.includes("480px") && r.cssText.includes("wo-kpi-grid")); }
-        catch (_) { return false; }
-      }));
-    });
-    check("58. v10.1.1 Phase 2: 운동 180분 초과 가드 & durationSec 사후 수정", () => {
-      if (!WorkoutController || typeof WorkoutController.guardLongDuration !== "function" || typeof WorkoutController.updateHistoryDuration !== "function") return false;
-      const gNormal = WorkoutController.guardLongDuration(3600, () => "90");
-      const gLong = WorkoutController.guardLongDuration(14400, () => "75");
-      const st = clone();
-      st.workout = st.workout || { history: [] };
-      st.workout.history = [{ id: "smoke-wo-1", date: "2026-12-28", durationSec: 14400, updatedAt: 100 }];
-      const ok = WorkoutController.updateHistoryDuration(st, "smoke-wo-1", 65);
-      const rec = st.workout.history[0];
-      return gNormal === 3600 && gLong === 4500 && Boolean(ok) && ok.durationSec === 3900 && rec.durationSec === 3900 && rec.updatedAt > 100;
-    });
-    check("59. v10.1.1 Phase 3: 마스터 v11 실적발표 4종 분리 & 53W/12월 존재", () => {
-      if (window.HSPC.PLAN_MASTER_VERSION !== 11 || !window.HSPC.create2027MasterCascade) return false;
-      const c = window.HSPC.create2027MasterCascade();
-      const allW = Object.values(c.weeks || {}).flat();
-      const wList = allW.filter((x) => x && /^\d{2}W 주간 실적발표$/.test(x.text));
-      const mList = allW.filter((x) => x && /^\d{1,2}월 월간 실적발표$/.test(x.text));
-      const qList = allW.filter((x) => x && /^[1-4]Q 분기 실적발표$/.test(x.text));
-      const has53W = wList.some((x) => x.text === "53W 주간 실적발표");
-      const has12M = mList.some((x) => x.text === "12월 월간 실적발표");
-      const hasY26 = allW.some((x) => x && x.text === "2026 연간 실적발표");
-      const hasY27 = allW.some((x) => x && x.text === "2027 연간 실적발표");
-      const bundled = allW.filter((x) => x && /주간·|4Q·/.test(x.text));
-      return wList.length === 55 && mList.length === 13 && qList.length === 5 && has53W && has12M && hasY26 && hasY27 && bundled.length === 0;
-    });
-    check("60. v10.1.1 Phase 3: migratePlanMasterV11 묶음 done 승계 & 커스텀 보존", () => {
-      const p27 = {
-        planMasterVersion: 10,
-        cascade: {
-          quarters: { Q1: [{ id: "q1-custom-smoke", pillarId: 1, div: "rnd", text: "커스텀Q", done: true }], Q2: [], Q3: [], Q4: [] },
-          months: { "2026-12": [] },
-          weeks: {
-            "2026-12-W53": [{ id: "w2653-ir", pillarId: 8, div: "infra", text: "53W 주간·12월·4Q·연간", done: true }],
-            "2027-01-W4": [
-              { id: "w2701-4ir", pillarId: 8, div: "infra", text: "4W 주간·1월 월간", done: true },
-              { id: "pw-custom-smoke", pillarId: 1, div: "rnd", text: "커스텀주간", done: false, isCustom: true }
-            ]
-          }
-        }
-      };
-      migratePlanMasterV11(p27);
-      const w53 = p27.cascade.weeks["2026-12-W53"] || [];
-      const w04 = p27.cascade.weeks["2027-01-W4"] || [];
-      const doneIds = ["w2653-ir-w", "w2653-ir-m", "w2653-ir-q", "w2653-ir-y"].every((id) => Boolean((w53.find((x) => x.id === id) || {}).done)) &&
-        ["w2701-4ir-w", "w2701-4ir-m"].every((id) => Boolean((w04.find((x) => x.id === id) || {}).done));
-      const noOld = !w53.some((x) => x.id === "w2653-ir") && !w04.some((x) => x.id === "w2701-4ir");
-      const keepCustom = (p27.cascade.quarters.Q1 || []).some((x) => x.id === "q1-custom-smoke") &&
-        w04.some((x) => x.id === "pw-custom-smoke");
-      return p27.planMasterVersion === 11 && doneIds && noOld && keepCustom;
-    });
-    check("61. v10.1.1 Phase 4: 순탄수/단백질/지방 충족 시 총열량 초과 페널티 0", () => {
-      if (!Engine || typeof Engine.computeDietScore !== "function") return false;
-      const r = Engine.computeDietScore({ carbG: 308, proteinG: 138, fatG: 85, kcal: 2850 }, { targetCarbG: 308, targetProteinG: 138, targetFatG: 85, targetKcal: 2553 }, false);
-      return r.mode === "net_carb" && r.dietScore >= 0.9;
-    });
-    check("62. v10.1.1 Phase 4: 지방 +10g 초과 시 목표 순탄수 -22.5g & 단백질 초과 무페널티", () => {
-      if (!Engine || typeof Engine.computeDietScore !== "function") return false;
-      const r = Engine.computeDietScore({ carbG: 285.5, proteinG: 150, fatG: 95, kcal: 2700 }, { targetCarbG: 308, targetProteinG: 138, targetFatG: 85, targetKcal: 2553 }, false);
-      return Math.abs(r.effectiveTargetCarb - 285.5) < 0.01 && r.proteinScore === 1 && r.dietScore >= 0.9;
-    });
-    check("63. v10.1.1 Phase 4: 구버전 매크로 미입력 kcal 폴백 & CLOSED 일봉 무변경", () => {
-      if (!Engine || typeof Engine.computeDietScore !== "function") return false;
-      const r = Engine.computeDietScore({ carbG: null, fatG: null, proteinG: 138, kcal: 2553 }, { targetCarbG: 308, targetProteinG: 138, targetFatG: 85, targetKcal: 2553 }, false);
-      const closedSample = (appState.dailyRecords || []).filter((d) => d && d.sessionStatus === "CLOSED");
-      const snapOk = closedSample.every((d) => d.market && Number.isFinite(Number(d.market.close)));
-      return r.mode === "legacy_kcal" && r.dietScore > 0.6 && snapOk;
-    });
-    // v10.1.2 Smoke #64~#67
-    check("64. v10.1.2: FY2026 결산 잠금 기준일 2026-12-31 정정", () => {
-      const fnStr = renderFinanceV10Cards.toString();
-      return fnStr.includes("2026-12-31") && !fnStr.includes("2026-12-30");
-    });
-    check("65. v10.1.2: 헌법 sn-c-latest 로더 & PSAT 취약 TOP3 집계", () => {
-      if (!StudyController || typeof StudyController.ensureConstLatestLoaded !== "function" || typeof StudyController.computePsatWeakTop3 !== "function") return false;
-      const top3 = StudyController.computePsatWeakTop3([
-        { tag: "D1", score: 65 }, { tag: "D1", score: 70 }, { tag: "D1", score: 72 },
-        { tag: "L3", score: 60 }, { tag: "L3", score: 64 }, { tag: "S1", score: 78 }
-      ]);
-      const hasLatest = (window.HSPC.STUDY_UNITS || []).some((u) => u && u.id === "sn-c-latest");
-      return hasLatest && top3.length === 3 && top3[0].code === "D1" && top3[0].count === 3 && top3[1].code === "L3";
-    });
-    check("66. v10.1.2: 순탄수 보정기(-2.25g/g) & 2주 MA 린벌크 밴드 판정", () => {
-      const adj = computeHcMacroAdjust({ carbG: 250, proteinG: 140, fatG: 95 }, { targetCarbG: 308, targetProteinG: 138, targetFatG: 85 });
-      const today = window.HSPC.getTodayLocalStr();
-      const mkW = (off, kg) => {
-        const dt = new Date(`${today}T09:00:00`); dt.setDate(dt.getDate() - off);
-        return { date: `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`, weightKg: kg };
-      };
-      const mock = { externalWeightHistory: [mkW(2, 70.4), mkW(4, 70.4), mkW(6, 70.3), mkW(8, 70.3), mkW(16, 70.0), mkW(18, 70.0), mkW(20, 70.0), mkW(22, 70.0)], dailyRecords: [], partialRecords: {} };
-      const lb = computeLeanBulkRebalance(mock);
-      return adj.fatExcess === 10 && adj.carbOffset === 22.5 && adj.adjustedCarb === 285.5 && lb.status === "optimal";
-    });
-    check("67. v10.1.2: 디로딩 67.5% 원클릭 스케일/원복 & 전일 수면<6h 경보", () => {
-      if (!WorkoutController || typeof WorkoutController.scaleSessionWeights !== "function" || typeof WorkoutController.evaluateSleepVolumeGuard !== "function") return false;
-      const sess = { exercises: [{ sets: [{ weightKg: 100, reps: 5, done: false }, { weightKg: 100, reps: 5, done: true }] }] };
-      WorkoutController.scaleSessionWeights(sess, 0.675, "디로딩");
-      const scaled = sess.exercises[0].sets[0].weightKg;
-      const untouchedDone = sess.exercises[0].sets[1].weightKg;
-      WorkoutController.scaleSessionWeights(sess, 1, "");
-      const restored = sess.exercises[0].sets[0].weightKg;
-      const sg = WorkoutController.evaluateSleepVolumeGuard({ dailyRecords: [{ date: "2026-12-29", actuals: { infra: { totalSleepMinutes: 300, regularityScore: 60 } } }] }, "2026-12-30");
-      return scaled === 67.5 && untouchedDone === 100 && restored === 100 && sg.warn === true;
-    });
-    // v10.2 preview Smoke #68~#69
-    check("68. v10.2 선행: computeNetZeroMonthlySeries 월간 집계·흑자 카운트", () => {
-      const nz = computeNetZeroMonthlySeries({
-        dailyRecords: [
-          { date: "2027-01-05", actuals: { finance: { income: 500000, expense: 200000, fixedExpense: 100000, depositDeltaExcluded: 300000 } } },
-          { date: "2027-01-10", actuals: { finance: { income: 0, expense: 100000 } } },
-          { date: "2027-02-03", actuals: { finance: { income: 100000, expense: 250000 } } }
-        ]
-      });
-      const jan = nz.months.find((m) => m.ym === "2027-01");
-      const feb = nz.months.find((m) => m.ym === "2027-02");
-      return nz.totalMonths === 2 && nz.passCount === 1 && jan.netCashflow === 200000 && jan.depositExcluded === 300000 && feb.netCashflow === -150000 && nz.annualNetKrw === 50000;
-    });
-    check("69. v10.2 선행: computeTaxDividendSummary 한도·환급 & mergeStates 무손실", () => {
-      const td = computeTaxDividendSummary({
-        taxDividend2027: {
-          isaLimitType: "general",
-          isaNonTaxUsedKrw: 500000,
-          pensionContribKrw: 6500000,
-          irpContribKrw: 3500000,
-          dividends: [{ id: "d1", date: "2027-01-15", account: "isa", name: "삼성전자", grossKrw: 100000, taxKrw: 0, updatedAt: 100 }]
-        }
-      });
-      const l = clone(); const r = clone();
-      l.taxDividend2027 = { isaLimitType: "general", isaNonTaxUsedKrw: 100000, pensionContribKrw: 1000000, irpContribKrw: 0, dividends: [{ id: "d-keep", date: "2027-01-10", account: "general", name: "GOOGL", grossKrw: 20000, taxKrw: 3000, updatedAt: 200 }], updatedAt: 200 };
-      r.taxDividend2027 = { isaLimitType: "seomin", isaNonTaxUsedKrw: 200000, pensionContribKrw: 2000000, irpContribKrw: 0, dividends: [{ id: "d-del", date: "2027-01-09", account: "isa", name: "X", grossKrw: 10000, taxKrw: 0, updatedAt: 100 }], updatedAt: 100 };
-      l.deletedIds = Object.assign({}, l.deletedIds, { dividends: { "d-del": Date.now() } });
-      const m = mergeStates(l, r).merged;
-      return td.isaPct === 25 && td.pensionDeductEligible === 6000000 && td.totalDeductEligible === 9000000 && td.estTaxRefund165 === 1485000 && td.netKrw === 100000 &&
-        m.taxDividend2027.pensionContribKrw === 1000000 && m.taxDividend2027.dividends.some((x) => x.id === "d-keep") && !m.taxDividend2027.dividends.some((x) => x.id === "d-del");
-    });
-    // Batch 4 v10.1.3 Smoke #70~#74
-    check("70. Batch 4 Track 1: financeBoard dailyActions 3줄 카드 최상단 렌더", () => {
-      const FB = window.HSPC.FinanceBoard;
-      if (!FB || typeof FB.buildDailyActionsCard !== "function") return false;
-      const html = FB.buildHtml({
-        generatedAt: "2026-12-30T06:30:00+09:00",
-        dailyActions: {
-          session: "US_CLOSE",
-          line1_execute: { hasAction: false, requiresL3: false, text: "오늘 매매 없음" },
-          line2_proximity: { thresholdPct: 5, alerts: [], text: "근접 경보 없음" },
-          line3_cashDca: { cashPct: 23.4, cashGuardMinPct: 12.0, text: "현금 가드 정상" }
-        },
-        portfolio: { totalAssetsKrw: 27302546, cashRatioPct: 23.4, cashStatus: "green", accounts: [], dca2027H1: {} },
-        watchBoard: []
-      }, { source: "live" });
-      const daIdx = html.indexOf("fb-daily-actions");
-      const metaIdx = html.indexOf("fb-meta-strip");
-      const kpiIdx = html.indexOf("fb-kpi-grid");
-      return daIdx > metaIdx && metaIdx >= 0 && daIdx < kpiIdx;
-    });
-    check("71. Batch 4 Track 2: Quick Log 값 반영 & 헤더 Sync 상태 닷 API", () => {
-      const st = clone();
-      const ok = applyQuickLogValues({ weightKg: "69.2", sleepHours: "7.5", carbG: "305", proteinG: "138", fatG: "84" }, st);
-      return ok && st.activeDraft.actuals.healthcare.weightKg === 69.2 && st.activeDraft.actuals.infra.totalSleepMinutes === 450 &&
-        st.activeDraft.actuals.healthcare.proteinG === 138 && typeof updateHeaderSyncDot === "function" && Boolean($("btn-hdr-sync-dot"));
-    });
-    check("72. Batch 4 Track 3-1: 3분 오답·최신판례 10문항 큐 생성", () => {
-      if (!StudyController || typeof StudyController.buildThreeMinQuickQueue !== "function") return false;
-      const mockLatest = Array.from({ length: 12 }, (_, i) => ({ id: `sn-l-${i}`, type: "ox", q: `Q${i}`, answer: "O" }));
-      const q = StudyController.buildThreeMinQuickQueue(clone(), mockLatest);
-      return Array.isArray(q) && q.length === 10;
-    });
-    check("73. Batch 4 Track 3-2: 2차 루브릭 <3.0 재도전 필터 & TA 분기", () => {
-      if (!StudyController || typeof StudyController.getLowRubricEssayItems !== "function") return false;
-      const st = clone();
-      st.study = Object.assign({}, st.study || {}, {
-        essayRubricScores: { "q-low-1": { score: 2, track: "dyn" }, "q-hi-1": { score: 4, track: "dyn" } }
-      });
-      const taOk = StudyController.matchesSubjectTrack({ cat: "TA", subject: "통합" }, "dyn");
-      return taOk && typeof StudyController.getLowRubricEssayItems(st, "dyn") === "object";
-    });
-    check("74. Batch 4 Track 3-3/3-4: 단백질 앵커 칩 & 직전 수행값 고스트 힌트 DOM", () => {
-      return Boolean($("btn-hc-anchor1") && $("btn-hc-anchor2") && typeof applyProteinAnchor === "function");
-    });
-    // Batch 0-B v10.1.4 Smoke #75~#76
-    check("75. v10.1.4 연말 롤오버 72h 경계(53W/01W 일요일 키 · FY2026 12-31)", () => {
-      const m27 = WeekUtils.getWeekMetaForDate("2026-12-27");
-      const m01 = WeekUtils.getWeekMetaForDate("2027-01-01");
-      const m02 = WeekUtils.getWeekMetaForDate("2027-01-02");
-      const m03 = WeekUtils.getWeekMetaForDate("2027-01-03");
-      const wm = window.HSPC.WEEK_META_2027 || {};
-      const finFn = typeof renderFinanceV10Cards === "function" ? renderFinanceV10Cards.toString() : "";
-      return m27.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2026-12-27") === "2026-53W" &&
-        m01.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2027-01-01") === "2026-53W" &&
-        m02.startDate === "2026-12-27" && WeekUtils.toCanonicalWeekKey("2027-01-02") === "2026-53W" &&
-        m03.startDate === "2027-01-03" && WeekUtils.toCanonicalWeekKey("2027-01-03") === "2027-01W" &&
-        wm["2026-12-W53"] && wm["2026-12-W53"].startDate === "2026-12-27" && wm["2026-12-W53"].canonicalKey === "2026-53W" &&
-        wm["2027-01-W1"] && wm["2027-01-W1"].startDate === "2027-01-03" && wm["2027-01-W1"].canonicalKey === "2027-01W" &&
-        finFn.includes("2026-12-31") && !finFn.includes("2026-12-30");
-    });
-    check("76. v10.1.4 cloudSync 3상태(synced|pending|error) 헤더 닷 연동", () => {
-      const dot = $("hdr-sync-dot");
-      const CS = window.HSPC.CloudSync;
-      if (!dot || !CS || typeof CS.getLastSyncMeta !== "function" || typeof CS.setLastSyncMeta !== "function") return false;
-      const prevMeta = CS.getLastSyncMeta();
-      try {
-        CS.setLastSyncMeta("error", 1700000000000);
-        const errSaved = CS.getLastSyncMeta().status === "error";
-        updateHeaderSyncDot("error");
-        const errDom = dot.classList.contains("is-error") && !dot.classList.contains("is-pending") && !dot.classList.contains("is-synced") && dot.dataset.syncStatus === "error";
-        updateHeaderSyncDot("synced");
-        const syncDom = dot.classList.contains("is-synced") && !dot.classList.contains("is-error") && dot.style.background === "";
-        updateHeaderSyncDot("pending");
-        const pendDom = dot.classList.contains("is-pending") && !dot.classList.contains("is-error");
-        return errSaved && errDom && syncDom && pendDom;
-      } finally {
-        CS.setLastSyncMeta(prevMeta.status, prevMeta.tsMs || Date.now());
-        updateHeaderSyncDot();
-      }
-    });
-
-    return { passed: results.filter((r) => r.pass).length, total: results.length, results };
-  }
-  window.HSPC.runSelfSmokeTests = runSelfSmokeTests;
 
   function renderFinanceAndReports(rec, divEval, finDisplay, weeklyFin) {
     const is = finDisplay.incomeStatement;
@@ -8012,17 +5550,19 @@
   window.HSPC.commitDraftToState = commitDraftToState;
 
     $("btn-commit-day").addEventListener("click", () => {
-      const todayStr = window.HSPC.getTodayLocalStr();
-      const { record, commitSections } = commitDraftToState(appState, appState.activeDraft);
-      selectedCloseDate = record.date;
-      appState.activeDraft = window.HSPC.createInitialState().activeDraft;
-      appState.activeDraft.date = todayStr;
-      appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
+      Store.withActionLock("commit-day", $("btn-commit-day"), () => {
+        const todayStr = window.HSPC.getTodayLocalStr();
+        const { record, commitSections } = commitDraftToState(appState, appState.activeDraft);
+        selectedCloseDate = record.date;
+        appState.activeDraft = window.HSPC.createInitialState().activeDraft;
+        appState.activeDraft.date = todayStr;
+        appState.activeDraft.dayOfWeek = Templates.getKoreanDayOfWeek(todayStr);
 
-      saveState(commitSections);
-      populateInputsFromState();
-      renderAll();
-      switchView("view-dashboard");
+        saveState(commitSections);
+        populateInputsFromState();
+        renderAll();
+        switchView("view-dashboard");
+      });
     });
 
     // 실적 · 리포트
@@ -8118,6 +5658,7 @@
       });
     }
     $("btn-publish-earnings").addEventListener("click", () => {
+      Store.withActionLock("publish-earnings", $("btn-publish-earnings"), () => {
       const periodType = $("rep-period-type").value;
       const targetMeta = getTargetReportWeekMeta();
       const nextMeta = WeekUtils.getNextWeekMeta(targetMeta.endDate);
@@ -8391,6 +5932,7 @@
       populateInputsFromState();
       renderAll();
       alert(`${label} ${periodType} 실적발표가 확정 반영되었습니다.`);
+      });
     });
 
     // 캘린더
@@ -8519,7 +6061,9 @@
     }
     if ($("btn-run-smoke-v10")) {
       $("btn-run-smoke-v10").addEventListener("click", () => {
-        const out = runSelfSmokeTests(appState);
+        const out = typeof window.HSPC.runSelfSmokeTests === "function"
+          ? window.HSPC.runSelfSmokeTests(appState)
+          : { passed: 0, total: 0, results: [{ name: "smokeTests.js 미로드", pass: false }] };
         const box = $("smoke-v10-result");
         if (box) {
           box.style.display = "block";
@@ -8763,6 +6307,28 @@
   }, 60000);
 
   Promise.resolve(tryLoadServerState());
+
+  // Expose minimal read/hook surface for Layer 5 smokeTests.js
+  window.HSPC.AppDeps = {
+    getState: () => appState,
+    $,
+    renderAll,
+    renderAnalyticsView,
+    renderFinanceV10Cards,
+    renderNetZeroTaxHub,
+    buildDashboardScorecardHtml,
+    computeHcMacroAdjust,
+    computeLeanBulkRebalance,
+    computeNetZeroMonthlySeries,
+    computeTaxDividendSummary,
+    updateHeaderSyncDot,
+    applyQuickLogValues,
+    applyProteinAnchor,
+    getMediaStatusSummary,
+    renderPublishedReportsIrView,
+    buildBrokerReportText,
+    buildBioTwinLayer1CardHtml
+  };
 
   // v9.8: APP_VERSION 단일 상수 배지 연동 + 삭제된 인앱 비서 채팅 잔여 키 1회 정리
   const verBadgeEl = $("app-version-badge");

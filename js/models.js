@@ -81,12 +81,21 @@ window.HSPC.escapeHtml = function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 };
 
-window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, targetDateStr) {
+window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, targetDateStrOrOpts, extraOpts) {
+  const opts = (targetDateStrOrOpts && typeof targetDateStrOrOpts === "object")
+    ? targetDateStrOrOpts
+    : Object.assign({ targetDateStr: targetDateStrOrOpts }, (extraOpts && typeof extraOpts === "object") ? extraOpts : {});
+  const targetDateStr = opts.targetDateStr || opts.targetDate || null;
+  const bioTwinReport = opts.bioTwinReport !== undefined ? opts.bioTwinReport : (state && state.bioTwinReport ? state.bioTwinReport : null);
+
   const list = ((state && state.inbodySeries) || [])
     .filter((r) => r && r.date)
     .slice()
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  if (!list.length) return { prevIb: null, latest: null, avg4w: null, forecast: null, deltaW: 0, workouts: 0, avgProt: 0, leanRatio: 0.5, basisLabel: "인바디 실측 없음" };
+  const btCfg = typeof window.HSPC.resolveBioTwinConfig === "function"
+    ? window.HSPC.resolveBioTwinConfig(bioTwinReport, list)
+    : window.HSPC.BIO_TWIN_DEFAULTS;
+  if (!list.length) return { prevIb: null, latest: null, avg4w: null, forecast: null, deltaW: 0, workouts: 0, avgProt: 0, leanRatio: 0.5, basisLabel: "인바디 실측 없음", bioTwinConfig: btCfg };
   const target = targetDateStr || (window.HSPC.getTodayLocalStr ? window.HSPC.getTodayLocalStr() : list[list.length - 1].date);
   const priorList = list.filter((r) => r.date < target);
   const prevIb = priorList.length ? priorList[priorList.length - 1] : list[0];
@@ -110,6 +119,7 @@ window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, target
 
   const spanRecs = ((state && state.dailyRecords) || []).filter((r) => r && r.date > prevIb.date && r.date <= target);
   const daysSpan = Math.max(1, Math.round((new Date(target + "T09:00:00") - new Date(prevIb.date + "T09:00:00")) / 86400000));
+  const weeksSpan = Math.max(1, daysSpan / 7);
   const workouts = spanRecs.filter((r) => r.actuals?.healthcare?.workedOut).length;
   const protVals = spanRecs.map((r) => Number(r.actuals?.healthcare?.proteinG || 0)).filter((v) => v > 0);
   const avgProt = protVals.length ? (protVals.reduce((s, v) => s + v, 0) / protVals.length) : 0;
@@ -121,10 +131,15 @@ window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, target
   const protBonus = avgProt > 0 ? clampVal(((avgProt / protTarget) - 0.75) * 0.16, -0.06, 0.08) : 0;
   const leanRatio = clampVal(0.45 + woBonus + protBonus, 0.35, 0.65);
 
-  const estMuscleKg = Number(prevIb.muscleKg || 0) + clampVal(deltaW * leanRatio * 0.55, -0.6, 0.6);
-  const estFatKg = Number(prevIb.fatKg || 0) + clampVal(deltaW * (1 - leanRatio), -1.2, 1.2);
+  const maxSmmGain = Math.min(0.6, (Number(btCfg?.maxWeeklySmmGainKg) || 0.0875) * weeksSpan);
+  const maxFatLoss = Math.min(1.2, (Number(btCfg?.maxWeeklyFatLossKg) || 0.75) * weeksSpan);
+  const minFatPct = Math.max(10.0, Number(btCfg?.minFatPct) || 10.0);
+  const smmScale = bioTwinReport && Number.isFinite(btCfg?.kappaSmm) ? btCfg.kappaSmm : 0.55;
+
+  const estMuscleKg = Number(prevIb.muscleKg || 0) + clampVal(deltaW * leanRatio * smmScale, -0.6, maxSmmGain);
+  const estFatKg = Number(prevIb.fatKg || 0) + clampVal(deltaW * (1 - leanRatio), -maxFatLoss, 1.2);
   const estWeight = Math.max(40, latestWeight || fallbackWeight);
-  const estFatPct = (estFatKg / estWeight) * 100;
+  const estFatPct = Math.max(minFatPct, (estFatKg / estWeight) * 100);
 
   return {
     prevIb,
@@ -139,7 +154,8 @@ window.HSPC.computeInbodyForecast = function computeInbodyForecast(state, target
     workouts,
     avgProt: Math.round(avgProt),
     leanRatio: Number(leanRatio.toFixed(2)),
-    basisLabel: `직전 실측(${prevIb.date}) + 최근 체중/운동 추세 반영`
+    basisLabel: `직전 실측(${prevIb.date}) + 최근 체중/운동 추세 반영`,
+    bioTwinConfig: btCfg
   };
 };
 
@@ -175,7 +191,7 @@ window.HSPC.BIO_TWIN_BOUNDS = Object.freeze({
   minFatPct: Object.freeze([10.0, 25.0])
 });
 
-window.HSPC.resolveBioTwinConfig = function resolveBioTwinConfig(logs, userMeta) {
+function resolveBioTwinFromDailyLogs(logs, userMeta) {
   const DEFAULTS = window.HSPC.BIO_TWIN_DEFAULTS;
   const BOUNDS = window.HSPC.BIO_TWIN_BOUNDS;
 
@@ -502,6 +518,177 @@ window.HSPC.resolveBioTwinConfig = function resolveBioTwinConfig(logs, userMeta)
     coefficients,
     rollingStats
   });
+}
+
+// Contract §1.3 dual-signature resolver:
+// - (Array logs, plainObject userMeta) -> legacy daily-log variant (used by workout.js)
+// - (calibrationReport, inbodySeries = []) -> Contract §1.3 pure guardrail resolver
+window.HSPC.resolveBioTwinConfig = function resolveBioTwinConfig(calibrationReport, inbodySeries) {
+  const seriesArg = inbodySeries === undefined ? [] : inbodySeries;
+  if (Array.isArray(calibrationReport) && inbodySeries && typeof inbodySeries === "object" && !Array.isArray(inbodySeries)) {
+    return resolveBioTwinFromDailyLogs(calibrationReport, inbodySeries);
+  }
+  const DEFAULTS = window.HSPC.BIO_TWIN_DEFAULTS;
+  const BOUNDS = window.HSPC.BIO_TWIN_BOUNDS;
+  const clampParam = (val, bounds, fallback) => {
+    return (typeof val === "number" && Number.isFinite(val))
+      ? Math.min(bounds[1], Math.max(bounds[0], val))
+      : fallback;
+  };
+  const series = Array.isArray(seriesArg) ? seriesArg : [];
+  const n21 = series.filter((r) => (
+    r && typeof r === "object"
+    && Number.isFinite(r.smi)
+    && Number.isFinite(r.segFatTR)
+    && Number.isFinite(r.ffmKg)
+  )).length;
+  const segmental21Mode = n21 >= DEFAULTS.onlineUnlockAt
+    ? "online_recalibration_active"
+    : "baseline_prior_locked";
+  const recalibrationActive = segmental21Mode === "online_recalibration_active";
+
+  const rep = calibrationReport && typeof calibrationReport === "object" && !Array.isArray(calibrationReport)
+    ? calibrationReport
+    : null;
+  const c = (rep && rep.modelsJsPatchContract && typeof rep.modelsJsPatchContract.constants === "object" && rep.modelsJsPatchContract.constants)
+    ? rep.modelsJsPatchContract.constants
+    : {};
+  const t1 = (rep && rep.tier1_longTerm && typeof rep.tier1_longTerm === "object")
+    ? rep.tier1_longTerm
+    : {};
+
+  const coefficients = Object.freeze({
+    alphaNeat: clampParam(c.alphaNeat, BOUNDS.alphaNeat, DEFAULTS.alphaNeat),
+    thetaProtein: clampParam(c.thetaProtein, BOUNDS.thetaProtein, DEFAULTS.thetaProtein),
+    thetaSleep: clampParam(c.thetaSleep, BOUNDS.thetaSleep, DEFAULTS.thetaSleep),
+    thetaCatabolic: clampParam(c.thetaCatabolic, BOUNDS.thetaCatabolic, DEFAULTS.thetaCatabolic),
+    cForbesKg: clampParam(c.cForbesKg, BOUNDS.cForbesKg, DEFAULTS.cForbesKg),
+    kappaSmm: clampParam(c.kappaSmm, BOUNDS.kappaSmm, DEFAULTS.kappaSmm),
+    sigmaVMuscleKg: clampParam(t1.sigma_v_muscle_kg, BOUNDS.sigmaVMuscleKg, DEFAULTS.sigmaVMuscleKg),
+    sigmaVFatKg: clampParam(t1.sigma_v_fat_kg, BOUNDS.sigmaVFatKg, DEFAULTS.sigmaVFatKg),
+    maxWeeklySmmGainKg: clampParam(c.maxWeeklySmmGainKg, BOUNDS.maxWeeklySmmGainKg, DEFAULTS.maxWeeklySmmGainKg),
+    maxWeeklyFatLossKg: clampParam(c.maxWeeklyFatLossKg, BOUNDS.maxWeeklyFatLossKg, DEFAULTS.maxWeeklyFatLossKg),
+    minFatPct: DEFAULTS.minFatPct
+  });
+
+  return Object.freeze({
+    alphaNeat: coefficients.alphaNeat,
+    thetaProtein: coefficients.thetaProtein,
+    thetaSleep: coefficients.thetaSleep,
+    thetaCatabolic: coefficients.thetaCatabolic,
+    cForbesKg: coefficients.cForbesKg,
+    kappaSmm: coefficients.kappaSmm,
+    sigmaVMuscleKg: coefficients.sigmaVMuscleKg,
+    sigmaVFatKg: coefficients.sigmaVFatKg,
+    maxWeeklySmmGainKg: coefficients.maxWeeklySmmGainKg,
+    maxWeeklyFatLossKg: coefficients.maxWeeklyFatLossKg,
+    minFatPct: coefficients.minFatPct,
+    n21,
+    n_21: n21,
+    onlineUnlockAt: DEFAULTS.onlineUnlockAt,
+    segmental21Mode,
+    mode: segmental21Mode,
+    recalibrationActive,
+    onlineRecalibration: recalibrationActive,
+    coefficients
+  });
+};
+
+// Contract §2 Layer 1 3-line action card evaluator (zero formulas / zero Greek chars)
+window.HSPC.evaluateBioTwinLayer1 = function evaluateBioTwinLayer1(state, options) {
+  const st = state && typeof state === "object" ? state : {};
+  const opts = options && typeof options === "object" ? options : {};
+  const stripForbidden = (s) => String(s == null ? "" : s).replace(/[α-ωΑ-ΩΔΣΦΩ±×÷√∑=\\$]/g, "").replace(/\s+/g, " ").trim();
+
+  const ibList = (Array.isArray(st.inbodySeries) ? st.inbodySeries : [])
+    .filter((r) => r && r.date)
+    .slice()
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const latestIb = ibList.length ? ibList[ibList.length - 1] : null;
+  const prevIb = ibList.length >= 2 ? ibList[ibList.length - 2] : null;
+  const btCfg = window.HSPC.resolveBioTwinConfig(opts.bioTwinReport || st.bioTwinReport || null, ibList);
+
+  const recs = (Array.isArray(st.dailyRecords) ? st.dailyRecords : [])
+    .filter((r) => r && r.date)
+    .slice()
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const recentRecs = recs.slice(-7);
+  const sleepMinVals = recentRecs.map((r) => Number(r.actuals?.infra?.totalSleepMinutes)).filter((v) => Number.isFinite(v) && v > 0);
+  const regVals = recentRecs.map((r) => Number(r.actuals?.infra?.regularityScore)).filter((v) => Number.isFinite(v) && v >= 0);
+  const avgSleepHours = sleepMinVals.length ? (sleepMinVals.reduce((s, v) => s + v, 0) / sleepMinVals.length) / 60 : 7.0;
+  const avgRegularity = regVals.length ? (regVals.reduce((s, v) => s + v, 0) / regVals.length) : 60;
+
+  const latestFatPct = latestIb && Number.isFinite(Number(latestIb.fatPct)) ? Number(latestIb.fatPct) : 20.2;
+  const segFatDelta = (latestIb && prevIb && Number.isFinite(Number(latestIb.segFatTR)) && Number.isFinite(Number(prevIb.segFatTR)))
+    ? Number(latestIb.segFatTR) - Number(prevIb.segFatTR)
+    : 0;
+  const muscleDelta = (latestIb && prevIb && Number.isFinite(Number(latestIb.muscleKg)) && Number.isFinite(Number(prevIb.muscleKg)))
+    ? Number(latestIb.muscleKg) - Number(prevIb.muscleKg)
+    : 0;
+
+  const rep = opts.bioTwinReport && typeof opts.bioTwinReport === "object" ? opts.bioTwinReport : null;
+  const master = opts.bioTwinMaster && typeof opts.bioTwinMaster === "object" ? opts.bioTwinMaster : null;
+  const probSrc = rep?.probabilities || rep?.summary || {};
+  const jointProb = Number.isFinite(Number(probSrc.jointProbPct)) ? Math.round(Number(probSrc.jointProbPct)) : 0;
+  const smmProb = Number.isFinite(Number(probSrc.smm34ProbPct)) ? Math.round(Number(probSrc.smm34ProbPct)) : 0;
+  const fatProb = Number.isFinite(Number(probSrc.fat16ProbPct)) ? Math.round(Number(probSrc.fat16ProbPct)) : 100;
+  const tone = jointProb >= 60 ? "ok" : (jointProb >= 25 ? "warn" : "red");
+  const signalLabel = tone === "ok" ? "안정" : (tone === "warn" ? "주의" : "경고");
+  const signalDot = tone === "ok" ? "🟢" : (tone === "warn" ? "🟡" : "🔴");
+
+  // Branch priority: D > B > C > A
+  let branch = "A";
+  let branchBadge = "처방 A";
+  let branchTone = "ok";
+  let branchText = "현행 2027 1st Routine · 순탄수 305~308g 유지";
+  if (avgSleepHours < 6.2 || avgRegularity < 45) {
+    branch = "D";
+    branchBadge = "처방 D";
+    branchTone = "red";
+    branchText = "1주 디로딩(볼륨 70% · RPE 7 이하) 및 취침 시각 1시간 이내 고정";
+  } else if (latestFatPct > 22.0 || segFatDelta >= 0.3) {
+    branch = "B";
+    branchBadge = "처방 B";
+    branchTone = "warn";
+    branchText = "2주간 순탄수 55g 감량 · 지방 15g 감량 · 단백질 150g 이상";
+  } else if (latestFatPct <= 19.5 && muscleDelta <= 0.05) {
+    branch = "C";
+    branchBadge = "처방 C";
+    branchTone = "info";
+    branchText = "순탄수 25g 증량 · 하체 볼륨 비중 36% 이상";
+  }
+
+  const rawLine3 = master?.dailySummary3Lines?.line3_today_action
+    || "오늘 핵심 행동: 고정 단백질 앵커 2슬롯(70g) 최우선 섭취로 136g 이상 완주";
+
+  const lines = [
+    {
+      badge: stripForbidden(`${signalDot} ${signalLabel}`),
+      tone,
+      text: stripForbidden(`골격근 34kg ${smmProb}% · 체지방 16% ${fatProb}% (표준 17주 32.7kg / 압축 11주 32.8kg)`)
+    },
+    {
+      badge: stripForbidden(branchBadge),
+      tone: branchTone,
+      text: stripForbidden(branchText)
+    },
+    {
+      badge: "오늘 핵심",
+      tone: "crimson",
+      text: stripForbidden(rawLine3.replace(/^오늘\s*핵심\s*행동\s*[:·]\s*/, ""))
+    }
+  ];
+
+  return {
+    tone,
+    branch,
+    jointProb,
+    smmProb,
+    fatProb,
+    n21: btCfg.n21,
+    segmental21Mode: btCfg.segmental21Mode,
+    lines
+  };
 };
 
 window.HSPC.safeStorageSet = function safeStorageSet(key, valStr, onPrune) {
