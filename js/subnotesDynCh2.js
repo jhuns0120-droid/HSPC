@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_DYN_CH2 = [
     chapterTitle: "II. 소용돌이도와 순환 역학 — 2.1 소용돌이도",
     title: "2.1 소용돌이도",
     subtitle: "켈빈·비에르크네스 순환정리 · 자연/직각/지균 소용돌이도 · 완전 소용돌이도 방정식 유도 · PVA와 풍하저기압",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["2.1", "소용돌이도", "순환정리"],
     pastExams: [
       { grade: "5급", year: "'20", label: "해풍 순환정리·1시간 후 풍속", examId: "dyn-ex-21-5a" },
@@ -188,7 +188,7 @@ window.HSPC.SUBNOTES_DYN_CH2 = [
     chapterTitle: "II. 소용돌이도와 순환 역학 — 2.2 위치 소용돌이도와 천수방정식",
     title: "2.2 위치와도·천수방정식",
     subtitle: "천수방정식 & Rossby PV(산맥 서풍/동풍 궤적) · Ertel PV 보존 유도 · 비단열 PV 재분포 · Hoskins PV 모델",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["2.2", "위치 소용돌이도", "천수방정식", "PV", "Ertel"],
     pastExams: [
       { grade: "5급", year: "'25", label: "Ertel PV 규모분석·권계면 접힘", examId: "dyn-ex-22-5a" },
@@ -260,7 +260,9 @@ window.HSPC.SUBNOTES_DYN_CH2 = [
             mechanisms: [
               "▶ **역학적 권계면(Dynamical Tropopause)과 권계면 접힘 (5급 '25 기출)**: 성층권은 정적안정도($-\\partial\\theta/\\partial p$)가 매우 커서 **1.5~2.0 PVU** 등치면을 역학적 권계면으로 정의한다. 상층 제트 전면에서 성층권 고PV·건조 공기가 대류권 중층까지 침투(Dry Intrusion / Tropopause Folding)하면 수증기 영상에서 **암역(Dark Band)**으로 포착된다.",
               "▶ **잠열 방출($\\dot{\\theta}>0$)에 의한 연직 PV 재분포**: 구름 중층에서 최대 잠열 가열($\\dot{\\theta}_{\\max}$)이 발생하면, 최대 가열 고도 **하층**에서는 $\\partial\\dot{\\theta}/\\partial p < 0 \\implies DP/Dt > 0$ (**양의 PV 생성 → 하층 저기압성 순환 강화**), **상층**에서는 $\\partial\\dot{\\theta}/\\partial p > 0 \\implies DP/Dt < 0$ (**음의 PV 생성 → 상층 고기압성 발산 강화**).",
-              "▶ **Hoskins PV 개념모델 (상·하층 PV 위상결합)**: 상층 양의 PV 아노말리(권계면 하강)가 하층 온난 아노말리(지표 저기압성 순환 유도)의 **서쪽**에 위치할 때, 서로의 유도 순환이 상대를 증폭(상호 위상고정, Phase Locking)시키며 온대저기압이 폭발적으로 발달한다."
+              "▶ **Hoskins PV 개념모델 (상·하층 PV 위상결합)**: 상층 양의 PV 아노말리(권계면 하강)가 하층 온난 아노말리(지표 저기압성 순환 유도)의 **서쪽**에 위치할 때, 서로의 유도 순환이 상대를 증폭(상호 위상고정, Phase Locking)시키며 온대저기압이 폭발적으로 발달한다.",
+              "▶ **선형 천수 지균조절(댐 붕괴)** [11-5D-03][20-5D-02]: 섭동 PV 보존 $\\frac{\\partial}{\\partial t}(\\zeta-f\\frac{\\eta}{H})=0 \\Rightarrow \\frac{\\partial^2\\eta}{\\partial x^2}-\\frac{\\eta}{L_R^2}=0$ (로스비 변형반경 $L_R=\\sqrt{gH}/f$). 계단 수위 $\\eta_0$ 붕괴 후 $\\eta(x)=\\pm\\eta_0(1-e^{-|x|/L_R})$, 방출 PE 중 $1/3$은 지균류 KE, $2/3$는 관성중력파 전파.",
+              "▶ **장애물 통과 순압유체·경사면 폭풍** [26-5D-02]: 선형화 천수방정식 외부중력파($c=\\sqrt{gH}$)와 $Fr=U/\\sqrt{gH}$ 기준 아임계/초임계 천이 및 풍하측 수력도약으로 경사면 폭풍 발생."
             ],
             tables: [
               {

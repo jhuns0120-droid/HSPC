@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_FCST_CH4 = [
     chapterTitle: "IV. 중규모 대류계 및 열대기상 — 4.1 중규모 대류시스템과 뇌우",
     title: "4.1 중규모 대류계·뇌우",
     subtitle: "Orlanski 규모·밝은 띠 · 뇌우 3단계·4형태 · 스콜선·활에코(RIJ/Bookend/LEWP)·MCC(Maddox)·MCV · 호도그래프",
-    unitWeight: 20,
+    unitWeight: 11,
     planMatchKeywords: ["일기분석", "4장", "중규모", "뇌우", "스콜선", "활에코", "MCC", "호도그래프"],
     pastExams: [
       { grade: "5급", year: "'22", label: "MCC(Maddox) 판정 기준·야간 발달·MCV", examId: "fcst-ex-41-5a" },
@@ -123,7 +123,7 @@ window.HSPC.SUBNOTES_FCST_CH4 = [
     chapterTitle: "IV. 중규모 대류계 및 열대기상 — 4.2 열대저기압 및 태풍",
     title: "4.2 열대저기압·태풍",
     subtitle: "편동풍 파동(PV) · Gray 6조건 · 눈/온난핵 · CISK vs WISHE · 베타표류 유도(2022)·OHC(2023) · Hart ET 다이어그램",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["일기분석", "4장", "태풍", "열대저기압", "편동풍파동", "WISHE", "베타표류", "Hart"],
     pastExams: [
       { grade: "5급", year: "'22", label: "태풍 베타 표류(Beta Drift) 역학적 유도 과정", examId: "fcst-ex-42-5a" },
@@ -197,7 +197,8 @@ window.HSPC.SUBNOTES_FCST_CH4 = [
               "▶ **Hart(2003) 사이클론 페이스 다이어그램 (ET 진단 최빈출)**:",
               "  - **전선지수 $B$ (열적 대칭성)**: 진행방향 반경 500 km 우·좌반원 900–600 hPa 층후차. $B \\approx 0$(대칭, 열대) / $B > 10\\,\\mathrm{m}$(비대칭 전선, 온대).",
               "  - **하층 연직열지수 $-V_T^L$ (온난핵)**: 900–600 hPa 중심-외곽 기온차. $-V_T^L > 0$(온난핵, 열대) / $-V_T^L < 0$(한랭핵, 온대).",
-              "  - **ET 궤적**: 우하 평면(작은 $B$, 양의 $-V_T^L$: 순수 태풍) → 우상(전이) → 좌상 평면(큰 $B$, 음의 $-V_T^L$: 온대저기압)."
+              "  - **ET 궤적**: 우하 평면(작은 $B$, 양의 $-V_T^L$: 순수 태풍) → 우상(전이) → 좌상 평면(큰 $B$, 음의 $-V_T^L$: 온대저기압).",
+              "▶ **태풍 베타효과(베타자이어) & 온대저기압 변질(ET)** [22/23-5W]: 베타효과($\\beta$)로 태풍 동쪽 남풍(음의 상대와도)·서쪽 북풍(양의 상대와도) 베타자이어 쌍극자가 형성되어 북반구 북서향 자가이동(지향류와 합성); 중위도 편서풍대 진입 시 비대칭 전선화·해양 냉각으로 온대저기압 변질(ET) 진행."
             ]
           }
         ]

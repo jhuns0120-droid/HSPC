@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_DYN_CH5 = [
     chapterTitle: "V. 경계층 및 대기대순환 — 5.1 행성경계층과 에크만 층",
     title: "5.1 행성경계층·에크만층",
     subtitle: "Reynolds 평균 · 대수풍속분포(u*, z0) · Monin-Obukhov L · 에크만 나선/펌핑/스핀다운 유도 · TKE & 리처드슨 수",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["5.1", "행성경계층", "에크만", "PBL", "TKE"],
     pastExams: [
       { grade: "5급", year: "'16", label: "지표층 대수풍속분포(속 기울기론)", examId: "dyn-ex-51-5a" },
@@ -142,7 +142,7 @@ window.HSPC.SUBNOTES_DYN_CH5 = [
     chapterTitle: "V. 경계층 및 대기대순환 — 5.2 대기 대순환",
     title: "5.2 대기 대순환",
     subtitle: "3세포 순환 & 각운동량 보존 · 동서평균 페렐순환 유지 · 변환 오일러 평균(TEM) & EP Flux · 비가속 정리 · Lorenz 에너지 순환",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["5.2", "대기 대순환", "대순환", "EP", "TEM", "Lorenz"],
     pastExams: [
       { grade: "5급", year: "'18", label: "동서평균 QG·열/운동량속·자오면유선", examId: "dyn-ex-52-5a" },
@@ -196,7 +196,8 @@ window.HSPC.SUBNOTES_DYN_CH5 = [
             ],
             mechanisms: [
               "▶ **비가속 정리(Charney-Drazin Non-Acceleration Theorem)**: 파동이 ① **정상(steady)**, ② **선형(소진폭)**, ③ **단열·비마찰(소산 없음)**이고 임계고도($\\bar{u}=c$)가 없으면 {{$\\nabla\\cdot\\mathbf{F} = 0$}}이 되어, 파동이 존재하더라도 동서평균류($\\bar{u}$)를 전혀 가속/감속시키지 못한다.",
-              "▶ **EP 플럭스 수렴($\\nabla\\cdot\\mathbf{F}<0$)의 의미**: 파동 쇄파(Wave Breaking)·소산 시 $\\nabla\\cdot\\mathbf{F}<0$이 발생하여 평균 서풍을 감속(동풍 가속)시키고, 정상상태에서는 $-f_0\\bar{v}^* = \\frac{1}{\\rho_0}\\nabla\\cdot\\mathbf{F} < 0 \\implies \\bar{v}^* > 0$(극향 잔여순환, 즉 Brewer-Dobson 순환)을 구동한다."
+              "▶ **EP 플럭스 수렴($\\nabla\\cdot\\mathbf{F}<0$)의 의미**: 파동 쇄파(Wave Breaking)·소산 시 $\\nabla\\cdot\\mathbf{F}<0$이 발생하여 평균 서풍을 감속(동풍 가속)시키고, 정상상태에서는 $-f_0\\bar{v}^* = \\frac{1}{\\rho_0}\\nabla\\cdot\\mathbf{F} < 0 \\implies \\bar{v}^* > 0$(극향 잔여순환, 즉 Brewer-Dobson 순환)을 구동한다.",
+              "▶ **가용위치에너지(APE, Lorenz)** [7D·9D]: 남북 온도경도(등온위면 경사)로 단열 재배치 시 KE로 전환 가능한 최대 위치에너지(전위치에너지의 약 $0.5\\%$, $\\mathrm{APE}\\propto\\overline{T'^2}/(\\Gamma_d-\\Gamma)$)."
             ]
           }
         ]
@@ -246,7 +247,7 @@ window.HSPC.SUBNOTES_DYN_CH5 = [
     chapterTitle: "V. 경계층 및 대기대순환 — 5.3 열대 및 중층대기 역학",
     title: "5.3 열대·중층대기 역학",
     subtitle: "태풍 WISHE · ENSO/MJO · 적도 β-평면 Kelvin/MRG 파동 분산관계 · Brewer-Dobson 순환 · SSW · QBO",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["5.3", "열대", "중층대기", "켈빈", "QBO", "SSW", "WISHE"],
     pastExams: [
       { grade: "5급", year: "'24", label: "적도 베타평면 적도파 분산관계", examId: "dyn-ex-53-5a" },
@@ -276,7 +277,9 @@ window.HSPC.SUBNOTES_DYN_CH5 = [
             mechanisms: [
               "▶ **태풍 WISHE (Wind-Induced Surface Heat Exchange, 5급 '08 기출)**: 태풍을 해양(고온열원 $T_s$)과 상층 대류권계면(저온열원 $T_o$) 사이의 **카르노 열기관**으로 모델링. 표면 풍속 증가 → 해면 잠열·현열 플럭스 급증 → 중심 온난핵 강화 → 기압 하강 → 풍속 재증가의 양의 되먹임. 지구온난화로 SST 상승 시 잠재최대강도(MPI) 증가.",
               "▶ **적도 켈빈파가 동진($c > 0$)만 가능한 이유 (5급 '15, '24 기출)**: 남북 지균균형 $\\beta y u' = -g\\partial\\eta'/\\partial y$에 $u' = (g/c)\\eta'$를 대입해 적분하면 $\\eta'(y) = \\eta_0\\exp\\left(-\\frac{\\beta y^2}{2c}\\right)$가 된다. $|y|\\to\\infty$에서 진폭이 발산하지 않고 적도에 포획되려면 반드시 **{{$c = +\\sqrt{gH_e} > 0$ (동진)}}**이어야 한다!",
-              "▶ **MJO(매든-줄리안 진동) & ENSO**: MJO는 적도 대류복합체가 30~60일 주기로 동진(~5 m/s)하는 열대 계절내 진동(켈빈파+로스비파 결합). ENSO는 무역풍 약화 ↔ 동태평양 SST 상승 ↔ 워커순환 약화의 **Bjerknes 양의 되먹임** + 적도 해양 켈빈파/로스비파 지연진동자로 발생."
+              "▶ **MJO(매든-줄리안 진동) & ENSO**: MJO는 적도 대류복합체가 30~60일 주기로 동진(~5 m/s)하는 열대 계절내 진동(켈빈파+로스비파 결합). ENSO는 무역풍 약화 ↔ 동태평양 SST 상승 ↔ 워커순환 약화의 **Bjerknes 양의 되먹임** + 적도 해양 켈빈파/로스비파 지연진동자로 발생.",
+              "▶ **적도 베타평면 천수파 무차원화·분산관계** [17-5D-04][24-5D-03]: $L_e=(c/\\beta)^{1/2}, T_e=(c\\beta)^{-1/2}$ 무차원화 시 적도 켈빈파($v'=0$, 동진 비분산 $\\omega=ck$), 혼합로스비중력파(Yanai, $n=0$), 적도 로스비파(서진) 구분.",
+              "▶ **ENSO 지연진동자 모형** [24-7D-23][26-7D-21]: 적도 동진 켈빈파(온난화 증폭)와 서진 로스비파가 서태평양 경계 반사 후 음의 켈빈파로 귀환해 엘니뇨를 종결·전환(3~7년 주기)."
             ],
             derivations: [
               {

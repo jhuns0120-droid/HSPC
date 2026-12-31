@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_PHYS_CH1 = [
     chapterTitle: "■ 제1장 대기 열역학 및 단열선도 분석 — 1.1 열역학 기초 및 건조공기 열역학",
     title: "1.1 건조공기 열역학 기초",
     subtitle: "상태방정식 · 정역학·척도고도 · 제1법칙·비열·포아송 · 온위·건조단열감률 · 제2법칙·카르노·엔트로피",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["물리기상학", "열역학", "건조공기", "척도고도", "엔트로피"],
     pastExams: [
       { grade: "5급", year: "'22", label: "정역학 평형·척도고도·일정감률 대기", examId: "phys-ex-11-5a" },
@@ -182,7 +182,9 @@ window.HSPC.SUBNOTES_PHYS_CH1 = [
             ],
             mechanisms: [
               "▶ **카르노 4단계 순환**: ① 등온팽창($dU=0, Q_H=RT_H\\ln(\\alpha_2/\\alpha_1)>0$) → ② 단열팽창($dQ=0, p_2\\alpha_2^\\gamma=p_3\\alpha_3^\\gamma$) → ③ 등온압축($Q_C=-RT_C\\ln(\\alpha_4/\\alpha_3)>0$) → ④ 단열압축($dQ=0$).",
-              "▶ **비가역 엔트로피 증가**: $T_1>T_2$에서 열 $Q$가 자발 이동 시 $\\Delta S = Q(1/T_2 - 1/T_1) > 0$."
+              "▶ **비가역 엔트로피 증가**: $T_1>T_2$에서 열 $Q$가 자발 이동 시 $\\Delta S = Q(1/T_2 - 1/T_1) > 0$.",
+              "▶ **태풍 카르노 순환 열효율** [20-5P-03]: 해수면 등온팽창($T_s$, 잠열 유입)→눈벽 단열상승→상층 등온압축($T_o$, 복사냉각)→외곽 단열하강; 최대 효율 $\\eta=(T_s-T_o)/T_s$ ($T$는 절대온도 K).",
+              "▶ **대기 조성·연직층·전리권** [9D·7D·TP]: 건조공기 $\\mathrm{N_2}(78.08\\%)\\cdot\\mathrm{O_2}(20.95\\%)\\cdot\\mathrm{Ar}(0.93\\%)\\cdot\\mathrm{CO_2}(0.04\\%)$; 대류권(감률)·성층권(오존 역전)·중간권(최저기온)·열권(자외선 이온화→전리권 D/E/F층)."
             ]
           }
         ]
@@ -218,7 +220,7 @@ window.HSPC.SUBNOTES_PHYS_CH1 = [
     chapterTitle: "■ 제1장 대기 열역학 및 단열선도 분석 — 1.2 수증기 및 습윤공기 열역학",
     title: "1.2 수증기·습윤공기 열역학",
     subtitle: "잠열·C-C 식 · 수분 변수·건습구 공식 · 과냉각 vs 과가열 · 가온도 · 포화단열감률 · 상당온위(T_LCL 정오교정)",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["물리기상학", "습윤공기", "클라우시우스", "가온도", "상당온위"],
     pastExams: [
       { grade: "5급", year: "'23", label: "클라우시우스-클라페이롱·빙정과정 원인", examId: "phys-ex-12-5a" },
@@ -356,7 +358,7 @@ window.HSPC.SUBNOTES_PHYS_CH1 = [
     chapterTitle: "■ 제1장 대기 열역학 및 단열선도 분석 — 1.3 단열선도와 대기안정도",
     title: "1.3 단열선도·대기안정도",
     subtitle: "면적보존 · 6대 고도 · 측고방정식 · CAPE/CIN·SWEAT·SRH · 부력·N · 대류불안정 · 비국지적 안정도 · 역전층",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["물리기상학", "단열선도", "CAPE", "대기안정도", "역전층", "SRH"],
     pastExams: [
       { grade: "5급", year: "'24", label: "CAPE/CIN·브런트-바이살라·대류불안정", examId: "phys-ex-13-5a" },

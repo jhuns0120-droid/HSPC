@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.2.7";
+  const APP_VERSION = "v10.2.11";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -28,6 +28,7 @@
     migratePlanMasterV12,
     migratePlanMasterV13,
     migratePlanMasterV14,
+    migratePlanMasterV15,
     normalizeState,
     getInbodyPairForWeek,
     ensureClosedPastWeeks,

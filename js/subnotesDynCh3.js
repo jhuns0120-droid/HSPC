@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_DYN_CH3 = [
     chapterTitle: "III. 대기 파동 및 불안정 — 3.1 섭동이론 및 내부중력파",
     title: "3.1 섭동이론·내부중력파",
     subtitle: "섭동 선형화 · 위상속도 vs 군속도 · 부력진동수 N · 내부중력파 분산관계 & c_p⊥c_g · 산악파 · 관성중력파",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["3.1", "섭동이론", "내부중력파", "중력파", "부력진동수"],
     pastExams: [
       { grade: "5급", year: "'21", label: "내부중력파 N·분산관계·지형정체파", examId: "dyn-ex-31-5a" },
@@ -145,7 +145,7 @@ window.HSPC.SUBNOTES_DYN_CH3 = [
     chapterTitle: "III. 대기 파동 및 불안정 — 3.2 로스비 파동과 지균조절",
     title: "3.2 로스비파·지균조절",
     subtitle: "β-평면 순압 로스비파 분산관계 · 군속도(장파 서진/단파 동진) · 지균조절(댐 붕괴 1/3 에너지 증명) · 변형반경",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["3.2", "로스비", "지균조절", "변형반경"],
     pastExams: [
       { grade: "5급", year: "'23", label: "순압 로스비파 위상·군속도·에너지", examId: "dyn-ex-32-5a" },
@@ -210,7 +210,9 @@ window.HSPC.SUBNOTES_DYN_CH3 = [
               }
             ],
             mechanisms: [
-              "▶ **규모에 따른 적응 주체 결정 ($L$ vs $L_R$)**: (1) 교란 규모가 변형반경보다 작을 때({{$L \\ll L_R$}}, 소규모/저위도): **질량장(기압장)이 바람장에 적응**하여 바람장이 보존된다. (2) 교란 규모가 변형반경보다 클 때({{$L \\gg L_R$}}, 대규모/고위도): **바람장이 질량장(기압장)에 적응**하여 기압장이 보존된다."
+              "▶ **규모에 따른 적응 주체 결정 ($L$ vs $L_R$)**: (1) 교란 규모가 변형반경보다 작을 때({{$L \\ll L_R$}}, 소규모/저위도): **질량장(기압장)이 바람장에 적응**하여 바람장이 보존된다. (2) 교란 규모가 변형반경보다 클 때({{$L \\gg L_R$}}, 대규모/고위도): **바람장이 질량장(기압장)에 적응**하여 기압장이 보존된다.",
+              "▶ **Charney-DeVore 순압 다중평형** [20-5D-03]: 동서평균류와 지형 강제 로스비파의 비선형 형태항력 상호작용으로 동일 외력에서 고지수(강한 동서류)와 저지수(블로킹) 2개 안정 다중평형 공존.",
+              "▶ **지균 섭동 운동에너지와 기압골 축 기울기** [26-5D-04]: $\\frac{\\partial K'}{\\partial t}\\propto -\\overline{u'v'}\\frac{\\partial\\bar{u}}{\\partial y}$. 북동–남서(양의 기울기) 기압골은 $\\overline{u'v'}>0$으로 제트 북쪽($\\partial\\bar{u}/\\partial y<0$)에서 순압 에너지 전환 증폭."
             ],
             derivations: [
               {
@@ -277,7 +279,7 @@ window.HSPC.SUBNOTES_DYN_CH3 = [
     chapterTitle: "III. 대기 파동 및 불안정 — 3.3 대기 불안정 (순압/경압)",
     title: "3.3 순압·경압 대기불안정",
     subtitle: "순압불안정(Rayleigh-Kuo 조건) · 2층 준지균 경압모델 완전 유도 · APE→EKE 전환 & 서쪽 기울임 · Charney-Stern & Eady 모델",
-    unitWeight: 24,
+    unitWeight: 15,
     planMatchKeywords: ["3.3", "대기 불안정", "순압", "경압", "2층 모델", "Eady"],
     pastExams: [
       { grade: "5급", year: "'26", label: "2층 경압파 에너지 변환·축 기울기", examId: "dyn-ex-33-5a" },

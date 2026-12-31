@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
     chapterTitle: "■ 제2장 구름물리학, 강수 과정 및 악기상 — 2.1 구름입자의 생성 및 응결 성장",
     title: "2.1 구름입자 생성·응결성장",
     subtitle: "켈빈·깁스 유도 · 쾰러 안정/불안정 평형 · dS/dt=P-C · 응결성장·ETEM · 빙정핵생성 순서 · 베르게론",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["물리기상학", "구름물리", "켈빈", "쾰러", "빙정핵", "응결성장"],
     pastExams: [
       { grade: "5급", year: "'25", label: "켈빈 방정식 깁스 에너지 유도·임계반경", examId: "phys-ex-21-5a" },
@@ -108,7 +108,9 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
             mechanisms: [
               "▶ **[추록 5.2 · 2014 기출] 빙정핵생성 4기구 발생 가능성 순서**: {{접촉동결 / 침지동결 / 응결–동결 > 침적핵생성}} (특히 $-5\\sim -15^\\circ\\mathrm{C}$에서는 접촉동결이 최고 온도에서 활성화).",
               "▶ **빙정 증식 (Ice Multiplication)**: Hallett–Mossop 과정(결착 시 얼음 파편 비산, $-3\\sim -8^\\circ\\mathrm{C}$) 등으로 실제 빙정 농도가 IN보다 수백~수천 배 높다.",
-              "▶ **결착(Riming) → 싸락눈·우박 / 부착(Aggregation) → 눈송이** (함박눈 최적: $-10\\sim -20^\\circ\\mathrm{C}$ 덴드라이트 생성 + $0\\sim -5^\\circ\\mathrm{C}$ 수막 부착 극대화)."
+              "▶ **결착(Riming) → 싸락눈·우박 / 부착(Aggregation) → 눈송이** (함박눈 최적: $-10\\sim -20^\\circ\\mathrm{C}$ 덴드라이트 생성 + $0\\sim -5^\\circ\\mathrm{C}$ 수막 부착 극대화).",
+              "▶ **쾰러 방정식 염 비교** [21-5P-02]: 용질항 $b\\propto i m_s/M_s$. 동일 질량 시 NaCl($i=2, M=58.5$)이 $(\\mathrm{NH_4})_2\\mathrm{SO_4}$($i=3, M=132$)보다 $i/M$이 커 임계과포화도 $S_c$가 낮고 활성화 유리.",
+              "▶ **빗방울 증발 낙하거리 & 빙정증식** [18-5P-02][14-5P-03]: $v_t\\propto r$와 $r\\,dr/dt=\\text{const}$ 결합 시 운저 아래 완전 증발 낙하거리 $z\\propto r^4$(반경 2배→16배). Hallett-Mossop($-3\\sim -8^\\circ\\mathrm{C}$ 결빙파편) 증식; 결정형은 온도(판상↔기둥상)·과포화도(수지상) 지배."
             ],
             tables: [
               {
@@ -146,7 +148,7 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
     chapterTitle: "■ 제2장 구름물리학, 강수 과정 및 악기상 — 2.2 강수 발달 메커니즘 및 인공강우",
     title: "2.2 강수발달·인공강우",
     subtitle: "종단속도(Re) · 충돌·병합 · M-P 분포 [2024] · 인공강우 · 층운 vs 대류 · Seeder-Feeder · Bulk vs Bin",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["물리기상학", "강수", "충돌병합", "Marshall", "인공강우", "Bulk", "Bin"],
     pastExams: [
       { grade: "5급", year: "'24", label: "Marshall-Palmer 분포·반사도 적분", examId: "phys-ex-22-5a" },
@@ -235,7 +237,9 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
             ],
             mechanisms: [
               "▶ **Seeder–Feeder 과정**: 상층 광범위 구름(Seeder) 낙하 입자가 산악 경사 하층 지형운(Feeder) 수적을 쓸어 모아 풍상측 산악 강수 폭증(하층제트 유입 시 극대화).",
-              "▶ **구름 합침(Cloud Merging)**: 두 대류세포 돌풍전선 충돌·이동속도 차로 결합 시 규모·수명 증가, 합침 직후 10~20분 내 강우강도 급증."
+              "▶ **구름 합침(Cloud Merging)**: 두 대류세포 돌풍전선 충돌·이동속도 차로 결합 시 규모·수명 증가, 합침 직후 10~20분 내 강우강도 급증.",
+              "▶ **해양성 vs 대륙성** [10-5P-03]: 대륙성(고CCN·협소→지연) vs 해양성(저CCN·대구적→빠른강수); Twomey(알베도↑)·Albrecht(수명↑·억제).",
+              "▶ **연속 포착·얼음 과포화도** [15/20/26-5P]: $dr/dt=\\bar{E}w_L(v_r-v_{r'})/(4\\rho_L)$($r\\gtrsim$20μm, >2.5mm 분열). $\\ln(e_s/e_i)=\\frac{L_f}{R_v}(T^{-1}-T_0^{-1})\\Rightarrow S_i\\approx0.01(T_0-T)$(-12°C 최대)."
             ]
           }
         ]
@@ -261,7 +265,7 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
     chapterTitle: "■ 제2장 구름물리학, 강수 과정 및 악기상 — 2.3 구름·안개 분류 및 지상 강수유형",
     title: "2.3 구름·안개·강수유형",
     subtitle: "10종 운형 · 5대 안개 유형 · 눈/얼음싸라기/어는비/비 · Bourgouin PA/NA · 층후 · T_w=0℃",
-    unitWeight: 14,
+    unitWeight: 8,
     planMatchKeywords: ["물리기상학", "안개", "강수유형", "어는비", "Bourgouin", "운형"],
     pastExams: [
       { grade: "7급", year: "'22", label: "Bourgouin PA/NA·어는비 vs 얼음싸라기", examId: "phys-ex-23-7a" },
@@ -329,7 +333,8 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
             mechanisms: [
               "▶ **Bourgouin(2000) PA/NA 면적법**: Skew T에서 $0^\\circ\\mathrm{C}$선 우측 **PA**(융해 에너지) vs 좌측 **NA**(재동결 에너지). PA 크고 NA 작음 → **어는비**, PA 작고 NA 큼 → **얼음싸라기**.",
               "▶ **층후(Thickness) 방법**: 1000–500 hPa **5400 gpm 이하**(눈), 1000–850 hPa(**1300 gpm**)·850–700 hPa(**1540 gpm**) 조합 노모그램.",
-              "▶ **습구온도($T_w=0^\\circ\\mathrm{C}$) 고려**: 불포화 층 낙하 시 증발냉각이 일어나므로 단순 $T=0^\\circ\\mathrm{C}$보다 {{습구영하선($T_w=0^\\circ\\mathrm{C}$)}}이 실제 예보 정확도가 높다."
+              "▶ **습구온도($T_w=0^\\circ\\mathrm{C}$) 고려**: 불포화 층 낙하 시 증발냉각이 일어나므로 단순 $T=0^\\circ\\mathrm{C}$보다 {{습구영하선($T_w=0^\\circ\\mathrm{C}$)}}이 실제 예보 정확도가 높다.",
+              "▶ **진눈깨비/어는비 & 항공기 착빙** [9W·7P]: 상층 융해층($>0^\\circ\\mathrm{C}$) 통과 후 하층 영하층이 두꺼우면 진눈깨비·싸락눈(재결빙), 얕으면 과냉각 낙하→지표 동결(어는비·빙우); $0\\sim -20^\\circ\\mathrm{C}$ 과냉각수적 충돌 시 항공기 착빙 발생."
             ]
           }
         ]
@@ -354,7 +359,7 @@ window.HSPC.SUBNOTES_PHYS_CH2 = [
     chapterTitle: "■ 제2장 구름물리학, 강수 과정 및 악기상 — 2.4 대류성 악기상계 및 대기 전기현상",
     title: "2.4 대류 악기상·대기전기",
     subtitle: "단세포/다세포/거대세포 · 스콜라인·MCC · 마이크로버스트 · 우박 · 토네이도 · 뇌우 전하분리/번개 [2019]",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["물리기상학", "뇌우", "거대세포", "우박", "토네이도", "번개", "전하분리"],
     pastExams: [
       { grade: "5급", year: "'19", label: "뇌우 전하분리(비유도성)·쌍극자·낙뢰 4단계", examId: "phys-ex-24-5a" },

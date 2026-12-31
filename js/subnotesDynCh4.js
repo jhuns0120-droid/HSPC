@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_DYN_CH4 = [
     chapterTitle: "IV. 종관규모 및 준지균(QG) 이론 — 4.1 준지균 방정식계 도출",
     title: "4.1 준지균 방정식계",
     subtitle: "QG 근사 가정 · QG 운동/소용돌이도/열역학 방정식 · QGPV(q) 보존식 완전 유도 · 상하부 경계조건",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["4.1", "준지균", "QG", "QGPV"],
     pastExams: [
       { grade: "5급", year: "'24", label: "상층 제트 QG 운동식·2차순환", examId: "dyn-ex-41-5a" },
@@ -51,7 +51,8 @@ window.HSPC.SUBNOTES_DYN_CH4 = [
             ],
             mechanisms: [
               "▶ **QG 근사의 4대 필수 가정**: (1) $Ro \\ll 1$, (2) $\\beta$-평면 근사 ($|\\beta y| \\ll f_0$, 즉 $L/a \\ll 1$), (3) 정적안정도 $\\sigma = \\sigma(p)$는 수평 균일(시간·수평좌표 무관), (4) 연직이류($\\omega\\partial/\\partial p$)는 운동·와도식에서 무시하나 **열역학식의 단열냉각항 $-\\sigma\\omega$는 반드시 유지**.",
-              "▶ **온도풍 균형 유지 메커니즘 (5급 '22, '24 기출)**: 지균풍 이류에 의해 지균와도와 수평 온도경도가 변하면 온도풍 균형이 깨지려는 경향이 생기며, 이를 즉각 복구하기 위해 **비지균 2차순환($\\mathbf{V}_a, \\omega$)**이 유도된다."
+              "▶ **온도풍 균형 유지 메커니즘 (5급 '22, '24 기출)**: 지균풍 이류에 의해 지균와도와 수평 온도경도가 변하면 온도풍 균형이 깨지려는 경향이 생기며, 이를 즉각 복구하기 위해 **비지균 2차순환($\\mathbf{V}_a, \\omega$)**이 유도된다.",
+              "▶ **상층 제트 QG 수평운동방정식과 2차 순환** [22-5D-02][24-5D-02]: 500hPa 지위고도·지균풍 이류로 온도풍 균형이 깨지면 QG 수평운동방정식($D_g\\mathbf{V}_g/Dt=-f_0\\mathbf{k}\\times\\mathbf{V}_a$)의 비지균 2차 순환($\\mathbf{V}_a,\\omega$)이 연직시어·수평온도경도를 동시 복원한다."
             ]
           },
           {
@@ -128,7 +129,7 @@ window.HSPC.SUBNOTES_DYN_CH4 = [
     chapterTitle: "IV. 종관규모 및 준지균(QG) 이론 — 4.2 오메가 및 지위경향방정식",
     title: "4.2 오메가·지위경향방정식",
     subtitle: "지위경향(χ) 방정식 · 전통적 QG 오메가 방정식(상쇄·갈릴리안 비불변성) · Q-벡터 유도 & 2차순환 진단",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["4.2", "오메가", "지위경향", "Q-벡터", "Q벡터"],
     pastExams: [
       { grade: "5급", year: "'25", label: "QG 지위경향·오메가 항별·연직분포", examId: "dyn-ex-42-5a" },
@@ -250,7 +251,7 @@ window.HSPC.SUBNOTES_DYN_CH4 = [
     chapterTitle: "IV. 종관규모 및 준지균(QG) 이론 — 4.3 중규모 역학 및 전선발생",
     title: "4.3 중규모역학·전선발생",
     subtitle: "제트 4사분면 비지균 2차순환 · Petterssen 전선발생 & 변형장 · Sawyer-Eliassen 방정식 · 전선 기울기 · CSI/MPV · MCS",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["4.3", "중규모", "전선발생", "Sawyer", "대칭불안정", "제트"],
     pastExams: [
       { grade: "5급", year: "'24", label: "전선면 기울기(Margules) 유도·계산", examId: "dyn-ex-43-5a" },

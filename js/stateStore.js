@@ -14,6 +14,7 @@ window.HSPC = window.HSPC || {};
   const FROZEN_WEEKS_BASE = Object.freeze(["2026-12-W51", "2026-12-W52"]);
   const PLAN_V13_VERSION = 13;
   const PLAN_V14_VERSION = 14;
+  const PLAN_V15_VERSION = 15;
   const W53_CONTAMINATION_IDS = Object.freeze(["w2653-r2a1", "w2653-pre"]);
   const W53_PRE_CUTOFF_DAYS = Object.freeze(["일", "월", "화", "수"]);
   const PLAN_V14_FORBIDDEN_RE = /\uD558\uD504 \uD480\uC774|3\uC601\uC5ED|\uBD84\uD560\uB9E4\uC218|311\uB9CC|354\uB9CC|\uAE08\uD1B5\uC704|\uACA9\uC8FC \uC778\uBC14\uB514|v10\.1|v10\.2|\uAC1C\uB150 \uC77D\uAE30|\uBC30\uC120 \uC810\uAC80|\uBC30\uC120 \uB9C8\uAC10|Code Freeze/i;
@@ -918,12 +919,17 @@ window.HSPC = window.HSPC || {};
           if (p3k) weekPart3Secs.add(p3k);
         });
 
-        // 신규 v14 시드 카드 업서트 (같은 주차에 분산된 3.2~3.5가 이미 있으면 중복 삽입 방지)
+        // 신규 v14 시드 카드 업서트 (같은 주차에 분산된 3.2~3.5가 이미 있으면 중복 삽입 방지 + required <= 90 유지)
+        const calcReqU = (arr) => arr.reduce((s, x) => s + (x && x.div === "rnd" && x.tier !== "optional" ? Number(x.estPages || 0) : 0), 0);
         seedArr.forEach((sItem) => {
           if (!sItem || !sItem.id || seenIds.has(sItem.id)) return;
           const p3k = getPart3Key(sItem);
           if (p3k && weekPart3Secs.has(p3k)) return;
+          if (weekPart3Secs.size > 0 && /^헌법 3\./.test(String(sItem.text || "").trim())) return;
           const copy = stripNonRnd(JSON.parse(JSON.stringify(sItem)));
+          if (copy.div === "rnd" && copy.tier !== "optional" && calcReqU(kept) + Number(copy.estPages || 0) > 90) {
+            copy.tier = "optional";
+          }
           kept.push(copy);
           seenIds.add(sItem.id);
           if (p3k) weekPart3Secs.add(p3k);
@@ -951,12 +957,151 @@ window.HSPC = window.HSPC || {};
       if (sItem.targetVolumeKg !== undefined) existing.targetVolumeKg = sItem.targetVolumeKg;
       if (sItem.workoutPhase !== undefined) existing.workoutPhase = sItem.workoutPhase;
       if (sItem.isExam !== undefined) existing.isExam = sItem.isExam;
+      if (sItem.unitId !== undefined) existing.unitId = sItem.unitId;
       if (existing.div === "rnd") {
         if (Number(sItem.estPages) > 0) existing.estPages = sItem.estPages;
       } else {
         delete existing.estPages;
       }
     }
+  }
+
+  // v10.2.8 (Plan-Fix-2): <= 2026-12-30 무변경 + 2027-01-W1 이후만 seed v13 (65단원 unitWeight 1:1 · 3과목 전 기간 병행) 갱신
+  function migratePlanMasterV15(p27) {
+    if (!p27 || typeof p27 !== "object") return p27;
+    if ((Number(p27.planMasterVersion) || 0) < PLAN_V14_VERSION) {
+      migratePlanMasterV14(p27);
+    }
+    p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
+    p27.cascade.quarters = p27.cascade.quarters || { Q1: [], Q2: [], Q3: [], Q4: [] };
+    p27.cascade.months = p27.cascade.months || {};
+    p27.cascade.weeks = p27.cascade.weeks || {};
+
+    ensurePlanFreezeLayer(p27);
+
+    const stripNonRnd = (it) => {
+      if (it && it.div && it.div !== "rnd" && Object.prototype.hasOwnProperty.call(it, "estPages")) {
+        delete it.estPages;
+      }
+      return it;
+    };
+    const isUnstartedOldPagePart3 = (it) => Boolean(
+      it &&
+      Number(it.pillarId) === 1 &&
+      /^3\.[2-5]\s/.test(String(it.text || "").trim()) &&
+      Number(it.estPages || 0) >= 20 &&
+      it.frozen !== true &&
+      it.done !== true &&
+      Number(it.doneUnits || 0) === 0 &&
+      !hasAnyDailyLog(it)
+    );
+    const isStartedOrUserOwned = (it) => {
+      if (!it || typeof it !== "object") return false;
+      const idStr = String(it.id || "");
+      if (it.frozen === true || it.done === true || Number(it.doneUnits || 0) > 0 || hasAnyDailyLog(it)) return true;
+      if (it.isCustom === true || it.borrowedFromWeek || it.preCompletedInWeek) return true;
+      if (idStr.startsWith("carry-") || idStr.startsWith("pw-") || idStr.startsWith("pt-")) return true;
+      if (idStr.startsWith("adopt-") && it.dispersedFrom !== "2026-12-W53" && !isUnstartedOldPagePart3(it)) return true;
+      return false;
+    };
+    const seedCascade = typeof window.HSPC.create2027MasterCascade === "function"
+      ? window.HSPC.create2027MasterCascade()
+      : null;
+
+    if (seedCascade) {
+      // 1) 분기 노드 갱신 (완료/커스텀 보존)
+      Object.entries(seedCascade.quarters || {}).forEach(([qk, seedArr]) => {
+        if (!Array.isArray(seedArr)) return;
+        if (!Array.isArray(p27.cascade.quarters[qk])) {
+          p27.cascade.quarters[qk] = seedArr.map((s) => stripNonRnd(JSON.parse(JSON.stringify(s))));
+          return;
+        }
+        const curArr = p27.cascade.quarters[qk];
+        const byId = new Map();
+        curArr.forEach((x) => { if (x && x.id) byId.set(x.id, x); });
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          const ex = byId.get(sItem.id);
+          if (!ex) {
+            const copy = stripNonRnd(JSON.parse(JSON.stringify(sItem)));
+            curArr.push(copy);
+            byId.set(copy.id, copy);
+            return;
+          }
+          if (ex.done === true || ex.isCustom === true || ex.frozen === true) return;
+          ex.text = sItem.text;
+          ex.pillarId = sItem.pillarId;
+          ex.div = sItem.div;
+        });
+      });
+
+      // 2) 미래 주간(startDate > "2026-12-30")만 갱신 — W51~W53 완전 미접촉
+      const keptParentIdsByMonth = {};
+      Object.entries(seedCascade.weeks || {}).forEach(([wk, seedArr]) => {
+        if (!Array.isArray(seedArr) || !isFutureWeekAfterCutoff(wk)) return;
+        const prevArr = Array.isArray(p27.cascade.weeks[wk]) ? p27.cascade.weeks[wk] : [];
+        const keptUser = prevArr.filter((it) => isStartedOrUserOwned(it));
+        const keptById = new Map();
+        keptUser.forEach((it) => { if (it && it.id) keptById.set(it.id, it); });
+
+        const nextArr = [];
+        const addedIds = new Set();
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          if (keptById.has(sItem.id)) {
+            nextArr.push(keptById.get(sItem.id));
+          } else {
+            nextArr.push(stripNonRnd(JSON.parse(JSON.stringify(sItem))));
+          }
+          addedIds.add(sItem.id);
+        });
+        keptUser.forEach((it) => {
+          if (!it || (it.id && addedIds.has(it.id))) return;
+          nextArr.push(it);
+          if (it.id) addedIds.add(it.id);
+          if (it.parentId) {
+            const mk = wk.slice(0, 7);
+            keptParentIdsByMonth[mk] = keptParentIdsByMonth[mk] || new Set();
+            keptParentIdsByMonth[mk].add(it.parentId);
+          }
+        });
+        p27.cascade.weeks[wk] = nextArr;
+      });
+
+      // 3) 미래 월간(> "2026-12") 정합화 (완료·커스텀·참조 중 노드만 보존, 구 직렬 부모 제거)
+      Object.entries(seedCascade.months || {}).forEach(([mk, seedArr]) => {
+        if (!Array.isArray(seedArr) || mk <= "2026-12") return;
+        const prevArr = Array.isArray(p27.cascade.months[mk]) ? p27.cascade.months[mk] : [];
+        const refSet = keptParentIdsByMonth[mk] || new Set();
+        const keptMonth = prevArr.filter((m) => m && (m.done === true || m.isCustom === true || m.frozen === true || refSet.has(m.id)));
+        const keptById = new Map();
+        keptMonth.forEach((m) => { if (m && m.id) keptById.set(m.id, m); });
+
+        const nextMonth = [];
+        const addedIds = new Set();
+        seedArr.forEach((sItem) => {
+          if (!sItem || !sItem.id) return;
+          if (keptById.has(sItem.id)) {
+            nextMonth.push(keptById.get(sItem.id));
+          } else {
+            nextMonth.push(stripNonRnd(JSON.parse(JSON.stringify(sItem))));
+          }
+          addedIds.add(sItem.id);
+        });
+        keptMonth.forEach((m) => {
+          if (!m || (m.id && addedIds.has(m.id))) return;
+          nextMonth.push(m);
+          if (m.id) addedIds.add(m.id);
+        });
+        p27.cascade.months[mk] = nextMonth;
+      });
+    }
+
+    p27.planMasterVersion = PLAN_V15_VERSION;
+    p27.seedMasterVersion = (window.HSPC && window.HSPC.PLAN_MASTER_VERSION) || 13;
+    p27.freezeCutoff = PLAN_FREEZE_CUTOFF;
+    ensurePlanFreezeLayer(p27);
+    return p27;
   }
 
   function reconcileExpiredBorrowedTasks(stateObj, todayStr) {
@@ -1244,7 +1389,8 @@ window.HSPC = window.HSPC || {};
     parsed.plans = parsed.plans || {};
     if (!parsed.plans["2027"] && seed.plans && seed.plans["2027"]) {
       parsed.plans["2027"] = seed.plans["2027"];
-      parsed.plans["2027"].planMasterVersion = PLAN_V14_VERSION;
+      parsed.plans["2027"].planMasterVersion = PLAN_V15_VERSION;
+      parsed.plans["2027"].seedMasterVersion = (window.HSPC && window.HSPC.PLAN_MASTER_VERSION) || 13;
       ensurePlanFreezeLayer(parsed.plans["2027"]);
       parsed.migrations.v20261219_planMasterV7 = true;
       parsed.migrations.v20261226_planMasterV10 = true;
@@ -1252,16 +1398,18 @@ window.HSPC = window.HSPC || {};
       parsed.migrations.v20261230_planMasterV12 = true;
       parsed.migrations.v20261231_planMasterV13 = true;
       parsed.migrations.v20261231_planMasterV14 = true;
+      parsed.migrations.v20261231_planMasterV15 = true;
     } else if (parsed.plans["2027"]) {
       const p27 = parsed.plans["2027"];
-      if ((Number(p27.planMasterVersion) || 0) < PLAN_V14_VERSION || !parsed.migrations.v20261231_planMasterV14) {
-        migratePlanMasterV14(p27);
+      if ((Number(p27.planMasterVersion) || 0) < PLAN_V15_VERSION || !parsed.migrations.v20261231_planMasterV15) {
+        migratePlanMasterV15(p27);
         parsed.migrations.v20261219_planMasterV7 = true;
         parsed.migrations.v20261226_planMasterV10 = true;
         parsed.migrations.v20261230_planMasterV11 = true;
         parsed.migrations.v20261230_planMasterV12 = true;
         parsed.migrations.v20261231_planMasterV13 = true;
         parsed.migrations.v20261231_planMasterV14 = true;
+        parsed.migrations.v20261231_planMasterV15 = true;
       } else {
         p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       }
@@ -1715,11 +1863,12 @@ window.HSPC = window.HSPC || {};
           const needsV12Persist = !(parsed.migrations && parsed.migrations.v20261230_planMasterV12) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < (window.HSPC.PLAN_MASTER_VERSION || 12);
           const needsV13Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV13) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V13_VERSION;
           const needsV14Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV14) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V14_VERSION;
+          const needsV15Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV15) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V15_VERSION;
           if (needsV10Persist && !localStorage.getItem(BACKUP_PRE_V10_KEY)) {
             try { localStorage.setItem(BACKUP_PRE_V10_KEY, raw); } catch (_) {}
           }
           const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist || needsV13Persist || needsV14Persist) {
+          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist || needsV13Persist || needsV14Persist || needsV15Persist) {
             safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;
@@ -2517,6 +2666,7 @@ window.HSPC = window.HSPC || {};
     FROZEN_WEEKS_BASE,
     PLAN_V13_VERSION,
     PLAN_V14_VERSION,
+    PLAN_V15_VERSION,
     BACKUP_PRE_V10_KEY,
     STORAGE_KEY,
     LEGACY_STORAGE_KEYS,
@@ -2547,6 +2697,7 @@ window.HSPC = window.HSPC || {};
     migratePlanMasterV12,
     migratePlanMasterV13,
     migratePlanMasterV14,
+    migratePlanMasterV15,
     isFrozenWeekKey,
     ensurePlanFreezeLayer,
     reconcileExpiredBorrowedTasks,
@@ -2573,6 +2724,7 @@ window.HSPC = window.HSPC || {};
   window.HSPC.migratePlanMasterV12 = migratePlanMasterV12;
   window.HSPC.migratePlanMasterV13 = migratePlanMasterV13;
   window.HSPC.migratePlanMasterV14 = migratePlanMasterV14;
+  window.HSPC.migratePlanMasterV15 = migratePlanMasterV15;
   window.HSPC.PLAN_FREEZE_CUTOFF = PLAN_FREEZE_CUTOFF;
   window.HSPC.FROZEN_WEEKS_BASE = FROZEN_WEEKS_BASE;
   window.HSPC.isFrozenWeekKey = isFrozenWeekKey;

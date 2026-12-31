@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
     chapterTitle: "II. 수치예보 원리 및 현업 시스템 — 2.1 대기역학 지배방정식 및 수치해법",
     title: "2.1 지배방정식·수치해법",
     subtitle: "Bjerknes·Richardson·Charney · 6대 방정식 · 연직좌표계 · FDM vs Spectral · CFL · 랙스·앨리어싱·LBC",
-    unitWeight: 16,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "1~2장", "수치예보", "수치해법", "CFL", "격자"],
     pastExams: [
       { grade: "5급", year: "'19", label: "Richardson 실패 원인 · FDM vs 분광 모델", examId: "fcst-ex-21-5a" },
@@ -118,7 +118,7 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
     chapterTitle: "II. 수치예보 원리 및 현업 시스템 — 2.2 대기 물리과정 및 모수화",
     title: "2.2 대기물리·모수화",
     subtitle: "모수화 한계 · 복사/구름중첩 · Bulk/MOST/UCM · 1차 비국소 경계층 · Bulk vs Bin · 적운스킴 · GWD",
-    unitWeight: 16,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "1~2장", "모수화", "물리과정", "GWD", "경계층"],
     pastExams: [
       { grade: "5급", year: "'23", label: "산악 중력파 항력(GWD) 도입 배경·파동 붕괴", examId: "fcst-ex-22-5a" },
@@ -206,7 +206,7 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
     chapterTitle: "II. 수치예보 원리 및 현업 시스템 — 2.3 자료동화 및 초기화",
     title: "2.3 자료동화·초기화",
     subtitle: "관측 QC·연산자 H · OI/NMC · 6대 초기화(DFI·NNMI·IAU) · 3D/4D-Var · EKF/EnKF · 너징",
-    unitWeight: 16,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "1~2장", "자료동화", "초기화", "4D-Var", "EnKF"],
     pastExams: [
       { grade: "5급", year: "'22", label: "3D-Var vs 4D-Var 비용함수 · EnKF 하이브리드", examId: "fcst-ex-23-5a" },
@@ -297,7 +297,7 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
     chapterTitle: "II. 수치예보 원리 및 현업 시스템 — 2.4 모델의 한계, 카오스 이론과 앙상블 예보",
     title: "2.4 모델한계·카오스·앙상블",
     subtitle: "해상도/지형 평활화 · 로렌쯔 역학계·오차성장식 · 4대 초기섭동(MCF/LAF/Breeding/SV) · 앙상블 산출물",
-    unitWeight: 14,
+    unitWeight: 8,
     planMatchKeywords: ["일기분석", "1~2장", "카오스", "앙상블", "Breeding", "SV"],
     pastExams: [
       { grade: "5급", year: "'21", label: "초기섭동 4대 기법(MCF·LAF·Breeding·SV) 비교", examId: "fcst-ex-24-5a" },
@@ -350,7 +350,8 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
             },
             mechanisms: [
               "▶ **주요 앙상블 산출물 (2015 기출 보강)**: ① **Spread(편차장)**: 표준편차(작으면 신뢰도↑, 크면 최악 시나리오 대비). ② **EPSgram**: 지점별 최솟~최댓값 백분위 Box-and-Whisker. ③ **EFI(극값 예측지수)**: 모델 기후 분포 대비 이탈도($-100\\%\\sim +100\\%$, 위험기상 경보). ④ **스파게티 차트**: 특정 등치선(500 hPa) 중첩. ⑤ **스탬프 맵**: 개별 멤버 우표 나열. ⑥ **[추록] Plume/Trend**: 지점별 모든 멤버 시계열 선 중첩. ⑦ **[추록] Cluster**: 유사 종관 패턴 멤버 군집화→대표 시나리오·발생확률 제시.",
-              "▶ **나쁜 앙상블 한계**: 공통 계통 오차 또는 큰 초기 분석 실패 시 실제 대기가 앙상블 포락선(Envelope) 바깥으로 이탈(정밀도↑·정확도↓)."
+              "▶ **나쁜 앙상블 한계**: 공통 계통 오차 또는 큰 초기 분석 실패 시 실제 대기가 앙상블 포락선(Envelope) 바깥으로 이탈(정밀도↑·정확도↓).",
+              "▶ **초기섭동 3기법(무작위·SV·BV) & 중규모 예측한계** [14/15/26-5W]: 무작위(비성장모드 낭비) · 특이벡터(SV, 유한시간 최대성장·TLM/수반모델) · 성장벡터(BV, 비선형 순환 재배양·저비용). 중규모 악기상은 소규모·단수명·비선형 오차 급성장·대류모수화 한계로 예측성 급감."
             ]
           }
         ]
@@ -383,7 +384,7 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
     chapterTitle: "II. 수치예보 원리 및 현업 시스템 — 2.5 현업 수치예보 시스템, 후처리 및 검증",
     title: "2.5 현업모델·후처리·검증",
     subtitle: "UM/KIM/RDAPS/LDAPS/KLAPS · PPM/MOS/KF · RMSE/ACC/S1 · 2×2 분할표(CSI/POD/FAR/HSS) · Brier 3항 분해",
-    unitWeight: 16,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "1~2장", "MOS", "PPM", "검증", "Brier", "HSS"],
     pastExams: [
       { grade: "5급", year: "'23", label: "2×2 분할표 검증(CSI·POD·FAR·HSS) & Brier 3항 분해", examId: "fcst-ex-25-5a" },
@@ -437,7 +438,9 @@ window.HSPC.SUBNOTES_FCST_CH2 = [
             mechanisms: [
               "▶ **[추록 보강] 동네예보 병합 및 알고리즘**: 정확도 순위 {{MOS > MSOA > PPM}}, 안정성 순위 {{PPM > MOS > MSOA}}. 기온 고도 보정은 {{$0.0067^\\circ\\mathrm{C/m}$}}, 이태영 신적설 기법은 {{$snf = (q_{sn}+q_{gr})/q_{pr}$}}.",
               "▶ **연속 변수 검증**: MBE(양·음 상쇄 주의), RMSE($\\mathrm{RMSE}^2=\\mathrm{RMSE}_s^2+\\mathrm{RMSE}_u^2$), ACC(500 hPa 고도장 패턴, $\\ge 0.6$ 유용), S1(수평 경도 오차 비율, 0 완벽).",
-              "▶ **이진 검증 함정**: 정확도($A$)는 $C\\gg H$ 희귀 현상에서 과대평가, POD는 오보($F$) 미반영, FAR은 미예보($M$) 미반영 → 종합 평가 시 CSI·HSS 병행 필수."
+              "▶ **이진 검증 함정**: 정확도($A$)는 $C\\gg H$ 희귀 현상에서 과대평가, POD는 오보($F$) 미반영, FAR은 미예보($M$) 미반영 → 종합 평가 시 CSI·HSS 병행 필수.",
+              "▶ **2×2 강수 검증지수(H·F·M·C)** [16/18/19-5W]: $\\mathrm{Bias}=(H+F)/(H+M)$($>1$ 과대예보), $\\mathrm{ACC}=(H+C)/N$(희소사상 $C$ 과대 왜곡), $\\mathrm{POD}=H/(H+M)$, $\\mathrm{FAR}=F/(H+F)$, 임계성공지수 $\\mathrm{CSI}=H/(H+F+M)$($C$ 제외 악기상 핵심 척도).",
+              "▶ **일기예보 생산 6단계** [11-9W-19][25-9W-16]: 관측 → 자료수집·통신 → 분석(일기도·단열선도) → 수치예보 → 예보생산(가이던스·토의) → 통보."
             ]
           }
         ]

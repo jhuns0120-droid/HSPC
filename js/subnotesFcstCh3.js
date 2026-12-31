@@ -19,7 +19,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.1 대기 구조와 경계층(PBL)",
     title: "3.1 대기구조·경계층",
     subtitle: "성층권 오존층·역학적 대류권계면 · PBL 일변화 · 에크만 펌핑 · 지형성 국지풍(푄·해륙풍·산곡풍)",
-    unitWeight: 18,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "3장", "대기구조", "경계층", "PBL", "에크만", "오존"],
     pastExams: [
       { grade: "5급", year: "'15", label: "성층권 오존층 최대농도 vs 최고온도 고도차", examId: "fcst-ex-31-5a" },
@@ -113,7 +113,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.2 대기역학의 기초와 균형류",
     title: "3.2 대기역학·균형류 기초",
     subtitle: "지균·경도풍 균형 · 비지균풍(변압·이류) · 온도풍·순전/반전 · 제트 스트리크 4사분면",
-    unitWeight: 20,
+    unitWeight: 11,
     planMatchKeywords: ["일기분석", "3장", "균형류", "온도풍", "비지균풍", "제트"],
     pastExams: [
       { grade: "5급", year: "'22", label: "제트 스트리크 입·출구 4사분면 연직순환", examId: "fcst-ex-32-5a" },
@@ -198,7 +198,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.3 상층 파동, 와도 및 연직운동 진단",
     title: "3.3 상층파동·와도·연직운동",
     subtitle: "로스비파·정체파장(정오 교정) · 장파/단파·블로킹 · QG 지위경향/오메가 · Sutcliffe–Trenberth · 발산/수렴골",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["일기분석", "3장", "로스비파", "오메가", "QG", "Trenberth", "발산골"],
     pastExams: [
       { grade: "5급", year: "'23", label: "Sutcliffe–Trenberth 오메가 방정식과 QG 상쇄 해소", examId: "fcst-ex-33-5a" },
@@ -248,7 +248,8 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
             ],
             mechanisms: [
               "▶ **Sutcliffe–Trenberth의 실무 장점**: 전통 QG 오메가 방정식의 차등 와도이류항과 온도이류항 간 상쇄 문제를 제거하여, **500 hPa 와도장과 1000–500 hPa 층후선(온도풍)**만 겹쳐 보아도 상승역을 즉시 진단할 수 있다.",
-              "▶ **[5급 기출 보강] 발산형 기압골(Diffluent Trough) vs 수렴형 기압골(Confluent Trough)**:"
+              "▶ **[5급 기출 보강] 발산형 기압골(Diffluent Trough) vs 수렴형 기압골(Confluent Trough)**:",
+              "▶ **제트 커플링·Sutcliffe-Trenberth·Q벡터·하류전파** [12/13/23/24-5W]: 제트 입구 우측·출구 좌측 발산과 LLJ 수렴 커플링 시 호우·저기압 급발달. QG 오메가 상쇄 한계를 Sutcliffe-Trenberth(열풍 와도이류)와 Q벡터($-2\\nabla\\cdot\\mathbf{Q}$, 수렴 상승)로 극복. 편서풍 파동 $c_g>c_p$ 하류 에너지 전파(분류→발산, 합류→수렴)."
             ],
             tables: [
               {
@@ -283,7 +284,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.4 전선과 온대저기압 발달 이론",
     title: "3.4 전선·온대저기압 발달",
     subtitle: "전선발생함수(정오 교정)·Q-벡터·마르굴레스 · 한랭/온난/폐색전선 · 노르웨이 vs Shapiro-Keyser · 폭탄저기압",
-    unitWeight: 22,
+    unitWeight: 13,
     planMatchKeywords: ["일기분석", "3장", "전선", "Q벡터", "온대저기압", "Shapiro", "폭탄저기압"],
     pastExams: [
       { grade: "5급", year: "'22", label: "극전선 이론(노르웨이 모델)의 3대 한계점", examId: "fcst-ex-34-5a" },
@@ -328,7 +329,8 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
             definition: "노르웨이 극전선 모델(Bjerknes)은 정체전선상 파동 발달→성숙→폐색의 생애를 제시했으나, 현대 종관기상학에서는 해양 폭발 저기압을 설명하는 Shapiro-Keyser 모델 및 상층 PV·단파 역학으로 보완한다.",
             mechanisms: [
               "▶ **[5급 기출 보강] 극전선 이론(노르웨이 모델)의 3대 한계 (2022)**: ① 로키·티베트 등 **대규모 지형(풍하측 저기압)**의 역할을 반영하지 못함, ② **상층 단파·제트 스트리크·PV 아노말리** 등 중·상층 강제력 역할을 과소평가함, ③ 폐색 단계의 실제 열적 구조(T-bone·따뜻한 격리핵) 및 **온난역(Warm Sector) 내부 강수** 메커니즘 설명이 미흡함.",
-              "▶ **폭탄저기압(Explosive Cyclogenesis)**: 중심기압이 24시간 동안 $24\\,\\mathrm{hPa}\\times(\\sin\\phi / \\sin 60^\\circ)$ 이상 급하강하는 해양 저기압(1 Bergeron 이상). 강한 경압대(쿠로시오·멕시코만류), 상층 제트 출구 좌측 발산, 하층 잠열 방출이 결합한다."
+              "▶ **폭탄저기압(Explosive Cyclogenesis)**: 중심기압이 24시간 동안 $24\\,\\mathrm{hPa}\\times(\\sin\\phi / \\sin 60^\\circ)$ 이상 급하강하는 해양 저기압(1 Bergeron 이상). 강한 경압대(쿠로시오·멕시코만류), 상층 제트 출구 좌측 발산, 하층 잠열 방출이 결합한다.",
+              "▶ **전선발생함수 4항·온위 장점 & 온난형 폐색전선** [10/20/21/22/26-5W]: 전선발생함수 $F=d|\\nabla\\theta|/dt$는 비단열·수평변형(늘림축)·수평수렴·경사(연직시어) 4항이며, 온위 $\\theta$는 단열 보존량이라 연직 단열 승온/냉각이 제거돼 순수 전선강화 판별에 유리. 온난형 폐색전선은 후면 한기가 전면 한기보다 덜 차가워 전면 한기 위로 활승(지상전선은 상층 한랭전선 뒤 위치)."
             ],
             tables: [
               {
@@ -365,7 +367,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.5 등온위면 잠재와도(IPV)와 수증기 영상 분석",
     title: "3.5 잠재와도·수증기영상",
     subtitle: "에르텔 PV·양의 PV 연직구조(2020) · 천수 PV(정오 교정) · 대류권계면 접힘 · 수증기영상 암역/명역",
-    unitWeight: 20,
+    unitWeight: 11,
     planMatchKeywords: ["일기분석", "3장", "IPV", "PV", "잠재와도", "수증기영상", "암역"],
     pastExams: [
       { grade: "5급", year: "'20", label: "대류권 고-PV 발생 2원인 & 양의 PV 아노말리 연직구조", examId: "fcst-ex-35-5a" },
@@ -430,7 +432,7 @@ window.HSPC.SUBNOTES_FCST_CH3 = [
     chapterTitle: "III. 종관기상학 및 대기역학 분석 — 3.6 종관 모델(컨베이어 벨트)과 계절별 기압계",
     title: "3.6 종관모델·계절 기압계",
     subtitle: "WCB·CCB·Dry Intrusion 3대 기류 · 콤마구름 · 한반도 4계절 기단·기압배치 및 특이기상",
-    unitWeight: 18,
+    unitWeight: 10,
     planMatchKeywords: ["일기분석", "3장", "컨베이어벨트", "WCB", "CCB", "기단", "기압배치"],
     pastExams: [
       { grade: "5급", year: "'21", label: "3대 컨베이어 벨트(WCB·CCB·건조관입) 3차원 구조", examId: "fcst-ex-36-5a" },

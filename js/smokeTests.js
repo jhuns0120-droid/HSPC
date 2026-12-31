@@ -164,8 +164,8 @@ window.HSPC = window.HSPC || {};
     });
     check("20. 레거시 꼬리표 부팅 자동 스트립", () => {
       const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true });
-      st.plans["2027"].planMasterVersion = 14;
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true, v20261231_planMasterV15: true });
+      st.plans["2027"].planMasterVersion = 15;
       st.plans["2027"].cascade.weeks["2027-01-W1"] = st.plans["2027"].cascade.weeks["2027-01-W1"] || [];
       st.plans["2027"].cascade.weeks["2027-01-W1"].push({ id: "tmp-strip", pillarId: 1, div: "rnd", text: "테스트 (\uC774\uC6D4)", done: false });
       const norm = normalizeState(st);
@@ -295,8 +295,8 @@ window.HSPC = window.HSPC || {};
     });
     check("26. Case 2-A: W53 중복 제거 및 비-R&D estPages 0건", () => {
       const st = clone();
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true });
-      st.plans["2027"].planMasterVersion = 14;
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261226_planMasterV10: true, v20261230_planMasterV11: true, v20261230_planMasterV12: true, v20261231_planMasterV13: true, v20261231_planMasterV14: true, v20261231_planMasterV15: true });
+      st.plans["2027"].planMasterVersion = 15;
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [
         { id: "w2653-3", pillarId: 1, div: "rnd", text: "18 헌법", done: false },
         { id: "w2652-4", pillarId: 1, div: "rnd", text: "18 헌법", done: true }
@@ -825,8 +825,8 @@ window.HSPC = window.HSPC || {};
       const rec = st.workout.history[0];
       return gNormal === 3600 && gLong === 4500 && Boolean(ok) && ok.durationSec === 3900 && rec.durationSec === 3900 && rec.updatedAt > 100;
     });
-    check("59. v10.2: 마스터 v12 실적발표 4종 분리 & 53W/12월 존재", () => {
-      if (window.HSPC.PLAN_MASTER_VERSION !== 12 || !window.HSPC.create2027MasterCascade) return false;
+    check("59. v10.2.8: 마스터 v13 실적발표 4종 분리 & 53W/12월 존재", () => {
+      if (window.HSPC.PLAN_MASTER_VERSION !== 13 || !window.HSPC.create2027MasterCascade) return false;
       const c = window.HSPC.create2027MasterCascade();
       const allW = Object.values(c.weeks || {}).flat();
       const wList = allW.filter((x) => x && /^\d{2}W 주간 실적발표$/.test(x.text));
@@ -1388,12 +1388,12 @@ window.HSPC = window.HSPC || {};
       const w51Snap = JSON.stringify(w51Orig);
       const w52Snap = JSON.stringify(w52Orig);
       const w53Snap = JSON.stringify(w53FrzCard);
-      st.plans["2027"].planMasterVersion = 14;
+      st.plans["2027"].planMasterVersion = 15;
       st.plans["2027"].frozenWeeks = { "2026-12-W51": JSON.parse(w51Snap), "2026-12-W52": JSON.parse(w52Snap) };
       st.plans["2027"].cascade.weeks["2026-12-W51"] = [];
       st.plans["2027"].cascade.weeks["2026-12-W52"] = [];
       st.plans["2027"].cascade.weeks["2026-12-W53"] = [JSON.parse(w53Snap)];
-      st.migrations = Object.assign({}, st.migrations || {}, { v20261231_planMasterV13: true, v20261231_planMasterV14: true });
+      st.migrations = Object.assign({}, st.migrations || {}, { v20261231_planMasterV13: true, v20261231_planMasterV14: true, v20261231_planMasterV15: true });
       delete st.migrations.v20261220_workout10Units;
       delete st.migrations.v20261228_dedupW53;
       delete st.migrations.v20261228_stripNonRndEstPages;
@@ -1405,7 +1405,7 @@ window.HSPC = window.HSPC || {};
       const w51Ok = JSON.stringify(p27.cascade.weeks["2026-12-W51"]) === w51Snap && JSON.stringify(p27.frozenWeeks["2026-12-W51"]) === w51Snap;
       const w52Ok = JSON.stringify(p27.cascade.weeks["2026-12-W52"]) === w52Snap && JSON.stringify(p27.frozenWeeks["2026-12-W52"]) === w52Snap;
       const w53Item = (p27.cascade.weeks["2026-12-W53"] || []).find((x) => x && x.id === "w2653-frz");
-      return p27.planMasterVersion === 14 && w51Ok && w52Ok && JSON.stringify(w53Item) === w53Snap;
+      return p27.planMasterVersion === 15 && w51Ok && w52Ok && JSON.stringify(w53Item) === w53Snap;
     });
 
     // v10.2.3 Plan-B: plan2027Master integrity, zero banned jargon, future tier & required <= 95 (#95)
@@ -1631,13 +1631,15 @@ window.HSPC = window.HSPC || {};
     check("103. v10.2.6: 미래 계획 선택 끌어오기 -> 미실행 복귀 시 달성률 변동 0% & 자동 복귀", () => {
       if (!PlanController || typeof PlanController.pullFutureTaskToOptional !== "function" || typeof PlanController.returnBorrowedTask !== "function") return false;
       const st = clone();
-      st.plans["2027"].cascade.weeks["2027-01-W1"] = [
-        { id: "req-1", pillarId: 1, div: "rnd", text: "필수1", estPages: 20, done: true, doneUnits: 20, tier: "required" },
-        { id: "req-2", pillarId: 1, div: "rnd", text: "필수2", estPages: 20, done: false, doneUnits: 0, tier: "required" }
-      ];
-      st.plans["2027"].cascade.weeks["2027-01-W2"] = [
-        { id: "fut-1", pillarId: 1, div: "rnd", text: "미래 과제", estPages: 10, done: false, doneUnits: 0, tier: "required" }
-      ];
+      st.plans["2027"].cascade.weeks = {
+        "2027-01-W1": [
+          { id: "req-1", pillarId: 1, div: "rnd", text: "필수1", estPages: 20, done: true, doneUnits: 20, tier: "required" },
+          { id: "req-2", pillarId: 1, div: "rnd", text: "필수2", estPages: 20, done: false, doneUnits: 0, tier: "required" }
+        ],
+        "2027-01-W2": [
+          { id: "fut-1", pillarId: 1, div: "rnd", text: "미래 과제", estPages: 10, done: false, doneUnits: 0, tier: "required" }
+        ]
+      };
       const kBefore = PlanController.computeWeekUnitKpi(st.plans["2027"].cascade.weeks["2027-01-W1"]);
       const pulled = PlanController.pullFutureTaskToOptional(st, "2027-01-W1", "2027-01-W2", "fut-1", { skipSave: true, skipRender: true });
       const kAfterPull = PlanController.computeWeekUnitKpi(st.plans["2027"].cascade.weeks["2027-01-W1"]);
@@ -1835,6 +1837,91 @@ window.HSPC = window.HSPC || {};
       const src = FB.buildCashAlphaCard.toString() + FB.extractSafeCashAlpha.toString();
       const leakRe = /6,389,590|6389590|27,302,546|27302546|3,113,284|3113284|3,060,000|3060000|3,540,000|3540000|484,904|484904|306만|311만|354만|ghp_|github_pat_|GEMINI_API_KEY|accountNumber|avgCost|\bshares\b/;
       return !leakRe.test(src) && !/04_Bus|ORCHESTRATOR|DECISION HUB/.test(src);
+    });
+
+    // v10.2.8 Plan-Fix-2: SSOT 65-unit unitWeight parity, 3-subject concurrent schedule, V15 freeze, split-unit sync (#111~#112)
+    check("111. Plan-Fix-2 (v10.2.8): 65단원 unitWeight(673단위) 1:1 정합 · 3과목 전 기간 병행 · required <= 90", () => {
+      const units = window.HSPC.STUDY_UNITS || [];
+      const cas = window.HSPC.create2027MasterCascade();
+      const meta = window.HSPC.WEEK_META_2027 || {};
+      if (units.length !== 65 || !cas || !cas.weeks) return false;
+      const uMap = new Map(units.map((u) => [u.id, u]));
+      const reqSumById = new Map();
+      const optSumById = new Map();
+      let over90 = 0;
+      let w08Met = 0;
+      let badParallel = 0;
+      Object.entries(cas.weeks).forEach(([wk, arr]) => {
+        if (!meta[wk] || meta[wk].startDate <= "2026-12-30") return;
+        let req = 0;
+        const tracks = new Set();
+        (arr || []).forEach((it) => {
+          if (!it) return;
+          const isOpt = it.tier === "optional";
+          if (it.div === "rnd" && !isOpt) req += Number(it.estPages || 0);
+          if (wk === "2027-02-W4" && Number(it.pillarId) === 2) w08Met++;
+          if (it.unitId && uMap.has(it.unitId)) {
+            const targetMap = isOpt ? optSumById : reqSumById;
+            targetMap.set(it.unitId, (targetMap.get(it.unitId) || 0) + Number(it.estPages || 0));
+            const tr = uMap.get(it.unitId).track;
+            if (tr === "dyn" || tr === "phys" || tr === "fcst") tracks.add(tr);
+          }
+        });
+        if (req > 90) over90++;
+        const wn = Number((String(meta[wk].canonicalKey || "").match(/^2027-(\d{2})W$/) || [])[1] || 0);
+        if (wn >= 9 && wn <= 18 && tracks.size !== 3) badParallel++;
+      });
+      let reqTotal = 0;
+      let reqMismatch = 0;
+      units.forEach((u) => {
+        const s = reqSumById.get(u.id) || 0;
+        reqTotal += s;
+        if (s !== Number(u.unitWeight || 0)) reqMismatch++;
+      });
+      let optMismatch = 0;
+      optSumById.forEach((s, uid) => {
+        if (s !== Number((uMap.get(uid) || {}).unitWeight || 0)) optMismatch++;
+      });
+      const w01 = cas.weeks["2027-01-W1"] || [];
+      const w02 = cas.weeks["2027-01-W2"] || [];
+      const has11Split = ["sn-dyn-11", "sn-phys-11", "sn-fcst-11"].every((uid) =>
+        w01.some((x) => x.unitId === uid && x.tier === "optional" && x.text.includes("(1/2)")) &&
+        w02.some((x) => x.unitId === uid && x.tier === "optional" && x.text.includes("(2/2)"))
+      );
+      return reqTotal === 673 && reqMismatch === 0 && optMismatch === 0 && over90 === 0 && w08Met === 0 && badParallel === 0 && has11Split;
+    });
+
+    check("112. Plan-Fix-2 (v10.2.8): migratePlanMasterV15 동결 보호 + (1/2)·(2/2) 분할 단원 자동 완료·취소 연동", () => {
+      const fn = window.HSPC.migratePlanMasterV15;
+      if (typeof fn !== "function" || !PlanController) return false;
+      const w51Orig = [{ id: "w2651-k", pillarId: 1, div: "rnd", text: "51W", estPages: 10, done: true, doneUnits: 10 }];
+      const w52Orig = [{ id: "w2652-k", pillarId: 1, div: "rnd", text: "52W", estPages: 15, done: false }];
+      const w53Orig = [{ id: "w2653-k", pillarId: 1, div: "rnd", text: "3.1 통치구조의 구성원리", estPages: 85, done: false, doneUnits: 29, frozen: true }];
+      const st = clone();
+      st.plans["2027"].planMasterVersion = 14;
+      st.plans["2027"].frozenWeeks = { "2026-12-W51": JSON.parse(JSON.stringify(w51Orig)), "2026-12-W52": JSON.parse(JSON.stringify(w52Orig)) };
+      st.plans["2027"].cascade.weeks["2026-12-W51"] = JSON.parse(JSON.stringify(w51Orig));
+      st.plans["2027"].cascade.weeks["2026-12-W52"] = JSON.parse(JSON.stringify(w52Orig));
+      st.plans["2027"].cascade.weeks["2026-12-W53"] = JSON.parse(JSON.stringify(w53Orig));
+      st.plans["2027"].cascade.weeks["2027-01-W1"] = [{ id: "adopt-old32", pillarId: 1, div: "rnd", text: "3.2 국회 조직·권한·특권", estPages: 65, done: false, dispersedFrom: "2026-12-W53" }];
+      st.plans["2027"].cascade.weeks["2027-03-W1"] = [
+        { id: "t-split-1", pillarId: 2, div: "rnd", text: "1.2 지배방정식·규모분석 (1/2)", estPages: 7, done: false, doneUnits: 0, dayHint: "화", tier: "required", unitId: "sn-dyn-12" },
+        { id: "t-split-2", pillarId: 2, div: "rnd", text: "1.2 지배방정식·규모분석 (2/2)", estPages: 7, done: false, doneUnits: 0, dayHint: "목", tier: "required", unitId: "sn-dyn-12" }
+      ];
+      fn(st.plans["2027"]);
+      const frzOk = JSON.stringify(st.plans["2027"].cascade.weeks["2026-12-W51"]) === JSON.stringify(w51Orig) &&
+        JSON.stringify(st.plans["2027"].cascade.weeks["2026-12-W52"]) === JSON.stringify(w52Orig) &&
+        JSON.stringify(st.plans["2027"].cascade.weeks["2026-12-W53"]) === JSON.stringify(w53Orig);
+      const w01 = st.plans["2027"].cascade.weeks["2027-01-W1"] || [];
+      const old32Gone = !w01.some((x) => x && x.id === "adopt-old32") && w01.some((x) => x && x.unitId === "sn-c32" && x.estPages === 10);
+      const rec = PlanController.applyProgressToCurrentWeek(st, { weekKeyOverride: "2027-03-W1", unitId: "sn-dyn-12", title: "1.2 지배방정식·규모분석", units: 14, pillarIds: [1, 2] });
+      const w09 = st.plans["2027"].cascade.weeks["2027-03-W1"] || [];
+      const sp1 = w09.find((x) => x && x.id === "w2703-1d2a");
+      const sp2 = w09.find((x) => x && x.id === "w2703-1d2b");
+      const doneOk = Boolean(rec && rec.matchedTaskDone === true && rec.doneUnits === 14 && rec.estPages === 14 && sp1 && sp1.done && sp1.doneUnits === 7 && sp2 && sp2.done && sp2.doneUnits === 7);
+      PlanController.undoWeekProgress(st, rec);
+      const undoOk = Boolean(sp1 && !sp1.done && sp1.doneUnits === 0 && sp2 && !sp2.done && sp2.doneUnits === 0);
+      return st.plans["2027"].planMasterVersion === 15 && frzOk && old32Gone && doneOk && undoOk;
     });
 
     return { passed: results.filter((r) => r.pass).length, total: results.length, results };

@@ -2957,6 +2957,10 @@ window.HSPC.PlanController = (function () {
     return `${majY}-${mm}-W${wNum}`;
   }
 
+  const stripSplitTag = (s) => String(s || "").replace(/\s*\(\d+\s*\/\s*\d+\)\s*$/, "").trim();
+  const normUnitTitle = (s) => stripSplitTag(s).replace(/^(기상역학|물리기상학|일기분석및예보법|일기분석|헌법)\s+/, "").toLowerCase().replace(/\s+/g, " ").trim();
+  const parseSplitOrder = (s) => { const m = String(s || "").match(/\((\d+)\s*\/\s*(\d+)\)\s*$/); return m ? parseInt(m[1], 10) : 0; };
+
   function applyProgressToCurrentWeek(state, opts) {
     const plan = state?.plans?.["2027"];
     if (!plan || !plan.cascade || !plan.cascade.weeks) return null;
@@ -2972,30 +2976,38 @@ window.HSPC.PlanController = (function () {
     const pillarFilter = opts.pillarIds || null;
     const todayDow = ["일", "월", "화", "수", "목", "금", "토"][new Date(todayStr + "T09:00:00").getDay()];
     const studyKey = opts.sourceStudyKey || (opts.unitId ? `${opts.unitId}${opts.subStepId ? "#" + opts.subStepId : ""}` : "");
+    const normTitle = opts.title ? normUnitTitle(opts.title) : "";
 
-    // 1순위: sourceStudyKey 정확 일치 (중복 자동 과제 생성 방지)
-    let matched = studyKey ? wList.find((t) => t && t.sourceStudyKey === studyKey) : null;
-    if (!matched) {
+    // 1순위: sourceStudyKey 정확 일치, 2순위: unitId·정규화 단원명 일치(분할 조각 1/2, 2/2 전체 수집)
+    let matchedList = studyKey ? wList.filter((t) => t && t.sourceStudyKey === studyKey) : [];
+    if (!matchedList.length && (opts.unitId || normTitle)) {
+      matchedList = wList.filter((t) => {
+        if (!t || (pillarFilter && !pillarFilter.includes(t.pillarId))) return false;
+        if (opts.unitId && t.unitId === opts.unitId) return true;
+        return Boolean(normTitle && normUnitTitle(t.text) === normTitle);
+      }).sort((a, b) => parseSplitOrder(a.text) - parseSplitOrder(b.text));
+    }
+    if (!matchedList.length) {
+      let best = null;
       let bestScore = -1;
+      const kws = normTitle && !keywords.includes(normTitle) ? [...keywords, normTitle] : keywords;
       wList.forEach((task) => {
-        if (pillarFilter && !pillarFilter.includes(task.pillarId)) return;
+        if (!task || (pillarFilter && !pillarFilter.includes(task.pillarId))) return;
         const txt = String(task.text || "").toLowerCase();
         let score = 0;
-        keywords.forEach((kw) => {
+        kws.forEach((kw) => {
           if (txt.includes(kw)) score += kw.length >= 4 ? 10 : 5;
         });
         if (score === 0) return;
         if (!task.done) score += 3;
         if (task.dayHint && String(task.dayHint).includes(todayDow)) score += 2;
-        if (score > bestScore) {
-          bestScore = score;
-          matched = task;
-        }
+        if (score > bestScore) { bestScore = score; best = task; }
       });
+      if (best) matchedList = [best];
     }
 
     // 미매칭 시: 오늘 일간 가이드에 자동 과제 생성 (sourceStudyKey 멱등성 보장)
-    if (!matched) {
+    if (!matchedList.length) {
       if (!opts.title && !keywords.length) return null;
       const addU = Math.max(0, Math.round(Number(opts.units) || 0));
       const newId = `pw-study-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -3030,63 +3042,97 @@ window.HSPC.PlanController = (function () {
       };
     }
 
-    if (matched && matched.frozen === true) return null;
-    const prevDone = !!matched.done;
-    const prevDoneUnits = getTaskDoneUnits(matched);
-    const prevDailyLogs = matched.dailyLogs ? JSON.parse(JSON.stringify(matched.dailyLogs)) : null;
-    const prevDayHint = matched.dayHint || "";
-    const est = getNodeEstPages(matched);
-    matched.dailyLogs = matched.dailyLogs || {};
-    if (opts.forceComplete || est <= 0) {
-      if (est > 0) {
-        const otherSum = Object.entries(matched.dailyLogs).reduce((s, [d, v]) => d === todayDow ? s : s + Math.max(0, Number(v) || 0), 0);
-        matched.dailyLogs[todayDow] = Math.max(0, est - otherSum);
-      }
-      matched.done = true;
-      matched.doneUnits = est;
+    if (matchedList.some((t) => t.frozen === true)) return null;
+    const touched = matchedList.map((t) => ({
+      taskId: t.id,
+      prevDone: !!t.done,
+      prevDoneUnits: getTaskDoneUnits(t),
+      prevDailyLogs: t.dailyLogs ? JSON.parse(JSON.stringify(t.dailyLogs)) : null,
+      prevDayHint: t.dayHint || ""
+    }));
+    const addDow = (t) => {
+      const dSet = new Set(parseDayHint(t.dayHint));
+      dSet.add(todayDow);
+      t.dayHint = DAY_ORDER.filter((d) => dSet.has(d)).join(",");
+    };
+
+    if (opts.forceComplete) {
+      matchedList.forEach((t) => {
+        const est = getNodeEstPages(t);
+        t.dailyLogs = t.dailyLogs || {};
+        if (est > 0) {
+          const otherSum = Object.entries(t.dailyLogs).reduce((s, [d, v]) => d === todayDow ? s : s + Math.max(0, Number(v) || 0), 0);
+          t.dailyLogs[todayDow] = Math.max(0, est - otherSum);
+        }
+        t.done = true;
+        t.doneUnits = est;
+        addDow(t);
+        if (t.borrowedFromWeek) syncBorrowedTaskCompletion(state, t, wKey);
+      });
     } else {
-      const addU = Math.max(0, Math.round(Number(opts.units) || 0));
-      const remBefore = Math.max(0, est - getTaskDoneUnits(matched));
-      const applyU = Math.min(remBefore, addU);
-      matched.dailyLogs[todayDow] = Math.max(0, Number(matched.dailyLogs[todayDow]) || 0) + applyU;
-      syncTaskDoneFlag(matched);
+      let remUnits = Math.max(0, Math.round(Number(opts.units) || 0));
+      matchedList.forEach((t) => {
+        const est = getNodeEstPages(t);
+        t.dailyLogs = t.dailyLogs || {};
+        if (est <= 0) {
+          t.done = true;
+          t.doneUnits = 0;
+          addDow(t);
+          if (t.borrowedFromWeek) syncBorrowedTaskCompletion(state, t, wKey);
+          return;
+        }
+        const remTask = Math.max(0, est - getTaskDoneUnits(t));
+        const applyU = Math.min(remTask, remUnits);
+        if (applyU > 0 || matchedList.length === 1) {
+          t.dailyLogs[todayDow] = Math.max(0, Number(t.dailyLogs[todayDow]) || 0) + applyU;
+          remUnits -= applyU;
+          syncTaskDoneFlag(t);
+          addDow(t);
+          if (t.borrowedFromWeek) syncBorrowedTaskCompletion(state, t, wKey);
+        }
+      });
     }
 
-    // 오늘 요일이 dayHint에 없으면 자동 추가해 일간 가이드(오늘)에 즉시 노출
-    const dSet = new Set(parseDayHint(matched.dayHint));
-    dSet.add(todayDow);
-    matched.dayHint = DAY_ORDER.filter((d) => dSet.has(d)).join(",");
-
+    const sumDone = matchedList.reduce((s, t) => s + getTaskDoneUnits(t), 0);
+    const sumEst = matchedList.reduce((s, t) => s + getNodeEstPages(t), 0);
+    const allDone = matchedList.every((t) => !!t.done);
+    const first = matchedList[0];
+    const snap0 = touched[0];
     return {
       wKey,
-      taskId: matched.id,
+      taskId: first.id,
       created: false,
-      matchedTaskText: matched.text,
-      matchedTaskDone: !!matched.done,
-      doneUnits: matched.doneUnits || 0,
-      estPages: est,
-      prevDone,
-      prevDoneUnits,
-      prevDailyLogs,
-      prevDayHint
+      matchedTaskText: matchedList.length > 1 ? `${stripSplitTag(first.text)} (${matchedList.length}분할)` : first.text,
+      matchedTaskDone: allDone,
+      doneUnits: sumDone,
+      estPages: sumEst,
+      prevDone: snap0.prevDone,
+      prevDoneUnits: snap0.prevDoneUnits,
+      prevDailyLogs: snap0.prevDailyLogs,
+      prevDayHint: snap0.prevDayHint,
+      touched
     };
   }
 
   function undoWeekProgress(state, rec) {
-    if (!rec || !rec.wKey || !rec.taskId) return;
+    if (!rec || !rec.wKey) return;
     const wList = state?.plans?.["2027"]?.cascade?.weeks?.[rec.wKey];
     if (!Array.isArray(wList)) return;
     if (rec.created && rec.createdTaskId) {
       state.plans["2027"].cascade.weeks[rec.wKey] = wList.filter((t) => t && t.id !== rec.createdTaskId);
       return;
     }
-    const task = wList.find((t) => t.id === rec.taskId);
-    if (!task) return;
-    task.done = !!rec.prevDone;
-    task.doneUnits = rec.prevDoneUnits || 0;
-    if (rec.prevDailyLogs) task.dailyLogs = rec.prevDailyLogs;
-    else delete task.dailyLogs;
-    if (rec.prevDayHint !== undefined) task.dayHint = rec.prevDayHint;
+    const items = Array.isArray(rec.touched) && rec.touched.length ? rec.touched : (rec.taskId ? [rec] : []);
+    items.forEach((snap) => {
+      const task = wList.find((t) => t && t.id === snap.taskId);
+      if (!task) return;
+      task.done = !!snap.prevDone;
+      task.doneUnits = snap.prevDoneUnits || 0;
+      if (snap.prevDailyLogs) task.dailyLogs = snap.prevDailyLogs;
+      else delete task.dailyLogs;
+      if (snap.prevDayHint !== undefined) task.dayHint = snap.prevDayHint;
+      if (task.borrowedFromWeek) syncBorrowedTaskCompletion(state, task, rec.wKey);
+    });
   }
 
   function getWeekKeyForDate(dateStr) {

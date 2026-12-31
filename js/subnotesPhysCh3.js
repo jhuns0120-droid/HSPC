@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
     chapterTitle: "■ 제3장 레이더 및 위성 기상학 — 3.1 기상레이더 기초 이론 및 변수",
     title: "3.1 기상레이더 기초·변수",
     subtitle: "파장대·펄스부피 [정오교정] · Probert-Jones · 도플러 딜레마 · 이중편파 [2025] · PPP 180° · 빔 굴절 · QC",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["물리기상학", "레이더", "도플러", "이중편파", "Probert-Jones"],
     pastExams: [
       { grade: "5급", year: "'25", label: "이중편파 핵심 변수(Z_DR, ρ_hv, K_DP)", examId: "phys-ex-31-5a" },
@@ -119,7 +119,8 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
             mechanisms: [
               "▶ **부방사부 오염**: 강한 우박핵·산악 지형에 부방사부가 맞아 주방사부 방향에 허위 에코 발생(에코 꼭대기 과대추정).",
               "▶ **스펙트럼 폭($\\sigma_v$)**: 샘플부피 내 시선속도 표준편차(난류·바람시어·입자 낙하속도 차 증가 시 상승).",
-              "▶ **지형/AP QC 변수**: 도플러 필터($V_r\\approx 0$ 제거, 영등속도선 강수 손실 주의), 반사도 질감(**TDBZ**), 연직 반사도 경도(**VDZ**, 200 km 이상 효율 저하)."
+              "▶ **지형/AP QC 변수**: 도플러 필터($V_r\\approx 0$ 제거, 영등속도선 강수 손실 주의), 반사도 질감(**TDBZ**), 연직 반사도 경도(**VDZ**, 200 km 이상 효율 저하).",
+              "▶ **파장별 감쇄·장파장 한계·이중편파** [18-5P-04][25-5P-01]: 레일리($D\\ll\\lambda$, 장파장 한계) 이탈 시 미 산란 진입; X-band($\\sim 3\\,\\mathrm{cm}$)는 S-band($10\\,\\mathrm{cm}$) 대비 고해상도이나 강우 감쇄 극심. 차등반사도 $Z_{DR}=10\\log_{10}(Z_H/Z_V)$는 편평 대형 빗방울 양(+), 구형 우박 $\\approx 0\\,\\mathrm{dB}$."
             ]
           }
         ]
@@ -145,7 +146,7 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
     chapterTitle: "■ 제3장 레이더 및 위성 기상학 — 3.2 레이더 강수 추정 및 구조 해석",
     title: "3.2 레이더 강수추정·구조해석",
     subtitle: "Z-R · 보정오차 ΔdB [추록 5.3] · RAR · VAD · 영등속도선 · SRM · 악기상 신호 · TBSS · 후미발달(MBE)",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["물리기상학", "Z-R", "VAD", "TBSS", "후미발달", "보정오차"],
     pastExams: [
       { grade: "5급", year: "'23", label: "Z-R 보정오차 ΔdB · 강우추정 3대 오차", examId: "phys-ex-32-5a" },
@@ -179,7 +180,8 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
               }
             ],
             mechanisms: [
-              "▶ **RAR(Radar–AWS Rainrate)**: 레이더 Z–R 추정치와 실시간 AWS 우량계를 융합해 평균장편향(MFB) 및 국지 Z–R 계수 보정."
+              "▶ **RAR(Radar–AWS Rainrate)**: 레이더 Z–R 추정치와 실시간 AWS 우량계를 융합해 평균장편향(MFB) 및 국지 Z–R 계수 보정.",
+              "▶ **Marshall-Palmer 분포와 Z–R 도출** [18-5P-03][24-5P-04]: $N(D)=N_0 e^{-\\Lambda D}$($N_0=8\\times 10^3\\,\\mathrm{m^{-3}mm^{-1}}, \\Lambda=4.1R^{-0.21}$)에서 $Z=\\int_0^\\infty N(D)D^6 dD=720N_0/\\Lambda^7\\Rightarrow Z=aR^b$($\\mathrm{dBZ}=10\\log_{10}Z$)."
             ]
           }
         ]
@@ -233,7 +235,7 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
     chapterTitle: "■ 제3장 레이더 및 위성 기상학 — 3.3 대기복사학 및 기상위성 기초",
     title: "3.3 대기복사·기상위성 기초",
     subtitle: "흑체 4법칙·B_ν(T) [2014] · 레일라이 편광 [2021] · RTE · 태양기하학 [2022] · 회색체·수평판 [2023·2025] · GK-2A",
-    unitWeight: 24,
+    unitWeight: 15,
     planMatchKeywords: ["물리기상학", "복사", "플랑크", "레일라이", "복사평형", "GK-2A"],
     pastExams: [
       { grade: "5급", year: "'25", label: "비흑체 수평판 복사평형", examId: "phys-ex-33-5a" },
@@ -321,7 +323,9 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
             ],
             mechanisms: [
               "▶ **관측 주기**: GK-2A 전구(FD) 10분, 한반도(LA) 2분 고속 관측. GEO(35,786 km, 24h) vs LEO(700~850 km, ~100분).",
-              "▶ **전처리 단계**: Level 0(원시) → **Level 1A(방사보정: DC→복사휘도/반사도/휘도온도)** → **Level 1B(기하보정/INR: 위·경도 격자 재배열)** → Level 2(52종+ 기상산출물)."
+              "▶ **전처리 단계**: Level 0(원시) → **Level 1A(방사보정: DC→복사휘도/반사도/휘도온도)** → **Level 1B(기하보정/INR: 위·경도 격자 재배열)** → Level 2(52종+ 기상산출물).",
+              "▶ **광학두께·Schwarzschild·Rayleigh-Jeans** [11/13/14/19/26-5P]: $\\alpha+\\tau+\\rho=1$(불투명 $\\varepsilon=1-\\rho$), 광학두께 $\\tau$($\\mathcal{T}=e^{-\\tau/\\mu},\\alpha=1-e^{-\\tau/\\mu}$), Schwarzschild $\\mu dI/d\\tau=-I+B$(대기창 SST/LST). Rayleigh-Jeans $B_\\lambda\\approx2ckT/\\lambda^4\\Rightarrow T_b=\\varepsilon T_s e^{-\\tau}+T_a(1-e^{-\\tau})$.",
+              "▶ **크기 파라미터($x=2\\pi r/\\lambda$)·보웬비** [09/11/21/22/24-5P]: $x\\ll1$ 레일리($\\lambda^{-4}$·하늘/석양), $x\\sim1$–50 미(흰구름), $x\\gg1$ 기하광학; 보웬비 $B=H/LE$(건조>1, 해양·산림<1); 태양상수 $S_0$=1361W/m²·알베도 0.3·남중고도 $h=90^\\circ-|\\phi-\\delta|$."
             ]
           }
         ]
@@ -347,7 +351,7 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
     chapterTitle: "■ 제3장 레이더 및 위성 기상학 — 3.4 기상위성 산출물 및 기상현상 탐지",
     title: "3.4 기상위성 산출물·탐지",
     subtitle: "CMDPS 구름분석 · 복사비율법 · AMV 고도할당 5법 · 수증기영상 · 3.8μm 산불 [2017] · 안개·황사 · Dvorak · NDSI",
-    unitWeight: 20,
+    unitWeight: 11,
     planMatchKeywords: ["물리기상학", "위성", "AMV", "Dvorak", "산불", "황사", "NDSI"],
     pastExams: [
       { grade: "5급", year: "'17", label: "3.8μm 단파적외 산불 탐지 원리", examId: "phys-ex-34-5a" },
@@ -403,7 +407,8 @@ window.HSPC.SUBNOTES_PHYS_CH3 = [
             ],
             mechanisms: [
               "▶ **Dvorak 태풍 분석**: 중심(Eye/Curved Band/CDO/Shear) → DT·MET·PT → T-number → **CI-number**(쇠퇴기에는 바람·기압 약화가 6~12시간 지연되어 **CI > T** 유지).",
-              "▶ **SST vs LST**: 해수면 방출률($\\varepsilon\\approx 0.99$) 균일 → 정확도 높음 / 육지 방출률 시공간 변동 극심 → 정확한 $\\varepsilon$ 추정 핵심. 미제거 구름은 SST·LST 체계적 과소추정."
+              "▶ **SST vs LST**: 해수면 방출률($\\varepsilon\\approx 0.99$) 균일 → 정확도 높음 / 육지 방출률 시공간 변동 극심 → 정확한 $\\varepsilon$ 추정 핵심. 미제거 구름은 SST·LST 체계적 과소추정.",
+              "▶ **황사 BTD & 3.5~4μm 대기창 비교** [12-5P-03][15-5P-02]: 황사(규산염)는 $10.8\\,\\mu\\mathrm{m}$ 흡수가 $12.0\\,\\mu\\mathrm{m}$보다 커 $\\mathrm{BTD}=T_{10.8}-T_{12.0}<0$(구름 $\\ge 0$). 단파적외 대기창($3.5\\sim 4\\,\\mu\\mathrm{m}$)은 $10\\sim 12\\,\\mu\\mathrm{m}$ 대비 야간 하층운·안개 탐지 유리하나 주간 태양반사 혼입 주의."
             ]
           }
         ]

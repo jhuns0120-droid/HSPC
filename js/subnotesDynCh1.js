@@ -18,7 +18,7 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
     chapterTitle: "I. 대기 지배방정식과 역학적 균형 — 1.1 기상역학 및 벡터 기초",
     title: "1.1 기상역학·벡터 기초",
     subtitle: "SI 단위·좌표계·벡터 연산자·물질미분 · 대기운동 5대 힘(전향력 유도) · 선형 운동학",
-    unitWeight: 18,
+    unitWeight: 11,
     planMatchKeywords: ["1.1", "기상역학 및 벡터", "벡터 기초"],
     pastExams: [
       { grade: "5급", year: "'22", label: "정역학·등온/감률층 두께", examId: "dyn-ex-11-5a" },
@@ -162,7 +162,9 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
             ],
             mechanisms: [
               "▶ **좌표 회전 불변성**: 발산 $D$, 소용돌이도 $\\zeta$, 총변형률 $F = \\sqrt{F_1^2+F_2^2}$은 좌표축 회전에 대해 **불변(Invariant)**이나, $F_1$과 $F_2$는 좌표축 회전 시 서로 변환된다.",
-              "▶ **유선(Streamline) vs 궤적(Trajectory)**: 유선은 특정 시각의 순간 속도장에 접하는 곡선($dx/u = dy/v$)이고, 궤적은 단일 공기덩이가 시간 경과에 따라 이동한 경로이다. {{정상류($\\partial\\mathbf{V}/\\partial t = 0$)}}일 때만 유선과 궤적이 일치한다."
+              "▶ **유선(Streamline) vs 궤적(Trajectory)**: 유선은 특정 시각의 순간 속도장에 접하는 곡선($dx/u = dy/v$)이고, 궤적은 단일 공기덩이가 시간 경과에 따라 이동한 경로이다. {{정상류($\\partial\\mathbf{V}/\\partial t = 0$)}}일 때만 유선과 궤적이 일치한다.",
+              "▶ **가온위($\\theta_v$)와 정적안정도** [13-5D-01]: $\\theta_v = T_v(p_0/p)^\\kappa \\approx \\theta(1+0.61q)$. 하층 습윤·상층 건조 기층이 강제 상승하면 하층 포화($\\Gamma_m<\\Gamma_d$)로 $\\partial\\theta_v/\\partial z$가 감소해 정적안정도가 급감한다.",
+              "▶ **등온·일정감률 층후 적분** [22-5D-01]: 등온대기 $\\Delta z = H\\ln(p_1/p_2)$, 일정감률($\\gamma$)층 $p_2/p_1=(T_2/T_1)^{g/(R_d\\gamma)}$에서 $\\Delta z=(T_1/\\gamma)[1-(p_2/p_1)^{R_d\\gamma/g}]$."
             ],
             limitations: [
               "이동하는 기압계(비정상류)에서는 유선 곡률반경 $R_s$와 궤적 곡률반경 $R_t$가 다르며(Blaton 식: $\\frac{1}{R_t} = \\frac{1}{R_s}\\left(1 - \\frac{C}{V}\\cos\\gamma\\right)$), 경도풍의 원심력은 **궤적 곡률반경 $R_t$**를 사용해야 한다(5급 '23 기출)."
@@ -229,7 +231,7 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
     chapterTitle: "I. 대기 지배방정식과 역학적 균형 — 1.2 대기운동 지배방정식과 규모분석",
     title: "1.2 지배방정식·규모분석",
     subtitle: "회전·구면좌표계 운동방정식 · 종관규모분석 & 정역학 · 연속/열역학 방정식 · 부시네스크 & 등압좌표계",
-    unitWeight: 22,
+    unitWeight: 14,
     planMatchKeywords: ["1.2", "지배방정식", "규모분석", "등압좌표계", "부시네스크"],
     pastExams: [
       { grade: "5급", year: "'14", label: "p-좌표계 열역학 에너지식 유도", examId: "dyn-ex-12-5a" },
@@ -423,7 +425,7 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
     chapterTitle: "I. 대기 지배방정식과 역학적 균형 — 1.3 균형류와 온도풍",
     title: "1.3 균형류·온도풍",
     subtitle: "자연좌표계 균형류(지균·관성·선회·경도풍 4근) · 비지균풍 · 측고방정식과 온도풍 · 순전/반전",
-    unitWeight: 20,
+    unitWeight: 12,
     planMatchKeywords: ["1.3", "균형류", "온도풍", "경도풍", "비지균풍"],
     pastExams: [
       { grade: "5급", year: "'26", label: "토네이도 선형풍·중심기압", examId: "dyn-ex-13-5a" },
@@ -510,7 +512,9 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
             ],
             mechanisms: [
               "▶ **지균풍의 순전(Veering)과 반전(Backing)**: 북반구에서 고도가 높아짐에 따라 지균풍이 **시계방향으로 회전(순전)**하면 {{온난이류($-\\mathbf{V}_g\\cdot\\nabla T > 0$)}}, **반시계방향으로 회전(반전)**하면 {{한랭이류($-\\mathbf{V}_g\\cdot\\nabla T < 0$)}}가 발생한다(5급 '19, '25 기출).",
-              "▶ **기압계의 연직 구조**: 한랭핵 저기압(온대저기압)은 상층으로 갈수록 층후가 얇아져 저기압이 강화되고, 온난핵 저기압(태풍)은 상층으로 갈수록 약화되어 상층 고기압으로 전환된다(5급 '16 기출)."
+              "▶ **기압계의 연직 구조**: 한랭핵 저기압(온대저기압)은 상층으로 갈수록 층후가 얇아져 저기압이 강화되고, 온난핵 저기압(태풍)은 상층으로 갈수록 약화되어 상층 고기압으로 전환된다(5급 '16 기출).",
+              "▶ **제트 스트리크 4사분면 2차 순환** [08-5D-01]: $\\mathbf{V}_a=\\frac{1}{f}\\mathbf{k}\\times\\frac{d\\mathbf{V}_g}{dt}$. 입구(가속)는 북향 $\\mathbf{V}_a$→우측 발산(상승·지상저기압 발달)·좌측 수렴(하강), 출구(감속)는 남향 $\\mathbf{V}_a$→좌측 발산(상승)·우측 수렴(하강).",
+              "▶ **이동 저기압 곡률반경 & 토네이도 선회풍** [21/23/26-5D]: Blaton 식 $\\frac{1}{R_t}=\\frac{1}{R_s}(1-\\frac{C}{V}\\cos\\gamma)$ (동일 방향 $C<V$ 시 $R_t>R_s$로 원심력↓·경도풍↑). 토네이도는 $Ro\\gg 1$ 선회풍($V^2/r=\\frac{1}{\\rho}\\frac{\\partial p}{\\partial r}$) 적분(Rankine 내핵 $V\\propto r$·외핵 $V\\propto r^{-1}$); 일정감률 대기는 기압분포 유도 후 지균풍 산출."
             ],
             derivations: [
               {
@@ -576,7 +580,7 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
     chapterTitle: "I. 대기 지배방정식과 역학적 균형 — 1.4 연직운동과 지상 기압 경향",
     title: "1.4 연직운동·지상기압경향",
     subtitle: "연직속도 ω 진단 3방법(운동학·단열·지형) · 지상 기압 경향방정식 · Dines 보상원리 · 열적 순환",
-    unitWeight: 14,
+    unitWeight: 9,
     planMatchKeywords: ["1.4", "연직운동", "기압 경향", "Dines"],
     pastExams: [
       { grade: "5급", year: "'14", label: "등압 연속식·기압경향 유도", examId: "dyn-ex-14-5a" },
@@ -642,7 +646,8 @@ window.HSPC.SUBNOTES_DYN_CH1 = [
             mechanisms: [
               "▶ **Dines 보상원리(Dines' Compensation)**: 지상 저기압이 발달하려면 하층 수렴($\\nabla\\cdot\\mathbf{V}_h<0$)보다 **상층 발산($\\nabla\\cdot\\mathbf{V}_h>0$)의 절대값이 더 커야** 기둥 전체 순 질량이 감소하여 $\\partial p_s/\\partial t < 0$이 된다. 상층 발산과 하층 수렴은 서로 거의 상쇄되며, 그 작은 잔차가 지상 기압 변화를 만든다.",
               "▶ **무발산 고도(Level of Non-Divergence, LND)**: 대류권 중층 약 **500~600hPa** 부근에 위치하며, 이 고도에서 수평발산이 0이고 연직속도 $|\\omega|$가 최대가 된다.",
-              "▶ **열적 직접순환(해륙풍·몬순)**: 지표 가열 → 층후 팽창 → 상층 등압면 융기 → 상층 발산 → 지상 기압 하강 → 하층 수렴 → 상승류 완성."
+              "▶ **열적 직접순환(해륙풍·몬순)**: 지표 가열 → 층후 팽창 → 상층 등압면 융기 → 상층 발산 → 지상 기압 하강 → 하층 수렴 → 상승류 완성.",
+              "▶ **등압면 가열과 기압계 발달** [21-5D-02]: 하층 가열→층후($\\Delta\\Phi$) 팽창→상층 등압면 상승·발산→연속방정식상 기주 질량 감소→지상 기압 하강(열적 저기압 형성)."
             ],
             derivations: [
               {
