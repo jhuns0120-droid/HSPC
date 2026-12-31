@@ -3328,7 +3328,7 @@ textarea {
   }
 }
 
-/* ===== v10.3.0 소프트 크림슨 에디토리얼 서브노트 ===== */
+/* ===== v10.3.1 소프트 크림슨 에디토리얼 서브노트 ===== */
 .sn-doc-wrap {
   background: #ffffff;
   border: 1px solid #ece2e4;
@@ -3340,6 +3340,10 @@ textarea {
   max-width: 100%;
   box-sizing: border-box;
   overflow-wrap: anywhere;
+}
+
+.sn-doc-wrap button {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
 }
 
 .sn-doc-wrap.is-compact {
@@ -3370,8 +3374,9 @@ textarea {
   background: #fdf2f4;
   border: 1px solid #ebd0d6;
   color: #9e2a3b;
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.01em;
 }
 
@@ -3391,9 +3396,9 @@ textarea {
 }
 
 .sn-ed-unit-num {
-  font-family: var(--font-display);
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 32px;
-  font-weight: 800;
+  font-weight: 900;
   line-height: 1;
   color: #9e2a3b;
   letter-spacing: -0.03em;
@@ -3402,8 +3407,9 @@ textarea {
 }
 
 .sn-chapter-title {
-  font-family: var(--font-display);
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 21px;
+  font-weight: 900;
   line-height: 1.3;
   color: #1f2937;
   margin: 0;
@@ -3415,24 +3421,70 @@ textarea {
   background: #fdf2f4;
   border-left: 3px solid #9e2a3b;
   border-radius: 0 10px 10px 0;
-  padding: 10px 14px;
+  padding: 11px 15px;
   margin-bottom: 16px;
   min-width: 0;
 }
 
 .sn-goal-lbl {
-  font-size: 11px;
-  font-weight: 800;
+  font-family: "Paperlogy", "Pretendard", sans-serif;
+  font-size: 11.5px;
+  font-weight: 700;
   color: #9e2a3b;
-  letter-spacing: 0.04em;
-  margin-bottom: 3px;
+  letter-spacing: 0.03em;
+  margin-bottom: 5px;
+}
+
+.sn-goal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sn-goal-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-size: 13.5px;
+  font-weight: 300;
+  line-height: 1.75;
+  color: #1f2937;
+  word-break: keep-all;
+}
+
+.sn-goal-num {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #9e2a3b;
+  flex-shrink: 0;
+  line-height: 1.85;
 }
 
 .sn-chapter-sub,
 .sn-goal-body {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
   font-size: 13.5px;
-  line-height: 1.6;
+  font-weight: 300;
+  line-height: 1.75;
   color: #1f2937;
+  word-break: keep-all;
+  min-width: 0;
+}
+
+.sn-goal-summary {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed #ebd0d6;
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-size: 12px;
+  font-weight: 300;
+  line-height: 1.55;
+  color: #64748b;
   word-break: keep-all;
 }
 
@@ -3465,13 +3517,16 @@ textarea {
 }
 
 .sn-toc-lbl {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: #9e2a3b;
   margin-right: 4px;
 }
 
 .sn-toc-btn {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
+  font-weight: 600;
   padding: 4px 10px;
   font-size: 12px;
   border: 1px solid #e2d4d7;
@@ -3496,16 +3551,18 @@ textarea {
   min-width: 0;
 }
 
+/* Level 1: 대섹션 제목 (0px) */
 .sn-topic-title {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-family: var(--font-display);
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 16.5px;
+  font-weight: 700;
   line-height: 1.35;
   color: #1f2937;
   margin: 0 0 12px 0;
-  padding-bottom: 7px;
+  padding: 0 0 7px 0;
   border-bottom: 1px solid #9e2a3b;
   min-width: 0;
 }
@@ -3520,10 +3577,18 @@ textarea {
   border-radius: 6px;
   background: #9e2a3b;
   color: #ffffff;
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 12.5px;
-  font-weight: 800;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.sn-sec-num.is-code {
+  min-width: auto;
+  padding: 0 7px;
+  font-size: 12px;
+  letter-spacing: -0.01em;
 }
 
 .sn-sec-title-text {
@@ -3542,7 +3607,7 @@ textarea {
   background: #ffffff;
   border: 1px solid #ebe3e5;
   border-radius: 12px;
-  padding: 14px 16px;
+  padding: 15px 17px;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -3556,19 +3621,25 @@ textarea {
   background: #fdf2f4;
 }
 
+/* Level 2: 항목 제목 ① ... (카드 내부 0px) */
 .sn-item-heading {
-  font-family: var(--font-display);
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 15px;
+  font-weight: 700;
   line-height: 1.4;
   color: #1f2937;
-  margin: 0 0 10px 0;
+  margin: 0 0 11px 0;
+  padding-left: 0;
   word-break: keep-all;
 }
 
+/* Level 3: 소분류 블록 (1) 개념 및 정의 등 (PC 14px / 모바일 6px) */
 .sn-block {
-  margin-bottom: 12px;
+  margin-bottom: 13px;
+  padding-left: 14px;
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
 }
 
 .sn-block:last-child {
@@ -3576,8 +3647,9 @@ textarea {
 }
 
 .sn-block-lbl {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   color: #9e2a3b;
   margin-bottom: 5px;
 }
@@ -3586,12 +3658,33 @@ textarea {
   color: #c81e3a;
 }
 
+/* Level 4: 소분류 내부 비박스형 콘텐츠 (PC 14px / 모바일 8px) */
 .sn-block-body {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
   font-size: 14px;
-  line-height: 1.7;
+  font-weight: 300;
+  line-height: 1.75;
   color: #1f2937;
+  padding-left: 14px;
+  box-sizing: border-box;
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+/* 본문 내 인라인 강조: Paperlogy 덮어쓰기 방지 & 배경 박스 제거 */
+.sn-doc-wrap .sn-inline-strong,
+.sn-doc-wrap .sn-block strong,
+.sn-doc-wrap .sn-goal-box strong {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 700;
+  color: #1f2937;
+  background: transparent;
+  padding: 0;
+}
+
+.sn-doc-wrap .sn-inline-em {
+  font-style: italic;
+  color: #64748b;
 }
 
 .sn-key {
@@ -3608,7 +3701,7 @@ textarea {
 
 .sn-trap-mark {
   color: #c81e3a;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 /* Cloze 암기 모드 (클릭 시 공개) */
@@ -3629,16 +3722,17 @@ textarea {
   font-weight: 700;
 }
 
-/* 수식 강조 박스 (연한 크림슨 배경 + 우측 회색 변수/조건 주석) */
+/* 수식 강조 박스 (연한 크림슨 배경 + 우측 회색 변수/조건 주석, Level 4 들여쓰기) */
 .sn-eq-box {
   background: #fdf2f4;
   border: 1px solid #f3d4da;
   border-left: 3px solid #9e2a3b;
   border-radius: 8px;
   padding: 10px 14px;
-  margin-bottom: 8px;
+  margin: 0 0 8px 14px;
+  width: auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% - 14px);
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -3681,13 +3775,25 @@ textarea {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  font-size: 12px;
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-size: 12.5px;
+  font-weight: 300;
   color: #64748b;
   padding-top: 6px;
   border-top: 1px dashed #e7c8ce;
-  line-height: 1.55;
+  line-height: 1.75;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.sn-eq-vars-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.sn-eq-vars .katex {
+  color: #334155;
+  font-size: 0.96em;
 }
 
 .sn-eq-vars-arrow {
@@ -3712,28 +3818,60 @@ textarea {
 .sn-mech-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0 0 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .sn-mech-list li {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
   font-size: 13.5px;
-  line-height: 1.65;
+  font-weight: 300;
+  line-height: 1.75;
   color: #1f2937;
-  padding-left: 2px;
+  padding-left: 0;
   overflow-wrap: anywhere;
 }
 
+/* ▶ 메커니즘 hanging-indent 정렬 */
+.sn-mech-list li.is-arrow-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.sn-mech-arrow {
+  color: #9e2a3b;
+  font-size: 0.78em;
+  line-height: 2.1;
+  flex-shrink: 0;
+}
+
+.sn-mech-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+/* Level 4 박스형: 실수하기 쉬운 부분 */
 .sn-mistake-box {
   background: #fff7f8;
   border: 1px solid #f6d5db;
   border-left: 3px solid #c81e3a;
   border-radius: 8px;
   padding: 10px 12px;
+  margin-left: 14px;
+  width: auto;
+  max-width: calc(100% - 14px);
+  box-sizing: border-box;
   min-width: 0;
+}
+
+.sn-mistake-box .sn-mech-list {
+  padding-left: 0;
 }
 
 .sn-mech-list.is-limit li {
@@ -3746,17 +3884,23 @@ textarea {
 
 .sn-limit-icon {
   flex-shrink: 0;
-  line-height: 1.55;
+  line-height: 1.7;
 }
 
 .sn-limit-text {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 300;
+  line-height: 1.75;
   min-width: 0;
+  flex: 1;
   overflow-wrap: anywhere;
 }
 
 .sn-table-wrap {
   width: 100%;
   max-width: 100%;
+  padding-left: 14px;
+  box-sizing: border-box;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -3773,9 +3917,10 @@ textarea {
 }
 
 .sn-table th {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   background: #f8e4e8;
   color: #1f2937;
-  font-weight: 800;
+  font-weight: 700;
   text-align: left;
   padding: 8px 10px;
   border-bottom: 1px solid #dfb7bf;
@@ -3785,12 +3930,14 @@ textarea {
 }
 
 .sn-table td {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 300;
   padding: 8px 10px;
   border-bottom: 1px solid #e5e7eb;
   border-left: none;
   border-right: none;
   color: #1f2937;
-  line-height: 1.55;
+  line-height: 1.75;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -3810,6 +3957,8 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-left: 14px;
+  box-sizing: border-box;
 }
 
 .sn-statute-box {
@@ -3819,22 +3968,31 @@ textarea {
   border-radius: 6px;
   padding: 8px 12px;
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.75;
   color: #1f2937;
   overflow-wrap: anywhere;
 }
 
 .sn-statute-art {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   display: inline-block;
-  font-weight: 800;
+  font-weight: 700;
   color: #9e2a3b;
   margin-right: 6px;
+}
+
+.sn-statute-txt {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 300;
+  line-height: 1.75;
 }
 
 .sn-case-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding-left: 14px;
+  box-sizing: border-box;
 }
 
 .sn-case-card {
@@ -3856,6 +4014,7 @@ textarea {
 }
 
 .sn-case-title {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-weight: 700;
   font-size: 13.5px;
   color: #1f2937;
@@ -3869,12 +4028,15 @@ textarea {
 }
 
 .sn-case-body {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
   font-size: 13px;
-  line-height: 1.62;
+  font-weight: 300;
+  line-height: 1.75;
   color: #1f2937;
 }
 
 .sn-hold-badge {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
@@ -3887,37 +4049,26 @@ textarea {
 .sn-hold-allow { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 .sn-hold-neutral { background: #f1f5f9; color: #64748b; }
 
-/* 하단 핵심 확인 사항 앵커 박스 */
-.sn-anchor-box {
-  margin-top: 18px;
-  padding: 14px 16px;
-  background: #fdf2f4;
-  border: 1px solid #efc9d0;
-  border-top: 2.5px solid #9e2a3b;
-  border-radius: 10px;
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.sn-anchor-title {
-  font-family: var(--font-display);
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #9e2a3b;
-  margin-bottom: 8px;
-}
-
-.sn-anchor-list {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  color: #1f2937;
-  font-size: 13px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+@media (max-width: 640px) {
+  .sn-block {
+    padding-left: 6px;
+  }
+  .sn-block-body,
+  .sn-mech-list,
+  .sn-table-wrap,
+  .sn-deriv-list,
+  .sn-statute-list,
+  .sn-case-list {
+    padding-left: 8px;
+  }
+  .sn-eq-box,
+  .sn-mistake-box {
+    margin-left: 8px;
+    max-width: calc(100% - 8px);
+  }
+  .sn-mistake-box .sn-mech-list {
+    padding-left: 0;
+  }
 }
 
 /* 반응형 사이드 레일 (PC >= 1024px 우측 고정 / 모바일 인라인 접이식 details) */
@@ -3991,8 +4142,9 @@ textarea {
 }
 
 .sn-side-card-title {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   font-size: 12.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: #9e2a3b;
   margin-bottom: 6px;
 }
@@ -4025,6 +4177,7 @@ textarea {
 }
 
 .sn-prereq-link {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   width: 100%;
   text-align: left;
   border: 1px solid #ece2e4;
@@ -4053,6 +4206,8 @@ textarea {
 }
 
 .sn-memo-input {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 300;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -4061,7 +4216,7 @@ textarea {
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.75;
   color: #1f2937;
   background: #ffffff;
   resize: vertical;
@@ -4700,6 +4855,8 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding-left: 14px;
+  box-sizing: border-box;
   min-width: 0;
 }
 
@@ -4746,6 +4903,8 @@ textarea {
 }
 
 .sn-deriv-title {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
+  font-weight: 700;
   flex: 1;
   min-width: 0;
   word-break: keep-all;
@@ -4769,8 +4928,10 @@ textarea {
 }
 
 .sn-deriv-step {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
   font-size: 13.5px;
-  line-height: 1.65;
+  font-weight: 300;
+  line-height: 1.75;
   color: #1f2937;
   max-width: 100%;
   overflow-x: auto;
@@ -4780,17 +4941,21 @@ textarea {
 }
 
 .sn-deriv-note {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 300;
   margin-top: 4px;
   padding: 8px 10px;
   border-radius: 8px;
   background: #fdf2f4;
   border: 1px solid #efc9d0;
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.75;
   color: #1f2937;
 }
 
-.sn-deriv-note strong {
+.sn-doc-wrap .sn-deriv-note strong {
+  font-family: "KoPubWorldBatang", "Noto Serif KR", Georgia, serif;
+  font-weight: 700;
   color: #9e2a3b;
 }
 
@@ -4818,6 +4983,7 @@ textarea {
 }
 
 .sn-exam-badge {
+  font-family: "Paperlogy", "Pretendard", sans-serif;
   border: 1px solid transparent;
   border-radius: 999px;
   padding: 3px 9px;

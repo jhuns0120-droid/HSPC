@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.3.0";
+  const APP_VERSION = "v10.3.1";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
