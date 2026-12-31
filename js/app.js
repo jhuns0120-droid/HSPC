@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.3.1";
+  const APP_VERSION = "v10.3.2";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -1887,6 +1887,7 @@
         scopeLabel: `${mKey.slice(0, 4)}년 ${parseInt(mKey.slice(5), 10)}월`,
         periodKey: mKey,
         weekCount: isList.length,
+        closedWeekCount: monthClosed.length || isList.length,
         isClosed: curMeta.monthKey !== mKey && monthClosed.length > 0,
         incomeStatement: mergedIs,
         metrics: Object.assign({}, curWeekFin.metrics, {
@@ -1913,6 +1914,7 @@
         scopeLabel: `${qYear}년 ${qTag}`,
         periodKey: `${qYear}-${qTag}`,
         weekCount: isList.length,
+        closedWeekCount: qClosed.length || isList.length,
         isClosed: !includeCur && qClosed.length > 0,
         incomeStatement: mergedIs,
         metrics: Object.assign({}, curWeekFin.metrics, {
@@ -1933,6 +1935,7 @@
         scopeLabel: `${yr}년`,
         periodKey: String(yr),
         weekCount: isList.length,
+        closedWeekCount: yClosed.length || isList.length,
         isClosed: !includeCur && yClosed.length > 0,
         incomeStatement: mergedIs,
         metrics: Object.assign({}, curWeekFin.metrics, {
@@ -4969,7 +4972,7 @@
           : `WEEK:${targetMeta.weekCode}`;
     const repFin = computeScopedFinancials(repScopeKey);
     const inbodyInfo = getLatestInbodySummary();
-    const consensus = Templates.computeConsensusData(rec.market.close, repFin, appState.weeklyGuidance, periodType, inbodyInfo, histSorted, appState.company);
+    const consensus = Templates.computeConsensusData(rec.market.close, repFin, appState.weeklyGuidance, periodType, inbodyInfo, histSorted, appState.company, appState.consensusHistory);
     const linkedPanel = $("rep-linked-panel");
 
     const marketSummaryBar = `
@@ -6050,7 +6053,7 @@
       const scopeFin = computeScopedFinancials(repScopeKey);
       const latest = getLatestRecord();
       const inbodyInfo = getLatestInbodySummary();
-      const consensus = Templates.computeConsensusData(latest.market.close, scopeFin, appState.weeklyGuidance, periodType, inbodyInfo, appState.weeklyEarningsHistory, appState.company);
+      const consensus = Templates.computeConsensusData(latest.market.close, scopeFin, appState.weeklyGuidance, periodType, inbodyInfo, appState.weeklyEarningsHistory, appState.company, appState.consensusHistory);
 
       // 공시 구분별 가이던스 덮어쓰기 직전에 당기 가이던스 스냅샷 보존 (뉴스 오비교 방지)
       const currentWeekGuidance = JSON.parse(JSON.stringify(appState.weeklyGuidance));

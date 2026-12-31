@@ -684,6 +684,99 @@ window.HSPC.NewsEngine = (function () {
       }
     }
 
+    // 1-A) 월간·분기·연간 D-1 컨센서스 프리뷰 (월말·분기말·연말 하루 전 자동 발행 + 2026-12-30 소급 1회 반영)
+    const publishMacroConsensusPreviews = (previewDate) => {
+      if (!previewDate || !window.HSPC.Templates || !window.HSPC.WeekUtils) return;
+      const baseD = new Date(`${previewDate}T09:00:00`);
+      if (Number.isNaN(baseD.getTime())) return;
+      const targetD = new Date(baseD.getTime());
+      targetD.setDate(targetD.getDate() + 1);
+      const nextAfterTarget = new Date(targetD.getTime());
+      nextAfterTarget.setDate(nextAfterTarget.getDate() + 1);
+      if (nextAfterTarget.getDate() !== 1) return;
+
+      const yr = targetD.getFullYear();
+      const mNum = targetD.getMonth() + 1;
+      const mm = String(mNum).padStart(2, "0");
+      const mKey = `${yr}-${mm}`;
+      const qNum = Math.ceil(mNum / 3);
+      const qTag = `${qNum}Q`;
+      const isQuarterEnd = (mNum % 3 === 0);
+      const isYearEnd = (mNum === 12);
+
+      const recsAsOf = recs.filter((r) => r && r.market && String(r.date || "") <= previewDate);
+      const closeAsOf = recsAsOf.length ? Number(recsAsOf[recsAsOf.length - 1].market.close || 17500) : 17500;
+      const histAll = Array.isArray(state.weeklyEarningsHistory) ? state.weeklyEarningsHistory : [];
+      const histAsOf = histAll.filter((w) => w && w.incomeStatement && String(w.closedAt || "") <= previewDate);
+      const lastHist = histAsOf.length ? histAsOf[histAsOf.length - 1] : null;
+      const shares = Math.max(1, Number(state.company?.sharesOutstanding || 813778));
+      const lastNet = lastHist && lastHist.incomeStatement ? Number(lastHist.incomeStatement.netIncome || 0) : 0;
+      const dynEps = lastNet ? Math.round(((lastNet / 7) * 365) / shares) : 8500;
+      const dynPer = dynEps > 0 ? Number((closeAsOf / dynEps).toFixed(2)) : 2.0;
+      const equity = Math.max(1, Number(state.company?.equityBookValue || 14572827094));
+      const dynRoe = lastNet ? Number(((((lastNet / 7) * 365) / equity) * 100).toFixed(1)) : 35;
+
+      const emitMacroPreview = (periodType, key, periodKey, label, closedWeeks, riskNote) => {
+        const existingIdx = state.news.findIndex((n) => n && n.eventKey === key);
+        if (existingIdx >= 0 && state.news[existingIdx].schemaVer === "v10.3.2") return;
+        const baseFin = {
+          periodKey,
+          weekCount: Math.max(1, closedWeeks),
+          closedWeekCount: Math.max(1, closedWeeks),
+          incomeStatement: { revenue: 0, operatingProfit: 0, netIncome: 0 },
+          metrics: { eps: dynEps, per: dynPer, roe: dynRoe }
+        };
+        const cons = window.HSPC.Templates.computeConsensusData(
+          closeAsOf,
+          baseFin,
+          state.weeklyGuidance,
+          periodType,
+          null,
+          histAsOf,
+          state.company,
+          state.consensusHistory
+        );
+        const article = {
+          eventKey: key,
+          schemaVer: "v10.3.2",
+          date: previewDate,
+          category: "consensus",
+          outlet: "여의도 리서치",
+          impact: "neutral",
+          headline: `[D-1 ${periodType} 프리뷰] ${label} 예상 매출 ${fmtEok(cons.estRev)} · 순이익 ${fmtEok(cons.estNet)}`,
+          summary: `목표주가 ${cons.targetPrice.toLocaleString()}원 유지 (${previewDate} 종가 ${closeAsOf.toLocaleString()}원 기준 · 영업이익 ${fmtEok(cons.estOp)}). ${cons.basisLabel}으로 독립 산출된 추정치입니다.`,
+          strengths: [`${label} 가이던스·직전 확정 추세 기반 독립 컨센서스 제시`],
+          weaknesses: [riskNote]
+        };
+        if (existingIdx >= 0) {
+          state.news[existingIdx] = Object.assign({}, state.news[existingIdx], article);
+        } else {
+          pushArticle(state, article);
+        }
+      };
+
+      const mClosedCnt = histAsOf.filter((w) => String(w.closedAt || "").startsWith(mKey)).length;
+      emitMacroPreview("월간", `cons-m-${mKey}`, mKey, `${yr}년 ${mNum}월`, mClosedCnt || 4, "월말 확정 실적발표 시 컨센서스 괴리 변동성 유의");
+
+      if (isQuarterEnd) {
+        const qClosedCnt = histAsOf.filter((w) => {
+          const wm = window.HSPC.WeekUtils.getWeekMetaForDate(w.closedAt);
+          return wm.year === yr && wm.quarterKey === qTag;
+        }).length;
+        emitMacroPreview("분기", `cons-q-${yr}-${qTag}`, `${yr}-${qTag}`, `${yr}년 ${qTag}`, qClosedCnt || 13, "분기 결산 확정치 공시 시 밸류에이션 리레이팅 변동성 유의");
+      }
+
+      if (isYearEnd) {
+        const yClosedCnt = histAsOf.filter((w) => String(w.closedAt || "").startsWith(String(yr))).length;
+        emitMacroPreview("연간", `cons-y-${yr}`, String(yr), `FY${yr}`, yClosedCnt || 52, "연간 결산 확정치 및 차기 연도 가이던스에 따른 멀티플 재평가 유의");
+      }
+    };
+
+    publishMacroConsensusPreviews(todayStr);
+    if (todayStr >= "2026-12-30") {
+      publishMacroConsensusPreviews("2026-12-30");
+    }
+
     // 1-B) 일요일 D-1 인바디 컨센서스 프리뷰 (월요일 인바디 공시 전 주 1회)
     if (dow === 0 && window.HSPC.WeekUtils && typeof window.HSPC.computeInbodyForecast === "function") {
       const meta = window.HSPC.WeekUtils.getWeekMetaForDate(todayStr);

@@ -75,7 +75,7 @@ window.HSPC.Templates = (function () {
    * D-1 증권가 컨센서스 수치 계산 (가이던스 기대치 65% + 최근 확정 추세 35% 독립 산출)
    * 기존의 확정치×1.04 순환 참조(영구 어닝 쇼크) 버그 완전 제거
    */
-  function computeConsensusData(latestClose, scopeFin, weeklyGuidance, periodType = "주간", inbodyInfo = null, weeklyHistory = [], company = null) {
+  function computeConsensusData(latestClose, scopeFin, weeklyGuidance, periodType = "주간", inbodyInfo = null, weeklyHistory = [], company = null, consensusHistory = null) {
     const is = scopeFin.incomeStatement;
     const m = scopeFin.metrics;
     const C = window.HSPC.CONSTANTS;
@@ -108,21 +108,43 @@ window.HSPC.Templates = (function () {
       ? recent4.reduce((s, w) => s + Number(w.incomeStatement[k] || 0), 0) / recent4.length
       : fallback;
 
-    const wkRev = Math.round(gdRev * 0.65 + avgHist("revenue", gdRev) * 0.35);
-    const wkOp = Math.round(gdOp * 0.65 + avgHist("operatingProfit", gdOp) * 0.35);
-    const wkNet = Math.round(gdNet * 0.65 + avgHist("netIncome", gdNet) * 0.35);
+    const isMacroPeriod = (periodType === "월간" || periodType === "분기" || periodType === "연간");
+    const defaultMult = periodType === "월간" ? 4 : periodType === "분기" ? 13 : 52;
+    const rawWeeks = Number(scopeFin.closedWeekCount || scopeFin.weekCount || defaultMult);
+    const mult = isMacroPeriod ? Math.max(1, rawWeeks) : 1;
 
-    const mult = (periodType === "월간" || periodType === "분기" || periodType === "연간")
-      ? Math.max(1, Number(scopeFin.weekCount || (periodType === "월간" ? 4 : periodType === "분기" ? 13 : 52)))
-      : 1;
-    const estRev = Math.round(wkRev * mult);
-    const estOp = Math.round(wkOp * mult);
-    const estNet = Math.round(wkNet * mult);
+    const pKey = scopeFin.periodKey ? String(scopeFin.periodKey) : "";
+    const chPrefix = periodType === "월간" ? "M" : periodType === "분기" ? "Q" : periodType === "연간" ? "Y" : "W";
+    const snap = (consensusHistory && pKey) ? consensusHistory[`${chPrefix}:${pKey}`] : null;
+    const useSnap = Boolean(
+      isMacroPeriod && snap &&
+      Number.isFinite(Number(snap.revenue)) &&
+      Number.isFinite(Number(snap.operatingProfit)) &&
+      Number.isFinite(Number(snap.netIncome))
+    );
+
+    const gdPeriodRev = useSnap ? Number(snap.revenue) : Math.round(gdRev * mult);
+    const gdPeriodOp = useSnap ? Number(snap.operatingProfit) : Math.round(gdOp * mult);
+    const gdPeriodNet = useSnap ? Number(snap.netIncome) : Math.round(gdNet * mult);
+
+    const histPeriodRev = Math.round(avgHist("revenue", gdRev) * mult);
+    const histPeriodOp = Math.round(avgHist("operatingProfit", gdOp) * mult);
+    const histPeriodNet = Math.round(avgHist("netIncome", gdNet) * mult);
+
+    const estRev = Math.round(gdPeriodRev * 0.65 + histPeriodRev * 0.35);
+    const estOp = Math.round(gdPeriodOp * 0.65 + histPeriodOp * 0.35);
+    const estNet = Math.round(gdPeriodNet * 0.65 + histPeriodNet * 0.35);
+
+    const wkNet = Math.round(estNet / mult);
     // 정보 비대칭 원칙: 미공시 당기순이익(is.netIncome) 참조 완전 제거 — 공개 가이던스 대비 최근 확정 추세만으로 독립 목표주가 산출
     const histAvgNet = avgHist("netIncome", wkNet);
     const growthRatio = histAvgNet !== 0 ? (wkNet - histAvgNet) / Math.abs(histAvgNet) : 0;
     const targetMult = Math.max(1.04, Math.min(1.22, 1.10 + growthRatio * 0.08));
     const targetPrice = Math.round((latestClose * targetMult) / 10) * 10;
+
+    const basisLabel = recent4.length
+      ? `${useSnap ? "공식 가이던스" : "가이던스"} 65% · 최근 ${recent4.length}주 확정 평균 35%${isMacroPeriod ? ` (${mult}주)` : ""}`
+      : (useSnap ? "공식 가이던스 기반 추정" : "가이던스 기반 독립 추정");
 
     return {
       periodType,
@@ -134,7 +156,7 @@ window.HSPC.Templates = (function () {
       per: m.per,
       roe: m.roe,
       inbodyInfo,
-      basisLabel: recent4.length ? `가이던스 65% · 최근 ${recent4.length}주 확정 평균 35%` : "가이던스 기반 독립 추정"
+      basisLabel
     };
   }
 
