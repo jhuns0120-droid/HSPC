@@ -1958,6 +1958,15 @@ window.HSPC.StudyController = (function () {
       `;
       Renderer.bindInteractions($("study-subnote-mount"), {
         onExamBadgeClick: (examId) => {
+          if (linked.kind === "const") {
+            const found = (linked.items || []).find((x) => x.id === examId);
+            if (found) {
+              startConstDbSession([found], `${session.unit.title} · [${found.id}]`, state, session.unit);
+            } else if (linked.items.length) {
+              startConstDbSession(linked.items.slice(0, 10), `${session.unit.title} · 5급 기출`, state, session.unit);
+            }
+            return;
+          }
           const pool = linked.verified && linked.verified.length ? linked.verified : linked.items;
           const found = pool.find((x) => x.id === examId);
           if (found) {
@@ -1965,6 +1974,9 @@ window.HSPC.StudyController = (function () {
           } else if (pool.length) {
             startVerifiedDynExamSession(pool.slice(0, 10), `${session.unit.title} · 검수 기출 실전`, state, session.unit);
           }
+        },
+        onUnitLinkClick: (uid) => {
+          if (uid) startUnitSession(uid, state, "study");
         }
       });
 
@@ -2309,7 +2321,7 @@ window.HSPC.StudyController = (function () {
         </div>
       </div>
       <div class="pt-kpi-bar" style="height:8px;margin:10px 0 14px;"><div class="pt-kpi-fill" style="width:${pct}%;background:var(--trust-emerald);"></div></div>
-      ${session.showNotesDrawer && parentUnit && Renderer ? `<div id="study-drawer-subnote" style="max-height:380px;overflow-y:auto;margin-bottom:14px;">${Renderer.renderSubnoteHtml(parentUnit, { clozeMode: false, highlightRef: cur.noteRef || "" })}</div>` : ""}
+      ${session.showNotesDrawer && parentUnit && Renderer ? `<div id="study-drawer-subnote" style="max-height:380px;overflow-y:auto;margin-bottom:14px;">${Renderer.renderSubnoteHtml(parentUnit, { clozeMode: false, highlightRef: cur.noteRef || "", compact: true })}</div>` : ""}
       <div class="study-question-text study-q-stem" style="white-space:pre-line;">${cur.q}</div>
       ${inputHtml}
       ${feedbackHtml}
