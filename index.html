@@ -26,7 +26,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
             </span>
             <div class="brand-title">HSPC</div>
-            <span class="brand-version" id="app-version-badge">v10.3.2</span>
+            <span class="brand-version" id="app-version-badge">v10.3.3</span>
           </div>
         </div>
         <nav class="nav-list" id="main-nav">
@@ -644,7 +644,25 @@
             <div class="tf-pills" id="news-filter-tabs"></div>
             <div class="btn-row">
               <span class="page-subtitle tabular" id="news-unread-label"></span>
+              <button type="button" class="btn btn-sm" id="btn-news-compose-toggle">+ 결산 리서치</button>
               <button type="button" class="btn btn-sm" id="btn-news-mark-all">모두 읽음</button>
+            </div>
+          </div>
+          <div id="news-compose-panel" style="display:none;padding:12px 0 16px;border-bottom:1px solid var(--border);margin-bottom:12px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:8px;">
+              <input type="text" id="news-res-headline" placeholder="제목 (비워두면 본문 첫 줄 자동 추출)" style="grid-column:1 / -1;" />
+              <input type="text" id="news-res-outlet" placeholder="발행처 (기본: 여의도 리서치)" />
+              <input type="date" id="news-res-date" aria-label="기준일" />
+              <select id="news-res-impact" aria-label="영향도">
+                <option value="neutral">중립</option>
+                <option value="bull">호재 ▲</option>
+                <option value="bear">악재 ▼</option>
+              </select>
+            </div>
+            <textarea id="news-res-body" rows="6" placeholder="결산 심층 리포트 전문을 그대로 붙여넣으세요. (## 제목, 발행처/기준일/핵심 지표, ①~④ 4단 구성 자동 파싱)" style="width:100%;box-sizing:border-box;resize:vertical;"></textarea>
+            <div class="btn-row" style="justify-content:flex-end;margin-top:8px;">
+              <button type="button" class="btn btn-sm" id="btn-news-compose-cancel">닫기</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-news-compose-save">리서치 발행</button>
             </div>
           </div>
           <div class="news-list-stack" id="news-list-mount"></div>
@@ -1436,7 +1454,7 @@
   <script src="js/cloudSync.js?v=10.3.1"></script>
   <script src="js/perfCharts.js?v=10.3.1"></script>
   <script src="js/financeBoard.js?v=10.3.1"></script>
-  <script src="js/newsEngine.js?v=10.3.2"></script>
+  <script src="js/newsEngine.js?v=10.3.3"></script>
   <script src="js/geminiLauncher.js?v=10.3.1"></script>
 
   <!-- Layer 3: 도메인 기능 모듈 -->
@@ -1448,7 +1466,7 @@
   <script src="js/workout.js?v=10.3.1"></script>
 
   <!-- Layer 4: 코어 부트스트랩 -->
-  <script src="js/app.js?v=10.3.2"></script>
+  <script src="js/app.js?v=10.3.3"></script>
 
   <!-- Layer 5: 자동 검증 스위트 (비차단) -->
   <script src="js/smokeTests.js?v=10.3.1"></script>

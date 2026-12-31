@@ -2,7 +2,7 @@
  * HSPC Terminal Controller (Sync Server + Study Timer + Pan/Zoom Charts + Auto Sensitivity)
  */
 (function () {
-  const APP_VERSION = "v10.3.2";
+  const APP_VERSION = "v10.3.3";
   const Store = window.HSPC.StateStore;
   const {
     FIN_DASH_CACHE_KEY,
@@ -1390,6 +1390,15 @@
         expandedNewsId = expandedNewsId === id ? null : id;
         updateNewsNavBadge();
         renderNewsView();
+      },
+      onDeleteArticle: (id) => {
+        if (!NewsEngine || !NewsEngine.deleteArticle) return;
+        if (NewsEngine.deleteArticle(appState, id)) {
+          if (expandedNewsId === id) expandedNewsId = null;
+          saveState("news");
+          updateNewsNavBadge();
+          renderNewsView();
+        }
       }
     });
     updateNewsNavBadge();
@@ -5299,6 +5308,52 @@
         saveState("news");
         renderNewsView();
       });
+    }
+    if ($("btn-news-compose-toggle") && $("news-compose-panel")) {
+      const panel = $("news-compose-panel");
+      const togglePanel = (show) => {
+        panel.style.display = show ? "block" : "none";
+        if (show && $("news-res-date") && !$("news-res-date").value) {
+          $("news-res-date").value = window.HSPC.getTodayLocalStr();
+        }
+      };
+      $("btn-news-compose-toggle").addEventListener("click", () => {
+        togglePanel(panel.style.display === "none");
+      });
+      if ($("btn-news-compose-cancel")) {
+        $("btn-news-compose-cancel").addEventListener("click", () => togglePanel(false));
+      }
+      if ($("btn-news-compose-save")) {
+        $("btn-news-compose-save").addEventListener("click", () => {
+          if (!NewsEngine || !NewsEngine.publishResearchReport) return;
+          const rawBody = ($("news-res-body")?.value || "").trim();
+          const headline = ($("news-res-headline")?.value || "").trim();
+          if (!rawBody && !headline) {
+            showToast("리포트 제목 또는 본문을 입력해 주세요.");
+            return;
+          }
+          const created = NewsEngine.publishResearchReport(appState, {
+            headline,
+            outlet: ($("news-res-outlet")?.value || "").trim(),
+            date: ($("news-res-date")?.value || "").trim(),
+            impact: $("news-res-impact")?.value || "neutral",
+            rawBody
+          });
+          if (!created) {
+            showToast("리포트 형식을 확인해 주세요.");
+            return;
+          }
+          if ($("news-res-headline")) $("news-res-headline").value = "";
+          if ($("news-res-outlet")) $("news-res-outlet").value = "";
+          if ($("news-res-body")) $("news-res-body").value = "";
+          togglePanel(false);
+          newsFilter = "research";
+          expandedNewsId = created.id;
+          saveState("news");
+          renderNewsView();
+          showToast("결산 리서치가 뉴스에 발행되었습니다.");
+        });
+      }
     }
 
     document.querySelectorAll(".nav-item").forEach((btn) => {
