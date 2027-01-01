@@ -15,6 +15,7 @@ window.HSPC = window.HSPC || {};
   const PLAN_V13_VERSION = 13;
   const PLAN_V14_VERSION = 14;
   const PLAN_V15_VERSION = 15;
+  const PLAN_V16_VERSION = 16;
   const W53_CONTAMINATION_IDS = Object.freeze(["w2653-r2a1", "w2653-pre"]);
   const W53_PRE_CUTOFF_DAYS = Object.freeze(["일", "월", "화", "수"]);
   const PLAN_V14_FORBIDDEN_RE = /\uD558\uD504 \uD480\uC774|3\uC601\uC5ED|\uBD84\uD560\uB9E4\uC218|311\uB9CC|354\uB9CC|\uAE08\uD1B5\uC704|\uACA9\uC8FC \uC778\uBC14\uB514|v10\.1|v10\.2|\uAC1C\uB150 \uC77D\uAE30|\uBC30\uC120 \uC810\uAC80|\uBC30\uC120 \uB9C8\uAC10|Code Freeze/i;
@@ -1097,7 +1098,7 @@ window.HSPC = window.HSPC || {};
       });
     }
 
-    p27.planMasterVersion = PLAN_V15_VERSION;
+    p27.planMasterVersion = PLAN_V16_VERSION;
     p27.seedMasterVersion = (window.HSPC && window.HSPC.PLAN_MASTER_VERSION) || 13;
     p27.freezeCutoff = PLAN_FREEZE_CUTOFF;
     ensurePlanFreezeLayer(p27);
@@ -1389,7 +1390,7 @@ window.HSPC = window.HSPC || {};
     parsed.plans = parsed.plans || {};
     if (!parsed.plans["2027"] && seed.plans && seed.plans["2027"]) {
       parsed.plans["2027"] = seed.plans["2027"];
-      parsed.plans["2027"].planMasterVersion = PLAN_V15_VERSION;
+      parsed.plans["2027"].planMasterVersion = PLAN_V16_VERSION;
       parsed.plans["2027"].seedMasterVersion = (window.HSPC && window.HSPC.PLAN_MASTER_VERSION) || 13;
       ensurePlanFreezeLayer(parsed.plans["2027"]);
       parsed.migrations.v20261219_planMasterV7 = true;
@@ -1399,9 +1400,10 @@ window.HSPC = window.HSPC || {};
       parsed.migrations.v20261231_planMasterV13 = true;
       parsed.migrations.v20261231_planMasterV14 = true;
       parsed.migrations.v20261231_planMasterV15 = true;
+      parsed.migrations.v20270101_planMasterV16 = true;
     } else if (parsed.plans["2027"]) {
       const p27 = parsed.plans["2027"];
-      if ((Number(p27.planMasterVersion) || 0) < PLAN_V15_VERSION || !parsed.migrations.v20261231_planMasterV15) {
+      if ((Number(p27.planMasterVersion) || 0) < PLAN_V16_VERSION || !parsed.migrations.v20270101_planMasterV16) {
         migratePlanMasterV15(p27);
         parsed.migrations.v20261219_planMasterV7 = true;
         parsed.migrations.v20261226_planMasterV10 = true;
@@ -1410,6 +1412,7 @@ window.HSPC = window.HSPC || {};
         parsed.migrations.v20261231_planMasterV13 = true;
         parsed.migrations.v20261231_planMasterV14 = true;
         parsed.migrations.v20261231_planMasterV15 = true;
+        parsed.migrations.v20270101_planMasterV16 = true;
       } else {
         p27.cascade = p27.cascade || { quarters: { Q1: [], Q2: [], Q3: [], Q4: [] }, months: {}, weeks: {} };
       }
@@ -1864,11 +1867,12 @@ window.HSPC = window.HSPC || {};
           const needsV13Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV13) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V13_VERSION;
           const needsV14Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV14) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V14_VERSION;
           const needsV15Persist = !(parsed.migrations && parsed.migrations.v20261231_planMasterV15) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V15_VERSION;
+          const needsV16Persist = !(parsed.migrations && parsed.migrations.v20270101_planMasterV16) || Number(parsed.plans?.["2027"]?.planMasterVersion || 0) < PLAN_V16_VERSION;
           if (needsV10Persist && !localStorage.getItem(BACKUP_PRE_V10_KEY)) {
             try { localStorage.setItem(BACKUP_PRE_V10_KEY, raw); } catch (_) {}
           }
           const normalized = normalizeState(parsed);
-          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist || needsV13Persist || needsV14Persist || needsV15Persist) {
+          if (migratedFrom || needsV95Persist || needsV951Persist || needsV10Persist || needsV12Persist || needsV13Persist || needsV14Persist || needsV15Persist || needsV16Persist) {
             safeStorageSet(STORAGE_KEY, JSON.stringify(normalized), () => pruneStateJson(normalized));
           }
           return normalized;

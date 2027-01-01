@@ -599,6 +599,292 @@ window.HSPC.StudyController = (function () {
     return activePsatDrillTag;
   }
 
+  // v10.3.4: PSAT 오답로그(.xlsx / .csv) 브라우저 내장 원클릭 파서 (외부 CDN 없음 · 오프라인 PWA 지원)
+  const PSAT_SUBJ_MAP = {
+    "5L": { code: "5L", area: "언어논리" },
+    "언어논리": { code: "5L", area: "언어논리" },
+    "언어": { code: "5L", area: "언어논리" },
+    "언": { code: "5L", area: "언어논리" },
+    "5D": { code: "5D", area: "자료해석" },
+    "자료해석": { code: "5D", area: "자료해석" },
+    "자료": { code: "5D", area: "자료해석" },
+    "자": { code: "5D", area: "자료해석" },
+    "5S": { code: "5S", area: "상황판단" },
+    "상황판단": { code: "5S", area: "상황판단" },
+    "상황": { code: "5S", area: "상황판단" },
+    "상": { code: "5S", area: "상황판단" }
+  };
+
+  function normalizePsatSubj(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    const upper = s.toUpperCase();
+    if (PSAT_SUBJ_MAP[upper]) return PSAT_SUBJ_MAP[upper];
+    if (PSAT_SUBJ_MAP[s]) return PSAT_SUBJ_MAP[s];
+    if (upper.startsWith("5L") || s.includes("언어")) return PSAT_SUBJ_MAP["5L"];
+    if (upper.startsWith("5D") || s.includes("자료")) return PSAT_SUBJ_MAP["5D"];
+    if (upper.startsWith("5S") || s.includes("상황")) return PSAT_SUBJ_MAP["5S"];
+    return null;
+  }
+
+  function normalizePsatYear(raw) {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (!digits) return "";
+    return digits.length >= 4 ? digits.slice(-2) : digits.padStart(2, "0");
+  }
+
+  function excelSerialToIso(val) {
+    const s = String(val || "").trim();
+    if (!s) return "";
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(s)) {
+      const [y, m, d] = s.split("-");
+      return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    }
+    if (/^\d{4}[./]\d{1,2}[./]\d{1,2}$/.test(s)) {
+      const [y, m, d] = s.split(/[./]/);
+      return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    }
+    const n = Number(s);
+    if (Number.isFinite(n) && n > 30000 && n < 70000) {
+      const utcMs = Math.round((n - 25569) * 86400 * 1000);
+      const dt = new Date(utcMs);
+      const y = dt.getUTCFullYear();
+      const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(dt.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+    return "";
+  }
+
+  async function unzipXlsxEntries(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const dv = new DataView(buffer);
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("유효한 .xlsx(ZIP) 형식이 아닙니다.");
+    const cdSize = dv.getUint32(eocd + 12, true);
+    const cdOffset = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder("utf-8");
+    const entries = new Map();
+    let ptr = cdOffset;
+    const end = cdOffset + cdSize;
+    while (ptr < end && dv.getUint32(ptr, true) === 0x02014b50) {
+      const method = dv.getUint16(ptr + 10, true);
+      const compSize = dv.getUint32(ptr + 20, true);
+      const nameLen = dv.getUint16(ptr + 28, true);
+      const extraLen = dv.getUint16(ptr + 30, true);
+      const commentLen = dv.getUint16(ptr + 32, true);
+      const localOffset = dv.getUint32(ptr + 42, true);
+      const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+      ptr += 46 + nameLen + extraLen + commentLen;
+      if (!name.endsWith(".xml") && !name.endsWith(".rels")) continue;
+      const lNameLen = dv.getUint16(localOffset + 26, true);
+      const lExtraLen = dv.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+      const slice = bytes.subarray(dataStart, dataStart + compSize);
+      if (method === 0) {
+        entries.set(name, dec.decode(slice));
+      } else if (method === 8) {
+        if (typeof DecompressionStream !== "function") {
+          throw new Error("현재 브라우저는 내장 .xlsx 압축 해제를 지원하지 않습니다. CSV로 저장해 가져오세요.");
+        }
+        const ds = new DecompressionStream("deflate-raw");
+        const stream = new Blob([slice]).stream().pipeThrough(ds);
+        const text = await new Response(stream).text();
+        entries.set(name, text);
+      }
+    }
+    return entries;
+  }
+
+  function colLettersToIdx(ref) {
+    const m = /^([A-Z]+)/i.exec(String(ref || ""));
+    if (!m) return 0;
+    let idx = 0;
+    const s = m[1].toUpperCase();
+    for (let i = 0; i < s.length; i++) idx = idx * 26 + (s.charCodeAt(i) - 64);
+    return idx - 1;
+  }
+
+  function parseSheetXmlRows(xmlText, sharedStrings) {
+    const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+    const rows = [];
+    const rowEls = doc.getElementsByTagName("row");
+    for (let i = 0; i < rowEls.length; i++) {
+      const cells = rowEls[i].getElementsByTagName("c");
+      const arr = [];
+      for (let j = 0; j < cells.length; j++) {
+        const c = cells[j];
+        const colIdx = colLettersToIdx(c.getAttribute("r"));
+        const t = c.getAttribute("t") || "";
+        let val = "";
+        if (t === "s") {
+          const vEl = c.getElementsByTagName("v")[0];
+          const si = vEl ? Number(vEl.textContent) : -1;
+          val = (si >= 0 && si < sharedStrings.length) ? sharedStrings[si] : "";
+        } else if (t === "inlineStr") {
+          const tEls = c.getElementsByTagName("t");
+          for (let k = 0; k < tEls.length; k++) val += tEls[k].textContent || "";
+        } else {
+          const vEl = c.getElementsByTagName("v")[0];
+          val = vEl ? (vEl.textContent || "") : "";
+        }
+        arr[colIdx] = val.trim();
+      }
+      if (arr.some((x) => x)) rows.push(arr);
+    }
+    return rows;
+  }
+
+  function parseCsvRows(text) {
+    const rows = [];
+    const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/);
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const out = [];
+      let cur = "";
+      let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === "," && !inQ) {
+          out.push(cur.trim()); cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      if (out.some((x) => x)) rows.push(out);
+    }
+    return rows;
+  }
+
+  async function parsePsatWorkbookFile(file) {
+    const name = String(file?.name || "").toLowerCase();
+    if (name.endsWith(".csv") || name.endsWith(".tsv")) {
+      const text = await file.text();
+      return { summaryRows: parseCsvRows(text), wrongRows: [] };
+    }
+    const buf = await file.arrayBuffer();
+    const entries = await unzipXlsxEntries(buf);
+    const sharedStrings = [];
+    if (entries.has("xl/sharedStrings.xml")) {
+      const ssDoc = new DOMParser().parseFromString(entries.get("xl/sharedStrings.xml"), "application/xml");
+      const sis = ssDoc.getElementsByTagName("si");
+      for (let i = 0; i < sis.length; i++) {
+        const tEls = sis[i].getElementsByTagName("t");
+        let s = "";
+        for (let k = 0; k < tEls.length; k++) s += tEls[k].textContent || "";
+        sharedStrings.push(s);
+      }
+    }
+    const relMap = new Map();
+    if (entries.has("xl/_rels/workbook.xml.rels")) {
+      const relDoc = new DOMParser().parseFromString(entries.get("xl/_rels/workbook.xml.rels"), "application/xml");
+      const rels = relDoc.getElementsByTagName("Relationship");
+      for (let i = 0; i < rels.length; i++) {
+        const id = rels[i].getAttribute("Id");
+        let target = rels[i].getAttribute("Target") || "";
+        target = target.replace(/^\/+/, "");
+        if (!target.startsWith("xl/")) target = `xl/${target}`;
+        relMap.set(id, target);
+      }
+    }
+    const sheetsByName = new Map();
+    if (entries.has("xl/workbook.xml")) {
+      const wbDoc = new DOMParser().parseFromString(entries.get("xl/workbook.xml"), "application/xml");
+      const sheets = wbDoc.getElementsByTagName("sheet");
+      for (let i = 0; i < sheets.length; i++) {
+        const sName = sheets[i].getAttribute("name") || "";
+        const rId = sheets[i].getAttribute("r:id") || sheets[i].getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || "";
+        const path = relMap.get(rId) || `xl/worksheets/sheet${i + 1}.xml`;
+        if (entries.has(path)) {
+          sheetsByName.set(sName, parseSheetXmlRows(entries.get(path), sharedStrings));
+        }
+      }
+    }
+    const summaryRows = sheetsByName.get("회차요약") || Array.from(sheetsByName.values())[0] || [];
+    const wrongRows = sheetsByName.get("오답목록") || Array.from(sheetsByName.values())[1] || [];
+    return { summaryRows, wrongRows };
+  }
+
+  function extractPsatImportRecords(summaryRows, wrongRows, today) {
+    const validTagSet = new Set((window.HSPC.PSAT_WRONG_TAGS || []).map((t) => t.code));
+    // 1) 오답목록에서 (연도|과목코드)별 L1~S4 태그 빈도 집계
+    const tagFreqBySet = new Map();
+    let wHeaderIdx = wrongRows.findIndex((r) => r.some((c) => String(c || "").includes("문항코드")));
+    const wStart = wHeaderIdx >= 0 ? wHeaderIdx + 1 : 0;
+    for (let i = wStart; i < wrongRows.length; i++) {
+      const row = wrongRows[i];
+      const qCode = String(row[0] || "").trim().toUpperCase();
+      const tagRaw = String(row[1] || "").trim().toUpperCase();
+      if (!qCode || !validTagSet.has(tagRaw)) continue;
+      const m = /^(\d{2,4})\s*[-_ ]\s*(5L|5D|5S|언|자|상)/i.exec(qCode);
+      if (!m) continue;
+      const yy = normalizePsatYear(m[1]);
+      const subj = normalizePsatSubj(m[2]);
+      if (!yy || !subj) continue;
+      const key = `${yy}|${subj.code}`;
+      if (!tagFreqBySet.has(key)) tagFreqBySet.set(key, new Map());
+      const fm = tagFreqBySet.get(key);
+      fm.set(tagRaw, (fm.get(tagRaw) || 0) + 1);
+    }
+
+    // 2) 회차요약 파싱
+    const records = [];
+    let sHeaderIdx = summaryRows.findIndex((r) => r.some((c) => String(c || "").includes("원점수")) && r.some((c) => String(c || "").includes("과목")));
+    const headerRow = sHeaderIdx >= 0 ? summaryRows[sHeaderIdx] : [];
+    const colDate = Math.max(0, headerRow.findIndex((c) => String(c || "").includes("날짜")));
+    const colYear = headerRow.findIndex((c) => String(c || "").includes("연도"));
+    const colSubj = headerRow.findIndex((c) => String(c || "").includes("과목"));
+    const colScore = headerRow.findIndex((c) => String(c || "").includes("원점수"));
+    const colMin = headerRow.findIndex((c) => String(c || "").includes("소요"));
+    const colRepTag = headerRow.findIndex((c) => String(c || "").includes("태그"));
+    const colMemo = headerRow.findIndex((c) => String(c || "").includes("총평") || String(c || "").includes("메모"));
+
+    const sStart = sHeaderIdx >= 0 ? sHeaderIdx + 1 : 0;
+    for (let i = sStart; i < summaryRows.length; i++) {
+      const row = summaryRows[i];
+      const subj = normalizePsatSubj(row[colSubj >= 0 ? colSubj : 2]);
+      const scoreVal = Number(row[colScore >= 0 ? colScore : 3]);
+      if (!subj || !Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 100) continue;
+      const dateIso = excelSerialToIso(row[colDate]) || today;
+      const yy = normalizePsatYear(row[colYear >= 0 ? colYear : 1]);
+      const minutes = Math.max(1, Number(row[colMin >= 0 ? colMin : 4]) || 90);
+      const repTag = colRepTag >= 0 ? String(row[colRepTag] || "").trim().toUpperCase() : "";
+      const memo = colMemo >= 0 ? String(row[colMemo] || "").trim() : "";
+
+      const setKey = yy ? `${yy}|${subj.code}` : "";
+      const fm = setKey && tagFreqBySet.has(setKey) ? new Map(tagFreqBySet.get(setKey)) : new Map();
+      if (validTagSet.has(repTag)) fm.set(repTag, (fm.get(repTag) || 0) + 1);
+      const sortedTags = Array.from(fm.entries())
+        .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+        .map(([code]) => code);
+
+      const roundLabel = yy ? `${yy} ${subj.code} ${subj.area}` : `${dateIso} ${subj.code} ${subj.area}`;
+      const importId = `psat-xlsx-${dateIso}-${subj.code}-${yy || i}`;
+      records.push({
+        id: importId,
+        date: dateIso,
+        area: subj.area,
+        subject: subj.area,
+        subjectCode: subj.code,
+        round: roundLabel,
+        score: scoreVal,
+        minutes,
+        tag: sortedTags[0] || "",
+        wrongTags: sortedTags,
+        memo,
+        source: "xlsx"
+      });
+    }
+    return records;
+  }
+
   // v9.8: 1차 PSAT 경량 기록 트랙 (오프라인 90 : 앱 10 · R&D 실적 및 주간 계획 연동)
   function renderPsatPanel(state, grid) {
     const st = ensureStudyState(state);
@@ -693,22 +979,22 @@ window.HSPC.StudyController = (function () {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
           <div class="study-sec-heading" style="font-size:14px;margin:0;">원터치 오프라인 실전 기록</div>
           <div class="btn-row">
-            <button type="button" class="btn btn-sm btn-energy" data-offline-preset="psat90">PSAT 90분</button>
+            <button type="button" class="btn btn-sm btn-energy" id="btn-psat-xlsx-import">엑셀 가져오기 (.xlsx)</button>
+            <input type="file" id="psat-xlsx-file-in" accept=".xlsx,.csv,.tsv" style="display:none;" />
+            <button type="button" class="btn btn-sm" data-offline-preset="psat90">PSAT 90분</button>
             <button type="button" class="btn btn-sm btn-primary" data-offline-preset="met120">2차 백지 120분</button>
-            <button type="button" class="btn btn-sm" data-offline-preset="synoptic5">Synoptic_5</button>
             <button type="button" class="btn btn-sm" data-offline-preset="const25">헌법 25분</button>
           </div>
         </div>
         <div class="study-psat-form-row">
           <select id="psat-area-sel" style="width:auto;">
-            <option value="언어논리">언어논리</option>
-            <option value="자료해석">자료해석</option>
-            <option value="상황판단">상황판단</option>
+            <option value="언어논리">5L 언어논리</option>
+            <option value="자료해석">5D 자료해석</option>
+            <option value="상황판단">5S 상황판단</option>
             <option value="2차 백지">2차 백지</option>
-            <option value="Synoptic_5">Synoptic_5</option>
             <option value="헌법">헌법</option>
           </select>
-          <input type="text" id="psat-round-in" placeholder="회차 (예: 2024 5급)" style="width:140px;" />
+          <input type="text" id="psat-round-in" placeholder="회차 (예: 17 5D)" style="width:140px;" />
           <input type="number" id="psat-score-in" placeholder="점수" min="0" max="100" style="width:82px;" />
           <input type="number" id="psat-min-in" placeholder="소요(분)" min="1" max="180" value="90" style="width:88px;" />
           <select id="psat-tag-sel" style="width:auto;">
@@ -746,16 +1032,19 @@ window.HSPC.StudyController = (function () {
         ` : `<div class="page-subtitle" style="margin-top:6px;">기록 누적 시 취약 태그 TOP 3 자동 집계</div>`}
       </div>
       <div class="study-pastdb-list">
-        ${logs.length ? logs.slice().reverse().map((l) => `
+        ${logs.length ? logs.slice().reverse().map((l) => {
+          const subjCode = l.subjectCode || (normalizePsatSubj(l.area || l.subject)?.code) || "";
+          const tagList = (Array.isArray(l.wrongTags) && l.wrongTags.length) ? l.wrongTags : (l.tag ? [l.tag] : []);
+          return `
           <div class="study-pastdb-row is-done">
             <span class="badge badge-info study-q-code">${l.date}</span>
-            <span class="badge badge-neutral">${l.area}</span>
+            <span class="badge badge-neutral">${subjCode ? `${subjCode} ${l.area}` : l.area}</span>
             <strong class="study-q-code">${l.score}점</strong>
-            <span class="badge badge-warn">${l.tag || "-"}</span>
+            <span class="badge badge-warn">${tagList.length ? tagList.slice(0, 3).join("·") : "-"}</span>
             <div style="flex:1;min-width:0;font-size:13px;">${l.round || ""} (${l.minutes || 90}분)${l.memo ? ` · ${l.memo}` : ""}</div>
             <button type="button" class="btn btn-sm" data-del-psat="${l.id}">삭제</button>
           </div>
-        `).join("") : `<div class="page-subtitle" style="text-align:center;padding:18px;">기록 없음</div>`}
+        `; }).join("") : `<div class="page-subtitle" style="text-align:center;padding:18px;">기록 없음</div>`}
       </div>
     `;
 
@@ -766,6 +1055,61 @@ window.HSPC.StudyController = (function () {
       if (sb) sb.textContent = `기록 저장 (+${u}단위)`;
     };
     if ($("psat-min-in")) $("psat-min-in").addEventListener("input", syncSaveBtnLabel);
+
+    const xlsxBtn = $("btn-psat-xlsx-import");
+    const xlsxInput = $("psat-xlsx-file-in");
+    if (xlsxBtn && xlsxInput) {
+      xlsxBtn.addEventListener("click", () => {
+        xlsxInput.value = "";
+        xlsxInput.click();
+      });
+      xlsxInput.addEventListener("change", async () => {
+        const file = xlsxInput.files && xlsxInput.files[0];
+        if (!file) return;
+        try {
+          const { summaryRows, wrongRows } = await parsePsatWorkbookFile(file);
+          const imported = extractPsatImportRecords(summaryRows, wrongRows, today);
+          if (!imported.length) {
+            notifyStudy("가져올 회차요약 행이 없습니다. (과목코드 5L/5D/5S와 원점수를 확인하세요)");
+            return;
+          }
+          let added = 0;
+          let updated = 0;
+          let addedTodayMin = 0;
+          imported.forEach((rec) => {
+            const idx = st.psatLogs.findIndex((x) => x && (x.id === rec.id || (x.date === rec.date && x.area === rec.area && x.round === rec.round)));
+            if (idx >= 0) {
+              st.psatLogs[idx] = Object.assign({}, st.psatLogs[idx], rec, { id: st.psatLogs[idx].id });
+              updated += 1;
+            } else {
+              st.psatLogs.push(rec);
+              added += 1;
+              if (rec.date === today) {
+                addedTodayMin += rec.minutes;
+                if (hooks && hooks.onLessonComplete) {
+                  hooks.onLessonComplete({
+                    unitId: rec.id,
+                    sourceStudyKey: "offline:psat90",
+                    title: `PSAT ${rec.subjectCode} ${rec.round} (${rec.score}점)`,
+                    units: Math.max(1, Math.round(rec.minutes / 10)),
+                    planMatchKeywords: ["PSAT", rec.area, rec.subjectCode, "기출"]
+                  });
+                }
+              }
+            }
+          });
+          if (addedTodayMin > 0 && state && state.activeDraft && state.activeDraft.actuals && state.activeDraft.actuals.rnd) {
+            state.activeDraft.actuals.rnd.studyMinutes = Number(state.activeDraft.actuals.rnd.studyMinutes || 0) + addedTodayMin;
+          }
+          hooks.onMutate();
+          render(state);
+          notifyStudy(`PSAT 엑셀 반영 완료: 신규 ${added}건 · 갱신 ${updated}건`);
+        } catch (err) {
+          console.error("[Study PSAT Import]", err);
+          notifyStudy(`엑셀 가져오기 실패: ${err && err.message ? err.message : "파일 형식을 확인하세요"}`);
+        }
+      });
+    }
 
     grid.querySelectorAll("[data-offline-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
