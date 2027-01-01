@@ -620,7 +620,7 @@ body {
 
 .dashboard-split > div > .card + .card,
 .grid-2 > .card + .card,
-
+.hc-intel-grid > .card + .card,
 .cc-div-grid > .card + .card,
 .stats-grid > .card + .card {
   margin-top: 0;
@@ -9507,8 +9507,9 @@ p, .page-subtitle, .news-summary, .news-report-sec-text, .news-diag-box li, .stu
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: stretch;
 }
-.hc-intel-card { padding: 12px 14px; min-width: 0; }
+.hc-intel-card { padding: 12px 14px; min-width: 0; margin: 0; display: flex; flex-direction: column; }
 .hc-intel-kpis {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

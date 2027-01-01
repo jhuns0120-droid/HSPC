@@ -1654,8 +1654,21 @@ window.HSPC.PerfCharts = (function () {
       const inRange = Object.values(dayMap).filter((r) => r.date > prev.date && r.date <= cur.date && Number(r.actuals?.healthcare?.kcal || 0) > 0);
       const avgKcal = inRange.length ? inRange.reduce((s, r) => s + Number(r.actuals.healthcare.kcal || 0), 0) / inRange.length : curTargetKcal;
       const avgProt = inRange.length ? inRange.reduce((s, r) => s + Number(r.actuals.healthcare.proteinG || 0), 0) / inRange.length : curTargetProt;
-      const prevW = (computeInbodyWeightCheck(prev)?.value) || ((Number(prev.ffmKg) || 0) + (Number(prev.fatKg) || 0)) || ((Number(prev.muscleKg) || 0) + (Number(prev.fatKg) || 0) + 18);
-      const curW = (computeInbodyWeightCheck(cur)?.value) || ((Number(cur.ffmKg) || 0) + (Number(cur.fatKg) || 0)) || ((Number(cur.muscleKg) || 0) + (Number(cur.fatKg) || 0) + 18);
+      const resolveValidWeightKg = (rec) => {
+        const directW = Number(rec.weightKg);
+        if (Number.isFinite(directW) && directW >= 30) return directW;
+        const chk = Number(computeInbodyWeightCheck(rec)?.value);
+        if (Number.isFinite(chk) && chk >= 30) return chk;
+        const ffm = Number(rec.ffmKg);
+        const fat = Number(rec.fatKg);
+        if (Number.isFinite(ffm) && ffm > 20 && Number.isFinite(fat) && fat > 0) return ffm + fat;
+        const mus = Number(rec.muscleKg);
+        if (Number.isFinite(mus) && mus > 15 && Number.isFinite(fat) && fat > 0) return mus + fat + 18;
+        return null;
+      };
+      const prevW = resolveValidWeightKg(prev);
+      const curW = resolveValidWeightKg(cur);
+      if (prevW === null || curW === null) continue;
       const actualDeltaKg = Number((curW - prevW).toFixed(2));
       const actualFatDeltaKg = Number(((Number(cur.fatKg) || 0) - (Number(prev.fatKg) || 0)).toFixed(2));
       const predDeltaKg = Number((((avgKcal - estTdeeBase) * days) / 7700).toFixed(2));
