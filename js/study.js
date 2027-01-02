@@ -854,7 +854,7 @@ window.HSPC.StudyController = (function () {
       if (!subj || !Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 100) continue;
       const dateIso = excelSerialToIso(row[colDate]) || today;
       const yy = normalizePsatYear(row[colYear >= 0 ? colYear : 1]);
-      const minutes = Math.max(1, Number(row[colMin >= 0 ? colMin : 4]) || 90);
+      const minutes = colMin >= 0 ? Math.max(1, Number(row[colMin]) || 90) : 90;
       const repTag = colRepTag >= 0 ? String(row[colRepTag] || "").trim().toUpperCase() : "";
       const memo = colMemo >= 0 ? String(row[colMemo] || "").trim() : "";
 

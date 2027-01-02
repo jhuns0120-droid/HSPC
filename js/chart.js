@@ -25,6 +25,28 @@ window.HSPC.Chart = (function () {
     rsiSignal: "#3f6212"
   };
 
+  const TARGET_BAR_STEP_PX = 8.2;
+
+  function getFutureSlots(isAtLatest) {
+    if (!isAtLatest) return 0;
+    return state.timeframe === "5m" ? 4 : state.timeframe === "D" ? 12 : state.timeframe === "W" ? 3 : 1;
+  }
+
+  function getDefaultViewCount(plotW, futureSlots = 0) {
+    const total = Math.round(Math.max(240, plotW) / TARGET_BAR_STEP_PX);
+    return Math.max(24, Math.min(140, total - futureSlots));
+  }
+
+  function getCanvasPlotW() {
+    if (!state.canvas) return 860;
+    const parent = state.canvas.parentElement || state.canvas;
+    const rect = parent.getBoundingClientRect();
+    const width = Math.max(240, Math.floor(rect.width || 900));
+    const padLeft = 8;
+    const axisW = width < 420 ? 58 : 72;
+    return Math.max(80, width - padLeft - axisW);
+  }
+
   let state = {
     canvas: null,
     tooltip: null,
@@ -37,7 +59,7 @@ window.HSPC.Chart = (function () {
     bars: [],
     computed: null,
     hoverIndex: -1,
-    viewCount: 45,
+    viewCount: null,
     viewEnd: 0, // rightmost visible bar index + 1
     dragging: false,
     dragStartX: 0,
@@ -45,7 +67,7 @@ window.HSPC.Chart = (function () {
     dragMoved: false,
     dragStartEnd: 0,
     pinchStartDist: 0,
-    pinchStartCount: 45
+    pinchStartCount: 100
   };
 
   function resolvePointerBar(clientX, clientY) {
@@ -57,10 +79,9 @@ window.HSPC.Chart = (function () {
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     if (x < padLeft || x > padLeft + plotW) return null;
-    const { startIdx, visibleCount, futureSlots } = getWindowBounds();
-    const totalSlots = visibleCount + futureSlots;
+    const { startIdx, leftPadSlots, totalSlots } = getWindowBounds(plotW);
     const step = plotW / Math.max(1, totalSlots);
-    const localIdx = Math.floor((x - padLeft) / step);
+    const localIdx = Math.floor((x - padLeft) / step) - leftPadSlots;
     const globalIdx = startIdx + localIdx;
     if (localIdx < 0 || globalIdx >= state.viewEnd || globalIdx < 0 || globalIdx >= state.bars.length) return null;
     return { globalIdx, x, y, width: rect.width };
@@ -95,7 +116,8 @@ window.HSPC.Chart = (function () {
 
       if (state.dragging) {
         const dx = e.clientX - state.dragStartX;
-        const stepPx = plotW / Math.max(10, state.viewCount);
+        const activeVC = state.viewCount || getDefaultViewCount(plotW, getFutureSlots(true));
+        const stepPx = plotW / Math.max(10, activeVC);
         const shiftBars = Math.round(dx / stepPx);
         setViewEnd(state.dragStartEnd - shiftBars);
         hideTooltip();
@@ -122,8 +144,13 @@ window.HSPC.Chart = (function () {
 
     canvasEl.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const delta = e.deltaY > 0 ? 6 : -6;
-      state.viewCount = Math.max(10, Math.min(Math.max(state.bars.length, 20), state.viewCount + delta));
+      const plotW = getCanvasPlotW();
+      const defaultVC = getDefaultViewCount(plotW, getFutureSlots(true));
+      const curVC = state.viewCount || defaultVC;
+      const stepDelta = Math.max(5, Math.round(curVC * 0.12));
+      const delta = e.deltaY > 0 ? stepDelta : -stepDelta;
+      const maxVC = Math.max(state.bars.length, defaultVC, 24);
+      state.viewCount = Math.max(10, Math.min(maxVC, curVC + delta));
       setViewEnd(state.viewEnd);
     }, { passive: false });
 
@@ -144,7 +171,7 @@ window.HSPC.Chart = (function () {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         state.pinchStartDist = Math.hypot(dx, dy);
-        state.pinchStartCount = state.viewCount;
+        state.pinchStartCount = state.viewCount || getDefaultViewCount(getCanvasPlotW(), getFutureSlots(true));
       }
     }, { passive: false });
     canvasEl.addEventListener("touchmove", (e) => {
@@ -161,7 +188,8 @@ window.HSPC.Chart = (function () {
           const rect = canvasEl.getBoundingClientRect();
           const axisW = rect.width < 420 ? 58 : 72;
           const plotW = Math.max(120, rect.width - 8 - axisW);
-          const shiftBars = Math.round(dx / (plotW / Math.max(10, state.viewCount)));
+          const activeVC = state.viewCount || getDefaultViewCount(plotW, getFutureSlots(true));
+          const shiftBars = Math.round(dx / (plotW / Math.max(10, activeVC)));
           setViewEnd(state.dragStartEnd - shiftBars);
         }
       } else if (e.touches.length === 2 && state.pinchStartDist > 0) {
@@ -172,7 +200,9 @@ window.HSPC.Chart = (function () {
         if (dist > 10) {
           const ratio = state.pinchStartDist / dist;
           const nextCount = Math.round(state.pinchStartCount * ratio);
-          state.viewCount = Math.max(10, Math.min(Math.max(state.bars.length, 20), nextCount));
+          const defaultVC = getDefaultViewCount(getCanvasPlotW(), getFutureSlots(true));
+          const maxVC = Math.max(state.bars.length, defaultVC, 24);
+          state.viewCount = Math.max(10, Math.min(maxVC, nextCount));
           setViewEnd(state.viewEnd);
         }
       }
@@ -216,7 +246,8 @@ window.HSPC.Chart = (function () {
   }
 
   function setViewEnd(newEnd) {
-    const minEnd = Math.min(state.bars.length, Math.max(8, Math.min(state.viewCount, state.bars.length)));
+    const activeVC = state.viewCount || getDefaultViewCount(getCanvasPlotW(), getFutureSlots(true));
+    const minEnd = Math.min(state.bars.length, Math.max(8, Math.min(activeVC, state.bars.length)));
     state.viewEnd = Math.max(minEnd, Math.min(state.bars.length, newEnd));
     draw();
   }
@@ -226,21 +257,28 @@ window.HSPC.Chart = (function () {
   }
 
   function resetPan() {
+    state.viewCount = null;
     state.viewEnd = state.bars.length;
     draw();
   }
 
-  function getWindowBounds() {
+  function getWindowBounds(plotWOverride) {
+    const plotW = plotWOverride || getCanvasPlotW();
     const endIdx = Math.min(state.bars.length, Math.max(1, state.viewEnd || state.bars.length));
-    const startIdx = Math.max(0, endIdx - state.viewCount);
-    const visibleCount = endIdx - startIdx;
     const isAtLatest = endIdx === state.bars.length;
-    const futureSlots = isAtLatest ? (state.timeframe === "5m" ? 4 : state.timeframe === "D" ? 12 : state.timeframe === "W" ? 3 : 1) : 0;
-    return { startIdx, endIdx, visibleCount, futureSlots };
+    const futureSlots = getFutureSlots(isAtLatest);
+    const activeVC = state.viewCount || getDefaultViewCount(plotW, futureSlots);
+    const startIdx = Math.max(0, endIdx - activeVC);
+    const visibleCount = endIdx - startIdx;
+    const slotCapacity = Math.max(visibleCount, activeVC);
+    const leftPadSlots = Math.max(0, slotCapacity - visibleCount);
+    const totalSlots = slotCapacity + futureSlots;
+    return { startIdx, endIdx, visibleCount, futureSlots, leftPadSlots, totalSlots };
   }
 
   function setTimeframe(tf) {
     state.timeframe = tf;
+    state.viewCount = null;
     rebuildBars();
     state.viewEnd = state.bars.length;
     draw();
@@ -567,14 +605,13 @@ window.HSPC.Chart = (function () {
 
     if (!state.bars.length || !state.computed) return;
 
-    const { startIdx, endIdx, visibleCount, futureSlots } = getWindowBounds();
-    const visibleBars = state.bars.slice(startIdx, endIdx);
-    const totalSlots = visibleCount + futureSlots;
-
     const padLeft = 8;
     const axisW = width < 420 ? 58 : 72;
     const plotW = width - padLeft - axisW;
     const axisX = padLeft + plotW;
+
+    const { startIdx, endIdx, futureSlots, leftPadSlots, totalSlots } = getWindowBounds(plotW);
+    const visibleBars = state.bars.slice(startIdx, endIdx);
 
     const mainTop = 26;
     const dateGap = 20;
@@ -589,8 +626,8 @@ window.HSPC.Chart = (function () {
 
     const c = state.computed;
     const step = plotW / Math.max(1, totalSlots);
-    const xAtLocal = (localI) => padLeft + step * localI + step / 2;
-    const candleW = Math.max(4, Math.min(18, step * 0.58));
+    const xAtLocal = (localI) => padLeft + step * (leftPadSlots + localI) + step / 2;
+    const candleW = Math.max(3, Math.min(18, step * 0.58));
 
     let minP = Infinity;
     let maxP = -Infinity;

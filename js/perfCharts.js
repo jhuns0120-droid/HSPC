@@ -239,8 +239,12 @@ window.HSPC.PerfCharts = (function () {
       e.preventDefault();
       const st = getState();
       if (!st.totalLen) return;
-      const delta = e.deltaY > 0 ? Math.max(5, Math.round(st.viewCount * 0.15)) : -Math.max(5, Math.round(st.viewCount * 0.15));
-      st.viewCount = Math.max(12, Math.min(st.totalLen, st.viewCount + delta));
+      const curVC = st.viewCount || st.defaultViewCount || st.totalLen;
+      const stepDelta = Math.max(5, Math.round(curVC * 0.12));
+      const delta = e.deltaY > 0 ? stepDelta : -stepDelta;
+      const maxVC = Math.max(st.totalLen, st.defaultViewCount || 24);
+      st.viewCount = Math.max(10, Math.min(maxVC, curVC + delta));
+      st.userZoomed = true;
       if (st.viewEnd === null) st.viewEnd = st.totalLen;
       const minEnd = Math.min(st.totalLen, st.viewCount);
       st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.viewEnd));
@@ -295,7 +299,9 @@ window.HSPC.PerfCharts = (function () {
         const dist = Math.hypot(dx, dy);
         if (dist > 10) {
           const ratio = st.pinchStartDist / dist;
-          st.viewCount = Math.max(12, Math.min(st.totalLen, Math.round(st.pinchStartCount * ratio)));
+          const maxVC = Math.max(st.totalLen, st.defaultViewCount || 24);
+          st.viewCount = Math.max(10, Math.min(maxVC, Math.round(st.pinchStartCount * ratio)));
+          st.userZoomed = true;
           if (st.viewEnd === null) st.viewEnd = st.totalLen;
           const minEnd = Math.min(st.totalLen, st.viewCount);
           st.viewEnd = Math.max(minEnd, Math.min(st.totalLen, st.viewEnd));
@@ -327,8 +333,16 @@ window.HSPC.PerfCharts = (function () {
     });
   }
 
+  const TARGET_BAR_STEP_PX = 8.2;
+  function getDefaultViewCount(plotW, futureSlots = 0) {
+    const total = Math.round(Math.max(240, plotW) / TARGET_BAR_STEP_PX);
+    return Math.max(24, Math.min(140, total - futureSlots));
+  }
+
   function resetAllPans() {
     panRegistry.forEach((st) => {
+      st.userZoomed = false;
+      st.viewCount = st.defaultViewCount || st.totalLen || null;
       st.viewEnd = st.totalLen || null;
       if (st.renderFn) st.renderFn();
     });
@@ -551,24 +565,46 @@ window.HSPC.PerfCharts = (function () {
       return;
     }
 
+    const padLeft = 8;
+    const axisW = width < 420 ? 58 : 74;
+    const plotW = width - padLeft - axisW;
+    const axisX = padLeft + plotW;
+    const topY = 26;
+    const plotH = height - topY - 24;
+
+    const latestFutureSlots = tf !== "D" ? (tf === "W" ? 4 : 2) : (indicators.ichimoku ? 8 : 0);
+    const defaultVC = getDefaultViewCount(plotW, latestFutureSlots);
+
     if (!panRegistry.has(canvas.id)) {
-      panRegistry.set(canvas.id, { viewCount: Math.min(bars.length, 90), viewEnd: bars.length, totalLen: bars.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
+      panRegistry.set(canvas.id, { viewCount: defaultVC, defaultViewCount: defaultVC, userZoomed: false, lastTf: tf, viewEnd: bars.length, totalLen: bars.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
     }
     const pst = panRegistry.get(canvas.id);
     pst.renderFn = render;
-    if (pst.totalLen !== bars.length) {
+    pst.defaultViewCount = defaultVC;
+    if (pst.lastTf !== tf) {
+      pst.lastTf = tf;
+      pst.userZoomed = false;
       pst.totalLen = bars.length;
-      pst.viewCount = Math.min(bars.length, tf === "D" ? (pst.viewCount || 90) : bars.length);
+      pst.viewCount = defaultVC;
       pst.viewEnd = bars.length;
+    } else if (pst.totalLen !== bars.length) {
+      pst.totalLen = bars.length;
+      if (!pst.userZoomed) pst.viewCount = defaultVC;
+      pst.viewEnd = bars.length;
+    } else if (!pst.userZoomed) {
+      pst.viewCount = defaultVC;
     }
 
+    const activeVC = pst.viewCount || defaultVC;
     const endIdx = Math.min(bars.length, Math.max(1, pst.viewEnd || bars.length));
-    const visCount = Math.min(endIdx, pst.viewCount || bars.length);
+    const visCount = Math.min(endIdx, activeVC);
     const startIdx = Math.max(0, endIdx - visCount);
     const visibleBars = bars.slice(startIdx, endIdx);
     const isAtLatest = endIdx === bars.length;
-    const futureSlots = (tf !== "D" && isAtLatest) ? (tf === "W" ? 4 : 2) : (indicators.ichimoku && isAtLatest ? 8 : 0);
-    const totalSlots = visibleBars.length + futureSlots;
+    const futureSlots = isAtLatest ? latestFutureSlots : 0;
+    const slotCapacity = Math.max(visibleBars.length, activeVC);
+    const leftPadSlots = Math.max(0, slotCapacity - visibleBars.length);
+    const totalSlots = slotCapacity + futureSlots;
 
     const closes = bars.map((b) => b.close);
     const ma5 = calcSMA(closes, 5);
@@ -577,13 +613,6 @@ window.HSPC.PerfCharts = (function () {
     const ma120 = calcSMA(closes, 120);
     const bb = calcBB(closes, 20, 2);
     const ichi = calcIchimoku(bars, 26);
-
-    const padLeft = 8;
-    const axisW = width < 420 ? 58 : 74;
-    const plotW = width - padLeft - axisW;
-    const axisX = padLeft + plotW;
-    const topY = 26;
-    const plotH = height - topY - 24;
 
     let minV = Infinity;
     let maxV = -Infinity;
@@ -618,9 +647,9 @@ window.HSPC.PerfCharts = (function () {
     maxV += span * 0.1;
 
     const step = plotW / Math.max(1, totalSlots);
-    const xAtLocal = (li) => padLeft + step * li + step / 2;
+    const xAtLocal = (li) => padLeft + step * (leftPadSlots + li) + step / 2;
     const yAt = (v) => topY + ((maxV - v) / (maxV - minV)) * plotH;
-    const candleW = Math.max(2, Math.min(14, step * 0.6));
+    const candleW = Math.max(3, Math.min(18, step * 0.58));
 
     ctx.strokeStyle = "#dde3ec";
     ctx.beginPath();
@@ -770,7 +799,7 @@ window.HSPC.PerfCharts = (function () {
 
     pst.tooltipFn = (x) => {
       if (x < padLeft || x > padLeft + plotW) return null;
-      const li = Math.floor((x - padLeft) / step);
+      const li = Math.floor((x - padLeft) / step) - leftPadSlots;
       if (li < 0 || li >= visibleBars.length) return null;
       const b = visibleBars[li];
       const gi = startIdx + li;
@@ -827,32 +856,45 @@ window.HSPC.PerfCharts = (function () {
     const { ctx, width, height } = setup;
     if (!grouped.length) return;
 
+    const pad = { l: 48, r: 16, t: 24, b: 26 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+    const defaultVC = getDefaultViewCount(plotW, 0);
+
     if (!panRegistry.has(canvas.id)) {
-      panRegistry.set(canvas.id, { viewCount: Math.min(grouped.length, 40), viewEnd: grouped.length, totalLen: grouped.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
+      panRegistry.set(canvas.id, { viewCount: defaultVC, defaultViewCount: defaultVC, userZoomed: false, lastTf: tf, viewEnd: grouped.length, totalLen: grouped.length, dragging: false, startX: 0, startEnd: 0, renderFn: render });
     }
     const pst = panRegistry.get(canvas.id);
     pst.renderFn = render;
-    if (pst.totalLen !== grouped.length) {
+    pst.defaultViewCount = defaultVC;
+    if (pst.lastTf !== tf) {
+      pst.lastTf = tf;
+      pst.userZoomed = false;
       pst.totalLen = grouped.length;
-      pst.viewCount = Math.min(grouped.length, tf === "D" ? 40 : grouped.length);
+      pst.viewCount = defaultVC;
       pst.viewEnd = grouped.length;
+    } else if (pst.totalLen !== grouped.length) {
+      pst.totalLen = grouped.length;
+      if (!pst.userZoomed) pst.viewCount = defaultVC;
+      pst.viewEnd = grouped.length;
+    } else if (!pst.userZoomed) {
+      pst.viewCount = defaultVC;
     }
 
+    const activeVC = pst.viewCount || defaultVC;
     const endIdx = Math.min(grouped.length, Math.max(1, pst.viewEnd || grouped.length));
-    const visCount = Math.min(endIdx, pst.viewCount || grouped.length);
+    const visCount = Math.min(endIdx, activeVC);
     const startIdx = Math.max(0, endIdx - visCount);
     const vis = grouped.slice(startIdx, endIdx);
 
     const vals = grouped.map((g) => g.value);
     const ma5 = calcSMA(vals, 5);
 
-    const pad = { l: 48, r: 16, t: 24, b: 26 };
-    const plotW = width - pad.l - pad.r;
-    const plotH = height - pad.t - pad.b;
-
     const maxV = Math.max(goalLine || 1, ...vis.map((v) => v.value), 1) * 1.15;
-    const step = plotW / Math.max(1, vis.length);
-    const barW = Math.max(4, Math.min(24, step * 0.56));
+    const slotCapacity = Math.max(vis.length, activeVC);
+    const leftPadSlots = Math.max(0, slotCapacity - vis.length);
+    const step = plotW / Math.max(1, slotCapacity);
+    const barW = Math.max(3, Math.min(18, step * 0.58));
     const yAt = (v) => pad.t + ((maxV - v) / maxV) * plotH;
 
     ctx.font = "700 10.5px 'Paperlogy', sans-serif";
@@ -884,7 +926,7 @@ window.HSPC.PerfCharts = (function () {
 
     const stride = Math.max(1, Math.ceil(vis.length / 6));
     vis.forEach((pt, li) => {
-      const cx = pad.l + step * li + step / 2;
+      const cx = pad.l + step * (leftPadSlots + li) + step / 2;
       const yTop = yAt(pt.value);
       ctx.fillStyle = barColor;
       ctx.fillRect(cx - barW / 2, yTop, barW, pad.t + plotH - yTop);
@@ -896,7 +938,7 @@ window.HSPC.PerfCharts = (function () {
     });
 
     // 5기간 이동평균 꺾은선
-    drawLineSlice(ctx, ma5, startIdx, endIdx, (li) => pad.l + step * li + step / 2, yAt, lineColor, 2.0);
+    drawLineSlice(ctx, ma5, startIdx, endIdx, (li) => pad.l + step * (leftPadSlots + li) + step / 2, yAt, lineColor, 2.0);
 
     const latest = vis[vis.length - 1];
     const fmt = (v) => (decimals === 0 ? Math.round(v).toLocaleString() : v.toFixed(decimals));
@@ -906,7 +948,7 @@ window.HSPC.PerfCharts = (function () {
 
     pst.tooltipFn = (x) => {
       if (x < pad.l || x > pad.l + plotW) return null;
-      const li = Math.floor((x - pad.l) / step);
+      const li = Math.floor((x - pad.l) / step) - leftPadSlots;
       if (li < 0 || li >= vis.length) return null;
       const pt = vis[li];
       const gi = startIdx + li;
@@ -1334,23 +1376,39 @@ window.HSPC.PerfCharts = (function () {
       return;
     }
 
-    const maxVis = Math.min(grouped.length, tf === "D" ? 30 : 20);
+    const pad = { l: 44, r: 16, t: 30, b: 36 };
+    const plotW = width - pad.l - pad.r;
+    const plotH = height - pad.t - pad.b;
+    const defaultVC = getDefaultViewCount(plotW, 0);
     const totalLen = grouped.length;
-    pst.totalLen = totalLen;
-    pst.viewCount = pst.viewCount ? Math.min(totalLen, Math.max(5, pst.viewCount)) : maxVis;
-    const endIdx = pst.viewEnd ? Math.min(totalLen, Math.max(pst.viewCount, pst.viewEnd)) : totalLen;
-    const startIdx = Math.max(0, endIdx - pst.viewCount);
+    pst.defaultViewCount = defaultVC;
+    if (pst.lastTf !== tf) {
+      pst.lastTf = tf;
+      pst.userZoomed = false;
+      pst.totalLen = totalLen;
+      pst.viewCount = defaultVC;
+      pst.viewEnd = totalLen;
+    } else if (pst.totalLen !== totalLen) {
+      pst.totalLen = totalLen;
+      if (!pst.userZoomed) pst.viewCount = defaultVC;
+      pst.viewEnd = totalLen;
+    } else if (!pst.userZoomed || !pst.viewCount) {
+      pst.viewCount = defaultVC;
+    }
+    const activeVC = pst.viewCount || defaultVC;
+    const endIdx = Math.min(totalLen, Math.max(1, pst.viewEnd || totalLen));
+    const visCount = Math.min(endIdx, activeVC);
+    const startIdx = Math.max(0, endIdx - visCount);
     const vis = grouped.slice(startIdx, endIdx);
     pst.viewEnd = endIdx;
     panRegistry.set(canvas.id, pst);
 
-    const pad = { l: 44, r: 16, t: 30, b: 36 };
-    const plotW = width - pad.l - pad.r;
-    const plotH = height - pad.t - pad.b;
     const maxSum = Math.max(100, ...vis.map((p) => (p.carbG || 0) + (p.proteinG || 0) + (p.fatG || 0))) * 1.12;
     const yAt = (v) => pad.t + plotH - (v / maxSum) * plotH;
-    const step = plotW / Math.max(1, vis.length);
-    const barW = Math.max(4, Math.min(28, step * 0.68));
+    const slotCapacity = Math.max(vis.length, activeVC);
+    const leftPadSlots = Math.max(0, slotCapacity - vis.length);
+    const step = plotW / Math.max(1, slotCapacity);
+    const barW = Math.max(3, Math.min(20, step * 0.62));
 
     // 범례
     ctx.font = "bold 11px sans-serif";
@@ -1388,7 +1446,7 @@ window.HSPC.PerfCharts = (function () {
     // 누적 막대
     const xLabelStep = Math.max(1, Math.ceil(vis.length / 8));
     vis.forEach((pt, i) => {
-      const cx = pad.l + step * i + step / 2;
+      const cx = pad.l + step * (leftPadSlots + i) + step / 2;
       const x = cx - barW / 2;
       const c = Math.max(0, Number(pt.carbG || 0));
       const p = Math.max(0, Number(pt.proteinG || 0));
@@ -1416,7 +1474,7 @@ window.HSPC.PerfCharts = (function () {
 
     pst.tooltipFn = (x) => {
       if (x < pad.l || x > pad.l + plotW) return null;
-      const li = Math.floor((x - pad.l) / step);
+      const li = Math.floor((x - pad.l) / step) - leftPadSlots;
       if (li < 0 || li >= vis.length) return null;
       const pt = vis[li];
       const c = Number(pt.carbG || 0);
@@ -1662,8 +1720,12 @@ window.HSPC.PerfCharts = (function () {
         const ffm = Number(rec.ffmKg);
         const fat = Number(rec.fatKg);
         if (Number.isFinite(ffm) && ffm > 20 && Number.isFinite(fat) && fat > 0) return ffm + fat;
+        const fatPct = Number(rec.fatPct);
+        if (Number.isFinite(fat) && fat > 0 && Number.isFinite(fatPct) && fatPct >= 3 && fatPct <= 60) {
+          return fat / (fatPct / 100);
+        }
         const mus = Number(rec.muscleKg);
-        if (Number.isFinite(mus) && mus > 15 && Number.isFinite(fat) && fat > 0) return mus + fat + 18;
+        if (Number.isFinite(mus) && mus > 15 && Number.isFinite(fat) && fat > 0) return mus + fat + 24;
         return null;
       };
       const prevW = resolveValidWeightKg(prev);
